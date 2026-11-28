@@ -55,6 +55,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onLoginSuccess }) => {
   const [newOpName, setNewOpName] = useState('');
   const [newOpEmail, setNewOpEmail] = useState('');
   const [newOpPassword, setNewOpPassword] = useState('');
+  const [allowExistingNoPassword, setAllowExistingNoPassword] = useState(false);
   const [newOpRole, setNewOpRole] = useState<PlantRole>('Machine Operator');
   const [newOpDept, setNewOpDept] = useState('Extrusion & Production');
 
@@ -64,19 +65,39 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onLoginSuccess }) => {
     email: string;
     role: string;
     dept: string;
+    cloudSynced: boolean;
+    cloudError?: string;
+    linkedExistingAuth?: boolean;
   } | null>(null);
 
   const [errorMsg, setErrorMsg] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
+  const [blockedEmailForAdmin, setBlockedEmailForAdmin] = useState<string | null>(null);
   const [unauthorizedDomain, setUnauthorizedDomain] = useState<string | null>(null);
   const [copiedDomain, setCopiedDomain] = useState(false);
   const [loading, setLoading] = useState(false);
+
+  const applyBlockedOrGeneralError = (msg: string) => {
+    if (
+      msg.startsWith('BLOCKED_UNREGISTERED_ACCOUNT:') ||
+      msg.startsWith('BLOCKED_SUSPENDED_ACCOUNT:')
+    ) {
+      const parts = msg.split(':');
+      const blockedEmail = (parts[1] || '').trim();
+      const friendly = parts.slice(2).join(':').trim() || msg;
+      setBlockedEmailForAdmin(blockedEmail || null);
+      setErrorMsg(friendly);
+      return true;
+    }
+    return false;
+  };
 
   // 1. Regular Sign In Handler
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
     setInfoMsg('');
+    setBlockedEmailForAdmin(null);
     setLoading(true);
 
     try {
@@ -86,6 +107,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onLoginSuccess }) => {
     } catch (err: unknown) {
       setLoading(false);
       const msg = err instanceof Error ? err.message : String(err);
+      if (applyBlockedOrGeneralError(msg)) return;
       if (msg.includes('auth/operation-not-allowed')) {
         setErrorMsg(
           'Email/Password sign-in is pending activation in Firebase. Sign in with Google or enable Email/Password provider.'
@@ -129,6 +151,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onLoginSuccess }) => {
   const handleGoogleSignIn = async () => {
     setErrorMsg('');
     setInfoMsg('');
+    setBlockedEmailForAdmin(null);
     setUnauthorizedDomain(null);
     setLoading(true);
     try {
@@ -140,6 +163,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onLoginSuccess }) => {
     } catch (err: unknown) {
       setLoading(false);
       const msg = err instanceof Error ? err.message : String(err);
+      if (applyBlockedOrGeneralError(msg)) return;
       if (msg.startsWith('AUTH_UNAUTHORIZED_DOMAIN:')) {
         const domain = msg.replace('AUTH_UNAUTHORIZED_DOMAIN:', '');
         setUnauthorizedDomain(domain);
@@ -174,7 +198,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onLoginSuccess }) => {
     }
   };
 
-  // 3. Admin Provision Operator Handler
+  // 3. Admin Provision / Unblock Operator Handler
   const handleAdminProvision = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
@@ -185,13 +209,15 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onLoginSuccess }) => {
       return;
     }
 
-    if (!newOpEmail.trim() || !newOpPassword.trim()) {
-      setErrorMsg('Operator email and password are required.');
+    if (!newOpEmail.trim()) {
+      setErrorMsg('Operator email or login ID is required.');
       return;
     }
 
-    if (newOpPassword.length < 6) {
-      setErrorMsg('Password must be at least 6 characters.');
+    if (!allowExistingNoPassword && (!newOpPassword.trim() || newOpPassword.trim().length < 6)) {
+      setErrorMsg(
+        'Password must be at least 6 characters (or check "Activate existing Firebase / Google email").'
+      );
       return;
     }
 
@@ -205,7 +231,8 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onLoginSuccess }) => {
         newOpRole,
         newOpDept,
         undefined,
-        adminPassword
+        adminPassword,
+        { allowExistingWithoutPassword: allowExistingNoPassword }
       );
 
       setLastCreatedUser({
@@ -213,22 +240,23 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onLoginSuccess }) => {
         email: created.email,
         role: created.role,
         dept: created.department,
+        cloudSynced: created.cloudSynced,
+        cloudError: created.cloudError,
+        linkedExistingAuth: created.linkedExistingAuth,
       });
 
       // Reset operator inputs
       setNewOpName('');
       setNewOpEmail('');
       setNewOpPassword('');
+      setAllowExistingNoPassword(false);
+      setBlockedEmailForAdmin(null);
       setLoading(false);
       setMode('provision_success');
     } catch (err: unknown) {
       setLoading(false);
       const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes('auth/email-already-in-use')) {
-        setErrorMsg('This operator email is already registered in the system.');
-      } else {
-        setErrorMsg(msg);
-      }
+      setErrorMsg(msg);
     }
   };
 
@@ -413,9 +441,26 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onLoginSuccess }) => {
                 )}
 
                 {errorMsg && (
-                  <div className="flex items-start gap-2 rounded-lg bg-rose-50 border border-rose-200 p-2.5 text-xs text-rose-800">
-                    <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-rose-600" />
-                    <span className="leading-snug">{errorMsg}</span>
+                  <div className="rounded-lg bg-rose-50 border border-rose-200 p-2.5 text-xs text-rose-800 space-y-2">
+                    <div className="flex items-start gap-2">
+                      <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-rose-600" />
+                      <span className="leading-snug">{errorMsg}</span>
+                    </div>
+                    {blockedEmailForAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNewOpEmail(blockedEmailForAdmin);
+                          setAllowExistingNoPassword(true);
+                          setErrorMsg('');
+                          setMode('admin_auth');
+                        }}
+                        className="w-full flex items-center justify-center gap-1.5 rounded-lg bg-[#0F1E36] hover:bg-[#193054] px-3 py-1.5 text-[11px] font-bold text-white transition"
+                      >
+                        <UserCheck className="h-3.5 w-3.5" />
+                        <span>Admin: Create / Unblock {blockedEmailForAdmin} Inside APK</span>
+                      </button>
+                    )}
                   </div>
                 )}
 
@@ -614,20 +659,35 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onLoginSuccess }) => {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Initial Password
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      {allowExistingNoPassword ? 'Password (Optional for Existing Account)' : 'Initial Password'}
+                    </label>
+                  </div>
                   <div className="relative">
                     <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
                     <input
                       type="password"
-                      required
-                      placeholder="Minimum 6 characters"
+                      required={!allowExistingNoPassword}
+                      placeholder={
+                        allowExistingNoPassword
+                          ? 'Leave blank to activate existing Google/Firebase login'
+                          : 'Minimum 6 characters'
+                      }
                       value={newOpPassword}
                       onChange={(e) => setNewOpPassword(e.target.value)}
                       className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F1E36] focus:outline-none focus:ring-1 focus:ring-[#0F1E36]"
                     />
                   </div>
+                  <label className="mt-2 flex items-center gap-2 text-[11px] font-medium text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={allowExistingNoPassword}
+                      onChange={(e) => setAllowExistingNoPassword(e.target.checked)}
+                      className="rounded border-slate-300 text-[#0F1E36] focus:ring-[#0F1E36]"
+                    />
+                    <span>Activate / Unblock existing Google or Firebase email (password optional)</span>
+                  </label>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
@@ -702,10 +762,14 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onLoginSuccess }) => {
 
               <div>
                 <h3 className="text-base font-semibold text-slate-900">
-                  Account Provisioned Successfully
+                  {lastCreatedUser.linkedExistingAuth
+                    ? 'Account Unblocked & Linked Inside APK'
+                    : 'Account Created Inside APK'}
                 </h3>
                 <p className="text-xs text-slate-500 mt-1">
-                  The operator account has been registered and is ready for immediate sign-in.
+                  {lastCreatedUser.cloudSynced
+                    ? 'Synced live to Firebase Cloud Firestore and ready for immediate sign-in on all devices.'
+                    : `Saved on this device, but cloud sync reported: ${lastCreatedUser.cloudError || 'pending connection'}.`}
                 </p>
               </div>
 
@@ -727,6 +791,16 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onLoginSuccess }) => {
                 <div className="flex justify-between">
                   <span className="text-slate-500">Department:</span>
                   <span className="text-slate-700">{lastCreatedUser.dept}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Cloud Sync:</span>
+                  <span
+                    className={`font-semibold ${
+                      lastCreatedUser.cloudSynced ? 'text-emerald-700' : 'text-amber-700'
+                    }`}
+                  >
+                    {lastCreatedUser.cloudSynced ? 'Live in Firestore' : 'Queued / Pending'}
+                  </span>
                 </div>
               </div>
 

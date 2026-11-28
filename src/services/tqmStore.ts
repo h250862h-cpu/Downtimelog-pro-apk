@@ -282,39 +282,60 @@ export function subscribeTqmCapas(cb: (items: TqmCapaRecord[]) => void): () => v
     if (!cancelled && (topic === 'tqm_capas' || topic === 'all')) cb(readLocalCapas());
   });
 
-  canAccessFirestorePath(TQM_CAPA_COLLECTION, false)
-    .then(async (canAccess) => {
-      if (!canAccess || cancelled) return;
-      await ensureFirebaseAuth();
-      if (cancelled) return;
-      unsubSnap = onSnapshot(
-        collection(db, TQM_CAPA_COLLECTION),
-        (snap) => {
-          const remote: TqmCapaRecord[] = [];
-          snap.forEach((d) => {
-            const data = d.data() as TqmCapaRecord;
-            if (data) remote.push({ ...data, id: data.id || d.id, sy: data.sy || data.upd || 1 });
-          });
-          const local = readLocalCapas();
-          const merged = mergeCapas(local, remote);
-          const checked = queueMissingFromRemote(merged, remote);
-          saveLocalCapas(checked);
-          clearSyncedFromQueue(local, remote);
-          cb(checked);
-        },
-        (err) => {
-          if (isPermissionDeniedError(err)) {
-            markFirestorePathBlockedByRules(TQM_CAPA_COLLECTION);
+  const attach = () => {
+    canAccessFirestorePath(TQM_CAPA_COLLECTION, false)
+      .then(async (canAccess) => {
+        if (!canAccess || cancelled) return;
+        await ensureFirebaseAuth();
+        if (cancelled) return;
+        if (unsubSnap) unsubSnap();
+        unsubSnap = onSnapshot(
+          collection(db, TQM_CAPA_COLLECTION),
+          { includeMetadataChanges: true },
+          (snap) => {
+            const remote: TqmCapaRecord[] = [];
+            snap.forEach((d) => {
+              const data = d.data() as TqmCapaRecord;
+              if (data) remote.push({ ...data, id: data.id || d.id, sy: data.sy || data.upd || 1 });
+            });
+            const local = readLocalCapas();
+            const merged = mergeCapas(local, remote);
+            const checked = !snap.metadata.fromCache ? queueMissingFromRemote(merged, remote) : merged;
+            saveLocalCapas(checked);
+            clearSyncedFromQueue(local, remote);
+            cb(checked);
+            if (!snap.metadata.fromCache) {
+              flushPendingTqmCapas().catch(() => {});
+            }
+          },
+          (err) => {
+            if (isPermissionDeniedError(err)) {
+              markFirestorePathBlockedByRules(TQM_CAPA_COLLECTION);
+            }
+            cb(readLocalCapas());
           }
-          cb(readLocalCapas());
-        }
-      );
-    })
-    .catch(() => {});
+        );
+      })
+      .catch(() => {});
+  };
+
+  attach();
+
+  const handleOnline = () => {
+    if (cancelled) return;
+    flushPendingTqmCapas().catch(() => {});
+    attach();
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', handleOnline);
+  }
 
   return () => {
     cancelled = true;
     unsubBus();
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', handleOnline);
+    }
     if (unsubSnap) unsubSnap();
   };
 }

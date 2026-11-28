@@ -43,7 +43,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     } catch (err: unknown) {
       setLoading(false);
       const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes('auth/operation-not-allowed')) {
+      if (msg.startsWith('BLOCKED_UNREGISTERED_ACCOUNT:') || msg.startsWith('BLOCKED_SUSPENDED_ACCOUNT:')) {
+        const parts = msg.split(':');
+        setErrorMsg(parts.slice(2).join(':') || msg);
+      } else if (msg.includes('auth/operation-not-allowed')) {
         setErrorMsg(
           'Email/Password provider is not enabled in Firebase Console yet. Please enable it under Firebase Console -> Authentication -> Sign-in method.'
         );
@@ -92,6 +95,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         setErrorMsg(
           `Add "${domain}" under Firebase Console -> Authentication -> Settings -> Authorized domains to enable Google Sign-In here, or sign in with Email/Password above.`
         );
+      } else if (msg.startsWith('BLOCKED_UNREGISTERED_ACCOUNT:') || msg.startsWith('BLOCKED_SUSPENDED_ACCOUNT:')) {
+        const parts = msg.split(':');
+        setErrorMsg(parts.slice(2).join(':') || msg);
       } else {
         setErrorMsg(msg);
       }

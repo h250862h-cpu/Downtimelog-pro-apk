@@ -437,14 +437,14 @@ export function subscribeDieselTank(onUpdate: (tank: DieselTankConfig) => void) 
   }
 
   const pollTimer = setInterval(() => {
-    if (cancelled || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
+    if (cancelled) return;
     flushPendingDieselData().catch(() => {});
     pollDieselTank()
       .then((t) => {
         if (!cancelled) onUpdate(t);
       })
       .catch(() => {});
-  }, 60000);
+  }, 180000);
 
   return () => {
     cancelled = true;
@@ -583,11 +583,6 @@ export function subscribeDieselRequests(onUpdate: (reqs: DieselFuelRequest[]) =>
     }
   };
   start();
-  pollDieselRequests()
-    .then((merged) => {
-      if (!cancelled) onUpdate(merged);
-    })
-    .catch(() => {});
 
   const handleOnline = () => {
     if (cancelled) return;
@@ -604,13 +599,13 @@ export function subscribeDieselRequests(onUpdate: (reqs: DieselFuelRequest[]) =>
   }
 
   pollTimer = setInterval(() => {
-    if (cancelled || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
+    if (cancelled) return;
     pollDieselRequests()
       .then((merged) => {
         if (!cancelled) onUpdate(merged);
       })
       .catch(() => {});
-  }, 60000);
+  }, 180000);
 
   return () => {
     cancelled = true;
@@ -749,11 +744,6 @@ export function subscribeDieselGrns(onUpdate: (grns: DieselGrnRecord[]) => void)
     }
   };
   start();
-  pollDieselGrns()
-    .then((merged) => {
-      if (!cancelled) onUpdate(merged);
-    })
-    .catch(() => {});
 
   const handleOnline = () => {
     if (cancelled) return;
@@ -770,13 +760,13 @@ export function subscribeDieselGrns(onUpdate: (grns: DieselGrnRecord[]) => void)
   }
 
   pollTimer = setInterval(() => {
-    if (cancelled || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
+    if (cancelled) return;
     pollDieselGrns()
       .then((merged) => {
         if (!cancelled) onUpdate(merged);
       })
       .catch(() => {});
-  }, 60000);
+  }, 180000);
 
   return () => {
     cancelled = true;

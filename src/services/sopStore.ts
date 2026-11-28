@@ -16,6 +16,7 @@ import {
   isPermissionDeniedError,
   markFirestorePathBlockedByRules,
   notifyCloudSyncBus,
+  notifyFirestoreServerAlive,
   setDocWithTimeout,
   subscribeCloudSyncBus,
 } from '../firebase';
@@ -349,6 +350,7 @@ function createCollectionStore<T extends { id: string; upd?: number; sy?: number
             clearSyncedFromQueue(local, remote);
             onUpdate(merged);
             if (!snapshot.metadata.fromCache) {
+              notifyFirestoreServerAlive();
               flush().catch(() => {});
             }
           },
@@ -370,12 +372,6 @@ function createCollectionStore<T extends { id: string; upd?: number; sy?: number
 
     attachListener();
 
-    poll()
-      .then((merged) => {
-        if (!cancelled) onUpdate(merged);
-      })
-      .catch(() => {});
-
     const handleOnline = () => {
       if (cancelled) return;
       flush().catch(() => {});
@@ -391,7 +387,6 @@ function createCollectionStore<T extends { id: string; upd?: number; sy?: number
     }
 
     pollTimer = setInterval(() => {
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       flush().catch(() => {});
       poll()
         .then((merged) => {
@@ -399,7 +394,7 @@ function createCollectionStore<T extends { id: string; upd?: number; sy?: number
           if (!listenerActive) attachListener();
         })
         .catch(() => {});
-    }, 60000);
+    }, 180000);
 
     return () => {
       cancelled = true;

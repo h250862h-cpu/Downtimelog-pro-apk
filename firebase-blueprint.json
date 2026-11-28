@@ -78,6 +78,24 @@
       },
       "required": ["email", "displayName", "role"]
     },
+    "plant_user_invite": {
+      "title": "Admin-Issued Plant Account Activation",
+      "description": "Pre-authorized email clearance and role permissions created inside APK by Admin so existing or Google Firebase accounts can auto-bind their UID cleanly",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 160 },
+        "role": { "type": "string", "maxLength": 80 },
+        "department": { "type": "string", "maxLength": 120 },
+        "permissions": { "type": "object" },
+        "status": { "type": "string", "maxLength": 30 },
+        "revoked": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "maxLength": 50 },
+        "upd": { "type": "number" }
+      },
+      "required": ["email", "displayName", "role", "status"]
+    },
     "dispatch_entry": {
       "title": "Shift Dispatch & Verification Record",
       "description": "Three-stage production dispatch movement form with unit weights, WH confirmation, and HOD final sign-off",
@@ -427,6 +445,10 @@
     "/plant_users/{userId}": {
       "schema": "plant_user",
       "description": "Registered operator accounts managed exclusively by Plant Administration"
+    },
+    "/plant_user_invites/{inviteId}": {
+      "schema": "plant_user_invite",
+      "description": "Admin-issued email activation clearances for auto-linking existing Firebase Auth and Google Sign-In accounts inside APK"
     },
     "/dispatch_entries/{id}": {
       "schema": "dispatch_entry",

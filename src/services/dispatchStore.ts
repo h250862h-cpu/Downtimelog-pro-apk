@@ -15,6 +15,7 @@ import {
   isPermissionDeniedError,
   markFirestorePathBlockedByRules,
   notifyCloudSyncBus,
+  notifyFirestoreServerAlive,
   setDocWithTimeout,
   subscribeCloudSyncBus,
 } from '../firebase';
@@ -474,6 +475,7 @@ export function subscribeDispatchEntries(
           onUpdate(merged.filter((e) => !e.deleted));
           if (!snapshot.metadata.fromCache) {
             clearFirestorePathBlockedByRules(DISPATCH_COLLECTION);
+            notifyFirestoreServerAlive();
             flushPendingDispatches().catch(() => {});
           }
         },
@@ -501,12 +503,6 @@ export function subscribeDispatchEntries(
 
   attachSnapshot();
 
-  pollDispatchEntries()
-    .then((merged) => {
-      if (!cancelled) onUpdate(merged);
-    })
-    .catch(() => {});
-
   const handleOnline = () => {
     if (cancelled) return;
     flushPendingDispatches().catch(() => {});
@@ -522,14 +518,13 @@ export function subscribeDispatchEntries(
   }
 
   pollTimer = setInterval(() => {
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     flushPendingDispatches().catch(() => {});
     pollDispatchEntries()
       .then((merged) => {
         if (!cancelled) onUpdate(merged);
       })
       .catch(() => {});
-  }, 60000);
+  }, 180000);
 
   return () => {
     cancelled = true;

@@ -204,9 +204,62 @@ let snapshots: Record<BackgroundExcelReportId, BackgroundExcelReportSnapshot> =
 let buildTimer: ReturnType<typeof setTimeout> | null = null;
 let generationNonce = 0;
 let buildInFlight = false;
+let lastCompiledFingerprint = '';
+let queuedFingerprint = '';
 const listeners = new Set<
   (list: BackgroundExcelReportSnapshot[]) => void
 >();
+
+function maxUpdTag(list: Array<{ upd?: number; updatedAt?: string | number; id?: string }> | undefined): string {
+  if (!list || !list.length) return '0';
+  let maxTs = 0;
+  for (let i = 0; i < Math.min(list.length, 25); i++) {
+    const item = list[i];
+    const u = Number(item?.upd || 0);
+    if (u > maxTs) maxTs = u;
+  }
+  return `${list.length}:${maxTs}:${list[0]?.id || ''}`;
+}
+
+function computeDatasetFingerprint(ds: AdminExcelDataset): string {
+  return [
+    ds.machines.length,
+    ds.supervisorName || '',
+    maxUpdTag(ds.downtimeEntries),
+    maxUpdTag(ds.dispatches),
+    maxUpdTag(ds.dieselRequests),
+    maxUpdTag(ds.dieselGrns),
+    `${ds.dieselTank?.currentLevelLitres || 0}:${ds.dieselTank?.lastUpdatedAt || ''}:${ds.dieselTank?.upd || 0}`,
+    maxUpdTag(ds.powerCutLogs),
+    maxUpdTag(ds.generatorLogs),
+    maxUpdTag(ds.scrapSalesInvoices),
+    `${ds.attendanceBatch.length}:${ds.attendanceBatch[0]?.id || ''}:${ds.attendanceBatch[0]?.createdAt || ''}`,
+    `${ds.qcLogs.length}:${ds.qcLogs[0]?.id || ''}:${ds.qcLogs[0]?.createdAt || ''}`,
+    maxUpdTag(ds.qualityTrials),
+    maxUpdTag(ds.sopProductionLogs),
+    maxUpdTag(ds.sopQcChecks),
+    maxUpdTag(ds.sopScrapPipeline),
+    maxUpdTag(ds.sopMixingReports),
+    maxUpdTag(ds.sopHandovers),
+    maxUpdTag(ds.monthlyPlans),
+    maxUpdTag(ds.specialOrders),
+    maxUpdTag(ds.specialOrderProductions),
+    maxUpdTag(ds.specialOrderWhDispatches),
+    maxUpdTag(ds.tqmCapas),
+  ].join('|');
+}
+
+function yieldToMainThread(ms = 80): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+      (window as unknown as {
+        requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number;
+      }).requestIdleCallback(() => setTimeout(resolve, ms), { timeout: 600 });
+    } else {
+      setTimeout(resolve, ms);
+    }
+  });
+}
 
 function emit(): void {
   const ordered = REPORT_ORDER.map((id) => snapshots[id]);
@@ -236,6 +289,8 @@ export function clearBackgroundExcelReports(): void {
   generationNonce += 1;
   buildInFlight = false;
   latestDataset = null;
+  lastCompiledFingerprint = '';
+  queuedFingerprint = '';
   snapshots = createEmptySnapshots();
   emit();
 }
@@ -458,13 +513,17 @@ export async function buildAllAdminExcelReportsNow(
   buildInFlight = true;
   const nonce = ++generationNonce;
   const ds = latestDataset;
+  const fp = computeDatasetFingerprint(ds);
 
   try {
     for (const id of REPORT_ORDER) {
       if (!currentIsAdmin || nonce !== generationNonce) break;
       await compileReportInBackground(id, ds, nonce);
-      // Yield between reports so the UI remains completely responsive
-      await new Promise((r) => setTimeout(r, 25));
+      // Yield to browser idle frame between reports so UI & touch stay smooth
+      await yieldToMainThread(80);
+    }
+    if (currentIsAdmin && nonce === generationNonce) {
+      lastCompiledFingerprint = fp;
     }
   } finally {
     buildInFlight = false;
@@ -484,14 +543,24 @@ export function updateBackgroundExcelDataset(
   currentIsAdmin = true;
   latestDataset = dataset;
 
+  const fp = computeDatasetFingerprint(dataset);
+  const allReady = REPORT_ORDER.every((id) => snapshots[id]?.status === 'ready');
+  if (fp === lastCompiledFingerprint && allReady) {
+    return;
+  }
+  if (fp === queuedFingerprint && buildTimer) {
+    return;
+  }
+  queuedFingerprint = fp;
+
   if (buildTimer) {
     clearTimeout(buildTimer);
   }
-  // Debounce background compilation slightly when live snapshots stream in
+  // Debounce background compilation smoothly while initial snapshots hydrate
   buildTimer = setTimeout(() => {
     buildTimer = null;
     void buildAllAdminExcelReportsNow(true);
-  }, 1500);
+  }, 4000);
 }
 
 export async function regenerateAdminExcelReport(

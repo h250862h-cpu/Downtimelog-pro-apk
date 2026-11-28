@@ -274,6 +274,45 @@ export function getUnifiedPendingQueueBreakdown(): PendingSyncBreakdown {
 }
 
 /**
+ * Fast lightweight outbox flusher: runs ONLY when queued local changes exist.
+ */
+export async function flushAllPendingOutboxesFast(): Promise<{
+  flushedTotal: number;
+  pendingAfter: PendingSyncBreakdown;
+}> {
+  repairAllPendingSyncQueues();
+  const before = getUnifiedPendingQueueBreakdown();
+  if (before.totalPending === 0) {
+    return { flushedTotal: 0, pendingAfter: before };
+  }
+
+  await reconnectFirestoreNetwork(false).catch(() => false);
+  const flushCounts = await Promise.all([
+    flushPendingSyncQueue().catch(() => 0),
+    flushPendingDispatches().catch(() => 0),
+    flushPendingAttendanceBatches().catch(() => 0),
+    flushPendingQCLogs()
+      .then((r) => r.success)
+      .catch(() => 0),
+    flushAllPendingSopData().catch(() => 0),
+    flushPendingUploadedBackgroundDispatches().catch(() => 0),
+    flushPendingProductionPlans().catch(() => 0),
+    flushPendingDieselData().catch(() => 0),
+    flushPendingPowerGenData().catch(() => 0),
+    flushPendingSpecialOrderData().catch(() => 0),
+    flushPendingQualityTrials().catch(() => 0),
+    flushPendingScrapSalesInvoices().catch(() => 0),
+    flushPendingTqmCapas().catch(() => 0),
+    flushPendingPlantUsers().catch(() => 0),
+  ]);
+
+  repairAllPendingSyncQueues();
+  const pendingAfter = getUnifiedPendingQueueBreakdown();
+  const flushedTotal = flushCounts.reduce((s, n) => s + (Number(n) || 0), 0);
+  return { flushedTotal, pendingAfter };
+}
+
+/**
  * Forces a full Firestore network wake-up, auto-repairs stuck device outbox queues,
  * flushes all queued mobile/desktop offline writes across every plant module,
  * and pulls fresh server-side snapshots (`getDocsFromServer`).
@@ -286,7 +325,7 @@ export async function runFullCloudSyncNow(
   }
   repairAllPendingSyncQueues();
   const pendingBefore = getUnifiedPendingQueueBreakdown();
-  await reconnectFirestoreNetwork(false).catch(() => false);
+  await reconnectFirestoreNetwork(true).catch(() => false);
   const health = await probeFirestoreCloudHealth();
 
   const flushCounts = await Promise.all([

@@ -57,7 +57,6 @@ let updateReloadInProgress = false;
 
 export async function applyLiveAppUpdate(targetBuildId?: string): Promise<void> {
   if (typeof window === 'undefined' || updateReloadInProgress) return;
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   updateReloadInProgress = true;
 
   const markId = targetBuildId || `manual_${Date.now()}`;
@@ -92,9 +91,11 @@ export async function applyLiveAppUpdate(targetBuildId?: string): Promise<void> 
 }
 
 export async function fetchServerVersion(): Promise<ServerVersionInfo | null> {
-  if (typeof window === 'undefined' || !import.meta.env.PROD || !navigator.onLine) {
+  if (typeof window === 'undefined' || !import.meta.env.PROD) {
     return null;
   }
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 3500) : null;
   try {
     const res = await fetch(`/version.json?t=${Date.now()}`, {
       cache: 'no-store',
@@ -102,6 +103,7 @@ export async function fetchServerVersion(): Promise<ServerVersionInfo | null> {
         'Cache-Control': 'no-cache, no-store, must-revalidate',
         Pragma: 'no-cache',
       },
+      ...(controller ? { signal: controller.signal } : {}),
     });
     if (!res.ok) return null;
     const data = (await res.json()) as Partial<ServerVersionInfo>;
@@ -112,6 +114,8 @@ export async function fetchServerVersion(): Promise<ServerVersionInfo | null> {
     };
   } catch {
     return null;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 

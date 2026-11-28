@@ -433,11 +433,10 @@ export function subscribeScrapSalesInvoices(
   }
 
   pollTimer = setInterval(() => {
-    if (!cancelled && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
-      flushPendingScrapSalesInvoices().catch(() => {});
-      pollScrapSalesInvoices().then((res) => !cancelled && onUpdate(res));
-    }
-  }, 60000);
+    if (cancelled) return;
+    flushPendingScrapSalesInvoices().catch(() => {});
+    pollScrapSalesInvoices().then((res) => !cancelled && onUpdate(res));
+  }, 180000);
 
   return () => {
     cancelled = true;

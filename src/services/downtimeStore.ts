@@ -18,6 +18,7 @@ import {
   isPermissionDeniedError,
   markFirestorePathBlockedByRules,
   notifyCloudSyncBus,
+  notifyFirestoreServerAlive,
   OperationType,
   reconnectFirestoreNetwork,
   setDocWithTimeout,
@@ -858,6 +859,7 @@ export function subscribeFirebaseEntries(
             onSyncStatus('syncing', `Loaded local cache (${snapshot.size}); reaching Firestore server...`);
           } else {
             clearFirestorePathBlockedByRules('downtime_entries');
+            notifyFirestoreServerAlive();
             onSyncStatus('synced', `Live synced with Firestore server (${snapshot.size} records)`);
             flushPendingSyncQueue().catch(() => {});
           }
@@ -896,13 +898,11 @@ export function subscribeFirebaseEntries(
   startLiveSync();
 
   const flushInterval = setInterval(() => {
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     if (getPendingSyncQueue().length === 0) return;
     flushPendingSyncQueue().catch(() => {});
-  }, 15000);
+  }, 20000);
 
   const pollInterval = setInterval(() => {
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     pollFirebaseEntries(onUpdate)
       .then(() => {
         if (!listenerActive) {
@@ -910,7 +910,7 @@ export function subscribeFirebaseEntries(
         }
       })
       .catch(() => {});
-  }, 60000);
+  }, 180000);
 
   const handleOnline = () => {
     onSyncStatus('syncing', 'Network reconnected. Reconnecting to Firestore server...');

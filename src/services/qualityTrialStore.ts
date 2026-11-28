@@ -318,11 +318,6 @@ export function subscribeQualityTrials(
   };
 
   attach();
-  pollQualityTrials()
-    .then((merged) => {
-      if (!cancelled) onUpdate(merged);
-    })
-    .catch(() => {});
 
   const handleOnline = () => {
     if (cancelled) return;
@@ -339,14 +334,14 @@ export function subscribeQualityTrials(
   }
 
   pollTimer = setInterval(() => {
-    if (cancelled || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
+    if (cancelled) return;
     flushPendingQualityTrials().catch(() => {});
     pollQualityTrials()
       .then((merged) => {
         if (!cancelled) onUpdate(merged);
       })
       .catch(() => {});
-  }, 60000);
+  }, 180000);
 
   return () => {
     cancelled = true;

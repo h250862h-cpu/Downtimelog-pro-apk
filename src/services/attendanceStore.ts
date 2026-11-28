@@ -414,11 +414,6 @@ export function subscribeAttendanceBatches(
   };
 
   start();
-  pollAttendanceBatches()
-    .then((merged) => {
-      if (!cancelled) onUpdate(merged);
-    })
-    .catch(() => {});
 
   const handleOnline = () => {
     if (cancelled) return;
@@ -435,14 +430,14 @@ export function subscribeAttendanceBatches(
   }
 
   const pollTimer = setInterval(() => {
-    if (cancelled || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
+    if (cancelled) return;
     flushPendingAttendanceBatches().catch(() => {});
     pollAttendanceBatches()
       .then((merged) => {
         if (!cancelled) onUpdate(merged);
       })
       .catch(() => {});
-  }, 60000);
+  }, 180000);
 
   return () => {
     cancelled = true;
@@ -795,11 +790,6 @@ export function subscribeQCLogs(onUpdate: (logs: QCInspectionRecord[]) => void) 
   };
 
   start();
-  pollQCLogs()
-    .then((merged) => {
-      if (!cancelled) onUpdate(merged);
-    })
-    .catch(() => {});
 
   const handleOnline = () => {
     if (cancelled) return;
@@ -816,14 +806,14 @@ export function subscribeQCLogs(onUpdate: (logs: QCInspectionRecord[]) => void) 
   }
 
   const pollTimer = setInterval(() => {
-    if (cancelled || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
+    if (cancelled) return;
     flushPendingQCLogs().catch(() => {});
     pollQCLogs()
       .then((merged) => {
         if (!cancelled) onUpdate(merged);
       })
       .catch(() => {});
-  }, 60000);
+  }, 180000);
 
   return () => {
     cancelled = true;

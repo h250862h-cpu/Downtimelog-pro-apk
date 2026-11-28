@@ -19,7 +19,7 @@ import {
   DocumentData,
   DocumentReference,
   DocumentSnapshot,
-  enableNetwork,
+  Firestore,
   getDoc,
   getDocFromServer,
   getDocs,
@@ -27,10 +27,13 @@ import {
   getFirestore,
   initializeFirestore,
   onSnapshot,
+  persistentLocalCache,
+  persistentMultipleTabManager,
   query,
   Query,
   QuerySnapshot,
   setDoc,
+  terminate,
   where,
 } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
@@ -54,11 +57,25 @@ function createFirestoreInstance() {
       {
         ignoreUndefinedProperties: true,
         experimentalAutoDetectLongPolling: true,
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
       },
       dbId
     );
   } catch {
-    return getFirestore(app, dbId);
+    try {
+      return initializeFirestore(
+        app,
+        {
+          ignoreUndefinedProperties: true,
+          experimentalAutoDetectLongPolling: true,
+        },
+        dbId
+      );
+    } catch {
+      return getFirestore(app, dbId);
+    }
   }
 }
 
@@ -294,68 +311,81 @@ export async function setDocWithTimeout(
   );
 }
 
+let lastServerAliveEmitAt = 0;
+export function notifyFirestoreServerAlive(): void {
+  if (typeof window === 'undefined') return;
+  const now = Date.now();
+  if (now - lastServerAliveEmitAt < 4000) return;
+  lastServerAliveEmitAt = now;
+  try {
+    window.dispatchEvent(new CustomEvent('lgplast-firestore-online'));
+  } catch {}
+}
+
 /**
- * Server-first collection read so manual sync & polling always pull
- * updates created by other phones/devices when online (bounded by timeout).
+ * Server-first collection read so manual sync & reconciliation pull
+ * updates from Firestore server and fall back quickly to persistent IndexedDB cache.
  */
 export async function getCollectionDocsServerFirst<T = DocumentData>(
   colOrQuery: CollectionReference<T> | Query<T>
 ): Promise<QuerySnapshot<T>> {
-  const isBrowserOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
-  if (isBrowserOnline) {
-    await ensureFirebaseAuth().catch(() => false);
-    const refPath = (colOrQuery as any)?.path;
-    try {
-      return await withTimeout(
-        getDocsFromServer(colOrQuery),
-        10000,
-        'Firestore server collection query timed out'
-      );
-    } catch (err: any) {
-      if (isPermissionDeniedError(err)) {
-        if (typeof refPath === 'string') {
-          markFirestorePathBlockedByRules(refPath);
-        }
-        throw err;
+  await ensureFirebaseAuth().catch(() => false);
+  const refPath = (colOrQuery as any)?.path;
+  try {
+    const snap = await withTimeout(
+      getDocsFromServer(colOrQuery),
+      5500,
+      'Firestore server collection query timed out'
+    );
+    notifyFirestoreServerAlive();
+    return snap;
+  } catch (err: any) {
+    if (isPermissionDeniedError(err)) {
+      if (typeof refPath === 'string') {
+        markFirestorePathBlockedByRules(refPath);
       }
+      throw err;
     }
   }
-  return await withTimeout(getDocs(colOrQuery), 5000, 'Firestore local cache query timed out');
+  return await withTimeout(getDocs(colOrQuery), 3500, 'Firestore local cache query timed out');
 }
 
 /**
- * Server-first single document read (with local cache fallback if genuinely offline).
+ * Server-first single document read (fast server read with persistent IndexedDB fallback).
  */
 export async function getDocServerFirst<T = DocumentData>(
   docRef: DocumentReference<T>
 ): Promise<DocumentSnapshot<T>> {
-  const isBrowserOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
-  if (isBrowserOnline) {
-    await ensureFirebaseAuth().catch(() => false);
-    const refPath = (docRef as any)?.path;
-    try {
-      return await withTimeout(
-        getDocFromServer(docRef),
-        8000,
-        'Firestore server document read timed out'
-      );
-    } catch (err: any) {
-      if (isPermissionDeniedError(err)) {
-        if (typeof refPath === 'string') {
-          markFirestorePathBlockedByRules(refPath);
-        }
-        throw err;
+  await ensureFirebaseAuth().catch(() => false);
+  const refPath = (docRef as any)?.path;
+  try {
+    const snap = await withTimeout(
+      getDocFromServer(docRef),
+      4500,
+      'Firestore server document read timed out'
+    );
+    notifyFirestoreServerAlive();
+    return snap;
+  } catch (err: any) {
+    if (isPermissionDeniedError(err)) {
+      if (typeof refPath === 'string') {
+        markFirestorePathBlockedByRules(refPath);
       }
+      throw err;
     }
   }
-  return await withTimeout(getDoc(docRef), 4000, 'Firestore local cache document read timed out');
+  return await withTimeout(getDoc(docRef), 3000, 'Firestore local cache document read timed out');
 }
 
+/**
+ * Ensures Firebase Auth and rule-access state are hydrated for live cloud calls.
+ * Never calls `enableNetwork(db)` because Firestore is kept enabled by default and
+ * calling `enableNetwork(db)` while a WriteStream handshake/mutation is active
+ * resets `PersistentWriteStream.state` without closing the stream (`ID: da08`).
+ */
 export async function reconnectFirestoreNetwork(force: boolean = false): Promise<boolean> {
   if (force) {
-    try {
-      await enableNetwork(db);
-    } catch {}
+    resetFirestorePathAccessCache();
   }
   return await ensureFirebaseAuth().catch(() => false);
 }
@@ -390,9 +420,7 @@ export async function probeFirestoreCloudHealth(): Promise<{
 }
 
 export async function testConnection() {
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    return;
-  }
+  await reconnectFirestoreNetwork(true).catch(() => false);
   const authed = await ensureFirebaseAuth().catch(() => false);
   if (!authed || !auth.currentUser) {
     return;
@@ -405,9 +433,6 @@ export async function testConnection() {
     );
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-        return;
-      }
       await new Promise((resolve) => setTimeout(resolve, 600));
       try {
         await reconnectFirestoreNetwork(true);
@@ -510,6 +535,15 @@ export function isCreatedPlantAccountEmail(
   return Boolean(matched && matched.status !== 'suspended' && !matched.revoked);
 }
 
+export const PLANT_USER_INVITES_COLLECTION = 'plant_user_invites';
+
+export function emailToInviteId(email: string): string {
+  return email
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]/g, '_');
+}
+
 export function normalizePlantLoginIdentifier(identifier: string): string {
   const norm = identifier.trim().toLowerCase();
   if (!norm) return '';
@@ -561,6 +595,79 @@ async function ensurePrimaryAdminPlantUserDoc(
   } catch {}
 }
 
+async function tryClaimPlantUserInviteDoc(
+  uid: string,
+  email: string,
+  emailVerified: boolean
+): Promise<PlantUserAccount | null> {
+  const normEmail = email.trim().toLowerCase();
+  if (!uid || !normEmail || !emailVerified) return null;
+  try {
+    const inviteRef = doc(db, PLANT_USER_INVITES_COLLECTION, emailToInviteId(normEmail));
+    const inviteSnap = await getDocFromServer(inviteRef).catch(() => null);
+    if (!inviteSnap || !inviteSnap.exists()) return null;
+    const invite = inviteSnap.data() as PlantUserAccount;
+    if (!invite || invite.status === 'suspended' || invite.revoked) return null;
+    const nowMs = Date.now();
+    const claimed: PlantUserAccount = {
+      uid,
+      email: normEmail,
+      displayName: (invite.displayName || '').trim() || normEmail.split('@')[0].toUpperCase(),
+      role: invite.role || 'Machine Operator',
+      department: invite.department || 'Extrusion & Production',
+      permissions: invite.permissions
+        ? { ...ZERO_PERMISSIONS, ...invite.permissions }
+        : getDefaultPermissionsForRole(invite.role || 'Machine Operator'),
+      createdBy: invite.createdBy || PRIMARY_ADMIN_EMAIL,
+      createdAt: invite.createdAt || new Date(nowMs).toISOString(),
+      status: 'active',
+      revoked: false,
+      upd: nowMs,
+      sy: nowMs,
+    };
+    await setDocWithTimeout(doc(db, 'plant_users', uid), deepSanitizeForFirestore(claimed), {
+      merge: true,
+    });
+    clearFirestorePathBlockedByRules('plant_users');
+    cacheVerifiedUserLocally(claimed);
+    return claimed;
+  } catch {
+    return null;
+  }
+}
+
+export async function refreshPrimaryAdminVerificationStatus(): Promise<{
+  emailVerified: boolean;
+  uid: string | null;
+}> {
+  if (!auth.currentUser) return { emailVerified: false, uid: null };
+  await auth.currentUser.reload().catch(() => {});
+  await auth.currentUser.getIdToken(true).catch(() => {});
+  if (
+    auth.currentUser.email?.trim().toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase() &&
+    auth.currentUser.emailVerified
+  ) {
+    await ensurePrimaryAdminPlantUserDoc(
+      auth.currentUser.uid,
+      auth.currentUser.email,
+      true,
+      auth.currentUser.displayName
+    );
+    resetFirestorePathAccessCache();
+  }
+  return {
+    emailVerified: Boolean(auth.currentUser.emailVerified),
+    uid: auth.currentUser.uid,
+  };
+}
+
+export async function sendPrimaryAdminVerificationLink(): Promise<void> {
+  if (!auth.currentUser) {
+    throw new Error('Sign in as Administrator first.');
+  }
+  await sendEmailVerification(auth.currentUser);
+}
+
 async function finalizeAuthenticatedPlantSession(
   firebaseUser: import('firebase/auth').User,
   normalizedHintEmail?: string
@@ -576,7 +683,6 @@ async function finalizeAuthenticatedPlantSession(
       firebaseUser.displayName
     );
   } else if (isMaster && !firebaseUser.emailVerified) {
-    // Remind/send verification link once if Primary Admin signed in via Email/Password without verification
     const ownSnap = await getDocFromServer(doc(db, 'plant_users', firebaseUser.uid)).catch(() => null);
     if (!ownSnap || !ownSnap.exists()) {
       try {
@@ -587,6 +693,11 @@ async function finalizeAuthenticatedPlantSession(
         }
       } catch {}
     }
+  } else if (firebaseUser.emailVerified) {
+    const ownSnap = await getDocFromServer(doc(db, 'plant_users', firebaseUser.uid)).catch(() => null);
+    if (!ownSnap || !ownSnap.exists()) {
+      await tryClaimPlantUserInviteDoc(firebaseUser.uid, email, true);
+    }
   }
 
   const latestUsers = await fetchPlantUsersDirectory();
@@ -596,14 +707,16 @@ async function finalizeAuthenticatedPlantSession(
     setActiveSessionUser(null);
     await signOut(auth).catch(() => {});
     throw new Error(
-      'Access Denied: Only accounts created by the Plant Administrator can sign in to this system.'
+      `BLOCKED_UNREGISTERED_ACCOUNT:${email}:Access Denied — Only accounts created inside the APK by the Plant Administrator can sign in.`
     );
   }
 
   if (!isMaster && (matched?.status === 'suspended' || matched?.revoked)) {
     setActiveSessionUser(null);
     await signOut(auth).catch(() => {});
-    throw new Error('This account has been suspended or revoked by the Plant Administrator.');
+    throw new Error(
+      `BLOCKED_SUSPENDED_ACCOUNT:${email}:This account (${email}) is currently suspended or blocked. Ask the Plant Administrator to unblock it inside the APK.`
+    );
   }
 
   const resolvedDisplayName =
@@ -786,10 +899,11 @@ export async function verifyAdminCredentialsOnly(
   const verifyAppName = `AdminVerify_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
   const verifyApp = initializeApp(firebaseConfig, verifyAppName);
   const verifyAuth = getAuth(verifyApp);
+  let verifyDb: Firestore | null = null;
 
   try {
     const cred = await signInWithEmailAndPassword(verifyAuth, normEmail, trimmedPass);
-    const verifyDb = getFirestore(verifyApp, dbId);
+    verifyDb = getFirestore(verifyApp, dbId);
     let matched: PlantUserAccount | undefined;
 
     try {
@@ -846,6 +960,9 @@ export async function verifyAdminCredentialsOnly(
 
     return { email: normEmail, displayName: resolvedDisplayName, role: resolvedRole };
   } finally {
+    if (verifyDb) {
+      await terminate(verifyDb).catch(() => {});
+    }
     await signOut(verifyAuth).catch(() => {});
     await deleteApp(verifyApp).catch(() => {});
   }
@@ -1051,11 +1168,17 @@ export async function flushPendingPlantUsers(): Promise<number> {
     }
     try {
       const syncTs = Math.max(Date.now(), found.upd || 0);
-      const payload = deepSanitizeForFirestore({ ...found, sy: syncTs });
+      const normFoundEmail = found.email.trim().toLowerCase();
+      const payload = deepSanitizeForFirestore({ ...found, email: normFoundEmail, sy: syncTs });
       await setDocWithTimeout(doc(db, 'plant_users', uid), payload, { merge: true });
+      await setDocWithTimeout(
+        doc(db, PLANT_USER_INVITES_COLLECTION, emailToInviteId(normFoundEmail)),
+        payload,
+        { merge: true }
+      ).catch(() => {});
       removePendingPlantUser(uid);
       const latest = getLocalPlantUsers().map((u) =>
-        u.uid === uid ? { ...found, sy: syncTs } : u
+        u.uid === uid ? { ...found, email: normFoundEmail, sy: syncTs } : u
       );
       saveLocalPlantUsers(latest);
       flushed++;
@@ -1100,13 +1223,19 @@ export async function fetchPlantUsersDirectory(): Promise<PlantUserAccount[]> {
       if (ownSnap.exists()) {
         const raw = ownSnap.data() as PlantUserAccount;
         ownAccount = { ...raw, uid: raw.uid || ownSnap.id, sy: raw.sy || raw.upd || 1 };
-      } else if (currentEmail) {
-        const q = query(collection(db, 'plant_users'), where('email', '==', currentEmail));
-        const qSnap = await getCollectionDocsServerFirst(q);
-        qSnap.forEach((d) => {
-          const raw = d.data() as PlantUserAccount;
-          ownAccount = { ...raw, uid: raw.uid || d.id, sy: raw.sy || raw.upd || 1 };
-        });
+      } else {
+        if (auth.currentUser.emailVerified && currentEmail) {
+          const claimed = await tryClaimPlantUserInviteDoc(currentUid, currentEmail, true);
+          if (claimed) ownAccount = claimed;
+        }
+        if (!ownAccount && currentEmail) {
+          const q = query(collection(db, 'plant_users'), where('email', '==', currentEmail));
+          const qSnap = await getCollectionDocsServerFirst(q);
+          qSnap.forEach((d) => {
+            const raw = d.data() as PlantUserAccount;
+            ownAccount = { ...raw, uid: raw.uid || d.id, sy: raw.sy || raw.upd || 1 };
+          });
+        }
       }
     } catch {}
 
@@ -1354,15 +1483,14 @@ export function subscribePlantUsers(
   }
 
   pollInterval = setInterval(() => {
-    if (!cancelled && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
-      flushPendingPlantUsers().catch(() => {});
-      fetchPlantUsersDirectory()
-        .then((users) => {
-          if (!cancelled) onUpdate(users);
-        })
-        .catch(() => {});
-    }
-  }, 20000);
+    if (cancelled) return;
+    flushPendingPlantUsers().catch(() => {});
+    fetchPlantUsersDirectory()
+      .then((users) => {
+        if (!cancelled) onUpdate(users);
+      })
+      .catch(() => {});
+  }, 180000);
 
   return () => {
     cancelled = true;
@@ -1376,10 +1504,16 @@ export function subscribePlantUsers(
   };
 }
 
+export interface CreateOrUnblockAccountResult extends PlantUserAccount {
+  cloudSynced: boolean;
+  cloudError?: string;
+  linkedExistingAuth?: boolean;
+}
+
 /**
- * Admin-Only Operator / Staff Login Registration
+ * Admin-Only Operator / Staff Login Registration & Blocked Firebase Account Recovery
  * Supports either full email or short username (auto-normalized to @plant.co.zw).
- * Uses a secondary Firebase App instance so that the active Admin stays signed in.
+ * Handles both brand-new Firebase Auth accounts AND pre-existing / blocked Firebase Auth / Google Sign-In accounts seamlessly inside the APK.
  */
 export async function adminCreateOperatorAccount(
   adminAuthorizerEmail: string,
@@ -1389,8 +1523,9 @@ export async function adminCreateOperatorAccount(
   role: PlantRole = 'Machine Operator',
   department: string = 'Production',
   permissions?: UserPermissions,
-  adminPassword?: string
-): Promise<PlantUserAccount> {
+  adminPassword?: string,
+  options?: { allowExistingWithoutPassword?: boolean }
+): Promise<CreateOrUnblockAccountResult> {
   if (!isAuthorizedAdminEmail(adminAuthorizerEmail)) {
     throw new Error(
       `Unauthorized: ${adminAuthorizerEmail} is not a designated Admin or Production HOD.`
@@ -1402,30 +1537,67 @@ export async function adminCreateOperatorAccount(
     normalizedEmail = `${normalizedEmail}@plant.co.zw`;
   }
 
-  if (!normalizedEmail || !newPassword || newPassword.length < 6) {
-    throw new Error('Login ID/Email is required and password must be at least 6 characters.');
+  const trimmedPassword = (newPassword || '').trim();
+  const allowNoPasswordExisting = Boolean(options?.allowExistingWithoutPassword);
+
+  if (!normalizedEmail) {
+    throw new Error('Login ID or Email is required.');
   }
+  if (!allowNoPasswordExisting && (!trimmedPassword || trimmedPassword.length < 6)) {
+    throw new Error('Password must be at least 6 characters (or enable "Activate Existing Google/Firebase Email").');
+  }
+
+  const inviteId = emailToInviteId(normalizedEmail);
+  const existingLocal = getLocalPlantUsers().find(
+    (u) => u.email.trim().toLowerCase() === normalizedEmail
+  );
 
   const secondaryAppName = `AdminProvision_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
   const secondaryApp = initializeApp(firebaseConfig, secondaryAppName);
   const secondaryAuth = getAuth(secondaryApp);
+  let adminSecondaryDb: Firestore | null = null;
 
   try {
-    let createdUid = `staff_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
-    try {
-      const cred = await createUserWithEmailAndPassword(secondaryAuth, normalizedEmail, newPassword);
-      createdUid = cred.user.uid;
-      if (displayName && cred.user) {
-        await updateProfile(cred.user, { displayName: displayName.trim() });
+    await ensureFirebaseAuth().catch(() => false);
+    let createdUid = existingLocal?.uid && existingLocal.uid !== 'admin-master'
+      ? existingLocal.uid
+      : `invite_${inviteId}`;
+    let linkedExistingAuth = false;
+
+    if (trimmedPassword.length >= 6) {
+      try {
+        const cred = await createUserWithEmailAndPassword(secondaryAuth, normalizedEmail, trimmedPassword);
+        createdUid = cred.user.uid;
+        if (displayName && cred.user) {
+          await updateProfile(cred.user, { displayName: displayName.trim() }).catch(() => {});
+        }
+      } catch (authErr: any) {
+        if (authErr?.code === 'auth/email-already-in-use') {
+          linkedExistingAuth = true;
+          try {
+            const existingCred = await signInWithEmailAndPassword(
+              secondaryAuth,
+              normalizedEmail,
+              trimmedPassword
+            );
+            createdUid = existingCred.user.uid;
+          } catch {
+            // Existing Google Sign-In or different password in Firebase Auth: keep/use deterministic invite UID so Admin can unblock immediately inside APK
+            createdUid =
+              existingLocal?.uid && existingLocal.uid !== 'admin-master'
+                ? existingLocal.uid
+                : `invite_${inviteId}`;
+          }
+        } else {
+          throw authErr;
+        }
       }
-    } catch (authErr: any) {
-      if (authErr?.code === 'auth/email-already-in-use') {
-        throw new Error(`Login ID ${normalizedEmail} is already registered in Firebase Auth.`);
-      }
-      throw authErr;
+    } else {
+      linkedExistingAuth = true;
     }
 
-    const resolvedDisplayName = displayName.trim() || normalizedEmail.split('@')[0].toUpperCase();
+    const resolvedDisplayName =
+      displayName.trim() || existingLocal?.displayName || normalizedEmail.split('@')[0].toUpperCase();
     const effectiveRole: PlantRole = role;
     const effectivePermissions: UserPermissions = permissions
       ? { ...ZERO_PERMISSIONS, ...permissions }
@@ -1440,56 +1612,121 @@ export async function adminCreateOperatorAccount(
       department: department || 'Plant Floor',
       permissions: effectivePermissions,
       createdBy: adminAuthorizerEmail.trim(),
-      createdAt: new Date(nowMs).toISOString(),
+      createdAt: existingLocal?.createdAt || new Date(nowMs).toISOString(),
       status: 'active',
       upd: nowMs,
       sy: 0,
       revoked: false,
     };
 
-    // Update local cache and queue immediately so cross-device flush recovers even if offline
+    // Update local cache (deduplicating any older entry for the same email) and queue immediately
     const stored = getLocalPlantUsers();
-    const updatedLocal = [newAccount, ...stored.filter((u) => u.uid !== newAccount.uid)];
-    saveLocalPlantUsers(updatedLocal);
+    const updatedLocal = [
+      newAccount,
+      ...stored.filter(
+        (u) =>
+          u.uid !== newAccount.uid &&
+          u.email.trim().toLowerCase() !== normalizedEmail
+      ),
+    ];
+    saveLocalPlantUsers(ensureSystemMasterAdminInList(updatedLocal));
     addPendingPlantUser(newAccount.uid);
     notifyCloudSyncBus('plant_users');
 
+    let cloudSynced = false;
+    let cloudError: string | undefined;
+
     try {
+      clearFirestorePathBlockedByRules('plant_users');
+      clearFirestorePathBlockedByRules(PLANT_USER_INVITES_COLLECTION);
       const syncTs = Math.max(Date.now(), nowMs);
       const syncedPayload = deepSanitizeForFirestore({ ...newAccount, sy: syncTs });
 
       if (auth.currentUser) {
-        const userDocRef = doc(db, 'plant_users', createdUid);
-        await setDocWithTimeout(userDocRef, syncedPayload, { merge: true });
+        await setDocWithTimeout(doc(db, 'plant_users', createdUid), syncedPayload, { merge: true });
+        await setDocWithTimeout(
+          doc(db, PLANT_USER_INVITES_COLLECTION, inviteId),
+          syncedPayload,
+          { merge: true }
+        );
+        cloudSynced = true;
       } else if (adminPassword) {
         await signOut(secondaryAuth).catch(() => {});
-        await signInWithEmailAndPassword(
+        const adminCred = await signInWithEmailAndPassword(
           secondaryAuth,
           adminAuthorizerEmail.trim().toLowerCase(),
           adminPassword.trim()
         );
-        const adminSecondaryDb = getFirestore(secondaryApp, dbId);
-        await setDocWithTimeout(doc(adminSecondaryDb, 'plant_users', createdUid), syncedPayload, {
-          merge: true,
-        });
+        adminSecondaryDb = getFirestore(secondaryApp, dbId);
+        await setDocWithTimeout(
+          doc(adminSecondaryDb, 'plant_users', createdUid),
+          syncedPayload,
+          { merge: true }
+        );
+        await setDocWithTimeout(
+          doc(adminSecondaryDb, PLANT_USER_INVITES_COLLECTION, inviteId),
+          syncedPayload,
+          { merge: true }
+        );
+        if (
+          adminAuthorizerEmail.trim().toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase() &&
+          adminCred.user.emailVerified
+        ) {
+          await setDocWithTimeout(
+            doc(adminSecondaryDb, 'plant_users', adminCred.user.uid),
+            deepSanitizeForFirestore({
+              uid: adminCred.user.uid,
+              email: PRIMARY_ADMIN_EMAIL,
+              displayName: adminCred.user.displayName || 'Plant Administrator',
+              role: 'Plant Administrator',
+              department: 'Management',
+              permissions: { ...FULL_ADMIN_PERMISSIONS },
+              status: 'active',
+              revoked: false,
+              upd: syncTs,
+              sy: syncTs,
+            }),
+            { merge: true }
+          ).catch(() => {});
+        }
+        cloudSynced = true;
+      } else {
+        cloudError = 'Admin Firebase Auth session is not active on this device yet.';
       }
 
-      if (auth.currentUser || adminPassword) {
+      if (cloudSynced) {
         removePendingPlantUser(createdUid);
         saveLocalPlantUsers(
           getLocalPlantUsers().map((u) => (u.uid === createdUid ? { ...u, sy: syncTs } : u))
         );
         notifyCloudSyncBus('plant_users');
       }
-    } catch (dbErr) {
+    } catch (dbErr: any) {
+      cloudError = dbErr?.message || String(dbErr);
+      if (isPermissionDeniedError(dbErr)) {
+        markFirestorePathBlockedByRules('plant_users');
+      }
       console.warn('Could not write to plant_users Firestore collection; queued in outbox:', dbErr);
     }
 
-    await signOut(secondaryAuth);
-    await deleteApp(secondaryApp);
+    if (adminSecondaryDb) {
+      await terminate(adminSecondaryDb).catch(() => {});
+      adminSecondaryDb = null;
+    }
+    await signOut(secondaryAuth).catch(() => {});
+    await deleteApp(secondaryApp).catch(() => {});
 
-    return newAccount;
+    return {
+      ...newAccount,
+      sy: cloudSynced ? Date.now() : 0,
+      cloudSynced,
+      cloudError,
+      linkedExistingAuth,
+    };
   } catch (err) {
+    if (adminSecondaryDb) {
+      await terminate(adminSecondaryDb).catch(() => {});
+    }
     await signOut(secondaryAuth).catch(() => {});
     await deleteApp(secondaryApp).catch(() => {});
     throw err;
@@ -1516,12 +1753,14 @@ export async function adminUpdateUserAccess(
     );
   }
 
+  const normEmail = targetUser.email.trim().toLowerCase();
   const nextDisplayName = updates.displayName?.trim() || targetUser.displayName;
   const nextStatus = updates.status || targetUser.status || 'active';
   const nowMs = Date.now();
 
   const updatedAccount: PlantUserAccount = {
     ...targetUser,
+    email: normEmail,
     displayName: nextDisplayName,
     role: updates.role,
     department: updates.department,
@@ -1539,7 +1778,7 @@ export async function adminUpdateUserAccess(
   // Persist locally & queue first so outbox guarantees delivery across devices
   const stored = getLocalPlantUsers();
   const idx = stored.findIndex(
-    (u) => u.uid === updatedAccount.uid || u.email.toLowerCase() === updatedAccount.email.toLowerCase()
+    (u) => u.uid === updatedAccount.uid || u.email.toLowerCase() === normEmail
   );
   if (idx >= 0) {
     stored[idx] = updatedAccount;
@@ -1552,13 +1791,17 @@ export async function adminUpdateUserAccess(
 
   try {
     await ensureFirebaseAuth();
+    clearFirestorePathBlockedByRules('plant_users');
     const syncTs = Math.max(Date.now(), nowMs);
-    const userDocRef = doc(db, 'plant_users', updatedAccount.uid);
+    const syncedPayload = deepSanitizeForFirestore({ ...updatedAccount, sy: syncTs });
+    await setDocWithTimeout(doc(db, 'plant_users', updatedAccount.uid), syncedPayload, {
+      merge: true,
+    });
     await setDocWithTimeout(
-      userDocRef,
-      deepSanitizeForFirestore({ ...updatedAccount, sy: syncTs }),
+      doc(db, PLANT_USER_INVITES_COLLECTION, emailToInviteId(normEmail)),
+      syncedPayload,
       { merge: true }
-    );
+    ).catch(() => {});
     removePendingPlantUser(updatedAccount.uid);
     saveLocalPlantUsers(
       getLocalPlantUsers().map((u) => (u.uid === updatedAccount.uid ? { ...u, sy: syncTs } : u))
@@ -1569,6 +1812,117 @@ export async function adminUpdateUserAccess(
   }
 
   return updatedAccount;
+}
+
+/**
+ * Admin-Only: Unblock, Activate & Create Cloud Records inside the APK for ALL blocked/pending/suspended Firebase accounts.
+ */
+export async function unblockAndCreateAllAccountsInApk(
+  adminAuthorizerEmail: string
+): Promise<{
+  totalProcessed: number;
+  syncedCount: number;
+  failedCount: number;
+  lastError?: string;
+}> {
+  if (!isAuthorizedAdminEmail(adminAuthorizerEmail)) {
+    throw new Error('Unauthorized: Only Plant Administrators or Production HOD can unblock accounts.');
+  }
+
+  resetFirestorePathAccessCache();
+  const authed = await ensureFirebaseAuth().catch(() => false);
+  if (!authed || !auth.currentUser) {
+    throw new Error('Sign in with your Firebase Administrator session first to create/unblock accounts.');
+  }
+
+  if (
+    auth.currentUser.email?.trim().toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase() &&
+    auth.currentUser.emailVerified
+  ) {
+    await ensurePrimaryAdminPlantUserDoc(
+      auth.currentUser.uid,
+      auth.currentUser.email,
+      true,
+      auth.currentUser.displayName
+    );
+  }
+
+  const currentList = ensureSystemMasterAdminInList(getLocalPlantUsers());
+  const nowMs = Date.now();
+  let syncedCount = 0;
+  let failedCount = 0;
+  let lastError: string | undefined;
+
+  const updatedList: PlantUserAccount[] = [];
+  for (const acc of currentList) {
+    const normEmail = (acc.email || '').trim().toLowerCase();
+    if (!normEmail) continue;
+    const isBlockedOrPending =
+      acc.status === 'suspended' ||
+      Boolean(acc.revoked) ||
+      !acc.sy ||
+      acc.sy === 0 ||
+      Boolean(acc.upd && acc.upd > acc.sy);
+
+    if (acc.uid === 'admin-master' && !isBlockedOrPending) {
+      updatedList.push(acc);
+      continue;
+    }
+
+    const resolvedUid =
+      acc.uid === 'admin-master' &&
+      auth.currentUser.email?.trim().toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase()
+        ? auth.currentUser.uid
+        : acc.uid;
+
+    const restoredPerms =
+      acc.permissions && Object.values(acc.permissions).some(Boolean)
+        ? { ...ZERO_PERMISSIONS, ...acc.permissions }
+        : getDefaultPermissionsForRole(acc.role || 'Machine Operator');
+
+    const activated: PlantUserAccount = {
+      ...acc,
+      uid: resolvedUid,
+      email: normEmail,
+      role: acc.role || 'Machine Operator',
+      department: acc.department || 'Extrusion & Production',
+      permissions: restoredPerms,
+      status: 'active',
+      revoked: false,
+      revokedAt: undefined,
+      upd: Math.max(nowMs, acc.upd || 0),
+    };
+
+    try {
+      const payload = deepSanitizeForFirestore({ ...activated, sy: nowMs });
+      if (resolvedUid !== 'admin-master') {
+        await setDocWithTimeout(doc(db, 'plant_users', resolvedUid), payload, { merge: true });
+      }
+      await setDocWithTimeout(
+        doc(db, PLANT_USER_INVITES_COLLECTION, emailToInviteId(normEmail)),
+        payload,
+        { merge: true }
+      );
+      removePendingPlantUser(resolvedUid);
+      updatedList.push({ ...activated, sy: nowMs });
+      syncedCount++;
+    } catch (err: any) {
+      failedCount++;
+      lastError = err?.message || String(err);
+      updatedList.push(activated);
+    }
+  }
+
+  saveLocalPlantUsers(ensureSystemMasterAdminInList(updatedList));
+  await fetchPlantUsersDirectory().catch(() => {});
+  notifyCloudSyncBus('plant_users');
+
+  return {
+    totalProcessed: syncedCount + failedCount,
+    syncedCount,
+    failedCount,
+    lastError,
+  };
 }
 
 /**
@@ -1585,6 +1939,7 @@ export async function deletePlantUserAccount(uid: string) {
   const revokedRecord: PlantUserAccount = existing
     ? {
         ...existing,
+        email: existing.email.trim().toLowerCase(),
         status: 'suspended',
         revoked: true,
         revokedAt: nowIso,
@@ -1618,10 +1973,15 @@ export async function deletePlantUserAccount(uid: string) {
   try {
     await ensureFirebaseAuth();
     const syncTs = Math.max(Date.now(), nowMs);
-    const docRef = doc(db, 'plant_users', uid);
-    await setDocWithTimeout(docRef, deepSanitizeForFirestore({ ...revokedRecord, sy: syncTs }), {
+    const payload = deepSanitizeForFirestore({ ...revokedRecord, sy: syncTs });
+    await setDocWithTimeout(doc(db, 'plant_users', uid), payload, {
       merge: true,
     });
+    await setDocWithTimeout(
+      doc(db, PLANT_USER_INVITES_COLLECTION, emailToInviteId(revokedRecord.email)),
+      payload,
+      { merge: true }
+    ).catch(() => {});
     removePendingPlantUser(uid);
     saveLocalPlantUsers(
       getLocalPlantUsers().map((u) => (u.uid === uid ? { ...u, sy: syncTs } : u))

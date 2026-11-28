@@ -704,11 +704,6 @@ export function subscribeSpecialOrders(onUpdate: (rows: SpecialOrder[]) => void)
   };
 
   attach();
-  pollSpecialOrders()
-    .then((merged) => {
-      if (!cancelled) onUpdate(merged);
-    })
-    .catch(() => {});
 
   const handleOnline = () => {
     if (cancelled) return;
@@ -725,13 +720,13 @@ export function subscribeSpecialOrders(onUpdate: (rows: SpecialOrder[]) => void)
   }
 
   pollTimer = setInterval(() => {
-    if (cancelled || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
+    if (cancelled) return;
     pollSpecialOrders()
       .then((merged) => {
         if (!cancelled) onUpdate(merged);
       })
       .catch(() => {});
-  }, 60000);
+  }, 180000);
 
   return () => {
     cancelled = true;
@@ -813,11 +808,6 @@ export function subscribeSpecialOrderProductions(
   };
 
   attach();
-  pollSpecialOrderProductions()
-    .then((merged) => {
-      if (!cancelled) onUpdate(merged);
-    })
-    .catch(() => {});
 
   const handleOnline = () => {
     if (cancelled) return;
@@ -834,13 +824,13 @@ export function subscribeSpecialOrderProductions(
   }
 
   pollTimer = setInterval(() => {
-    if (cancelled || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
+    if (cancelled) return;
     pollSpecialOrderProductions()
       .then((merged) => {
         if (!cancelled) onUpdate(merged);
       })
       .catch(() => {});
-  }, 60000);
+  }, 180000);
 
   return () => {
     cancelled = true;
@@ -922,11 +912,6 @@ export function subscribeSpecialOrderWhDispatches(
   };
 
   attach();
-  pollSpecialOrderWhDispatches()
-    .then((merged) => {
-      if (!cancelled) onUpdate(merged);
-    })
-    .catch(() => {});
 
   const handleOnline = () => {
     if (cancelled) return;
@@ -943,13 +928,13 @@ export function subscribeSpecialOrderWhDispatches(
   }
 
   pollTimer = setInterval(() => {
-    if (cancelled || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
+    if (cancelled) return;
     pollSpecialOrderWhDispatches()
       .then((merged) => {
         if (!cancelled) onUpdate(merged);
       })
       .catch(() => {});
-  }, 60000);
+  }, 180000);
 
   return () => {
     cancelled = true;

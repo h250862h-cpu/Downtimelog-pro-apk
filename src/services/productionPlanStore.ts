@@ -445,11 +445,6 @@ export function subscribeUploadedBackgroundDispatches(
     }
   };
   start();
-  pollUploadedBackgroundDispatches()
-    .then((merged) => {
-      if (!cancelled) onUpdate(merged);
-    })
-    .catch(() => {});
 
   const handleOnline = () => {
     if (cancelled) return;
@@ -466,13 +461,13 @@ export function subscribeUploadedBackgroundDispatches(
   }
 
   const pollTimer = setInterval(() => {
-    if (cancelled || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
+    if (cancelled) return;
     pollUploadedBackgroundDispatches()
       .then((merged) => {
         if (!cancelled) onUpdate(merged);
       })
       .catch(() => {});
-  }, 60000);
+  }, 180000);
 
   return () => {
     cancelled = true;
@@ -867,11 +862,6 @@ export function subscribeProductionPlans(onUpdate: (items: ProductionPlanItem[])
     }
   };
   start();
-  pollProductionPlans()
-    .then((merged) => {
-      if (!cancelled) onUpdate(merged);
-    })
-    .catch(() => {});
 
   const handleOnline = () => {
     if (cancelled) return;
@@ -888,14 +878,14 @@ export function subscribeProductionPlans(onUpdate: (items: ProductionPlanItem[])
   }
 
   const pollTimer = setInterval(() => {
-    if (cancelled || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
+    if (cancelled) return;
     flushPendingProductionPlans().catch(() => {});
     pollProductionPlans()
       .then((merged) => {
         if (!cancelled) onUpdate(merged);
       })
       .catch(() => {});
-  }, 60000);
+  }, 180000);
 
   return () => {
     cancelled = true;

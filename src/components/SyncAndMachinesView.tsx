@@ -38,8 +38,11 @@ import {
   getLocalPlantUsers,
   logoutUser,
   PRIMARY_ADMIN_EMAIL,
+  refreshPrimaryAdminVerificationStatus,
+  sendPrimaryAdminVerificationLink,
   sendUserPasswordReset,
   subscribePlantUsers,
+  unblockAndCreateAllAccountsInApk,
 } from '../firebase';
 import {
   addCustomMachine,
@@ -139,6 +142,7 @@ export const SyncAndMachinesView: React.FC<SyncAndMachinesViewProps> = ({
   const [newOpName, setNewOpName] = useState('');
   const [newOpEmail, setNewOpEmail] = useState('');
   const [newOpPassword, setNewOpPassword] = useState('');
+  const [allowExistingNoPassword, setAllowExistingNoPassword] = useState(false);
   const [newOpRole, setNewOpRole] = useState<PlantRole>('WH Personnel');
   const [newOpDept, setNewOpDept] = useState('Warehouse & Dispatch (WH)');
   const [newOpPerms, setNewOpPerms] = useState<UserPermissions>(() =>
@@ -146,6 +150,11 @@ export const SyncAndMachinesView: React.FC<SyncAndMachinesViewProps> = ({
   );
   const [opMsg, setOpMsg] = useState<{ text: string; isError?: boolean } | null>(null);
   const [opLoading, setOpLoading] = useState(false);
+  const [bulkRecoverLoading, setBulkRecoverLoading] = useState(false);
+  const [adminEmailVerified, setAdminEmailVerified] = useState<boolean>(
+    Boolean(auth.currentUser?.emailVerified)
+  );
+  const [adminVerifyLoading, setAdminVerifyLoading] = useState(false);
   const [createdCredentials, setCreatedCredentials] = useState<{
     displayName: string;
     email: string;
@@ -221,18 +230,21 @@ export const SyncAndMachinesView: React.FC<SyncAndMachinesViewProps> = ({
       setOpMsg({ text: 'Access Denied: Only Plant Administrators or Production HOD can register logins.', isError: true });
       return;
     }
-    if (!newOpEmail.trim() || !newOpPassword.trim()) {
-      setOpMsg({ text: 'Login ID / Email and password are required.', isError: true });
+    if (!newOpEmail.trim()) {
+      setOpMsg({ text: 'Login ID / Email is required.', isError: true });
       return;
     }
-    if (newOpPassword.length < 6) {
-      setOpMsg({ text: 'Password must be at least 6 characters.', isError: true });
+    if (!allowExistingNoPassword && (!newOpPassword.trim() || newOpPassword.trim().length < 6)) {
+      setOpMsg({
+        text: 'Password must be at least 6 characters (or check "Activate existing Google/Firebase email").',
+        isError: true,
+      });
       return;
     }
 
     setOpLoading(true);
     setOpMsg(null);
-    const plainPassword = newOpPassword;
+    const plainPassword = newOpPassword.trim();
     try {
       const created = await adminCreateOperatorAccount(
         currentUserEmail,
@@ -241,27 +253,109 @@ export const SyncAndMachinesView: React.FC<SyncAndMachinesViewProps> = ({
         newOpName,
         newOpRole,
         newOpDept,
-        newOpPerms
+        newOpPerms,
+        undefined,
+        { allowExistingWithoutPassword: allowExistingNoPassword }
       );
       setCreatedCredentials({
         displayName: created.displayName,
         email: created.email,
-        password: plainPassword,
+        password: plainPassword || '(Existing Google / Firebase Password)',
         role: created.role,
       });
       setCopiedCreds(false);
-      setOpMsg({
-        text: `Login created for ${created.displayName} (${created.email}) as ${created.role}! Live across all devices.`,
-        isError: false,
-      });
+      if (created.cloudSynced) {
+        setOpMsg({
+          text: `${
+            created.linkedExistingAuth ? 'Unblocked & linked existing account' : 'Login created'
+          } for ${created.displayName} (${created.email}) as ${created.role}! Live across all devices.`,
+          isError: false,
+        });
+      } else {
+        setOpMsg({
+          text: `Saved locally on this device, but cloud sync reported: ${
+            created.cloudError || 'pending verification/connection'
+          }. Use "Force Full Sync" or "Create & Unblock All in APK" once online.`,
+          isError: true,
+        });
+      }
       setNewOpName('');
       setNewOpEmail('');
       setNewOpPassword('');
+      setAllowExistingNoPassword(false);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       setOpMsg({ text: msg, isError: true });
     } finally {
       setOpLoading(false);
+    }
+  };
+
+  const blockedOrPendingAccounts = plantUsers.filter((u) => {
+    const isMasterRow = u.uid === 'admin-master' || u.email.trim().toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase();
+    return (
+      u.status === 'suspended' ||
+      Boolean(u.revoked) ||
+      (!isMasterRow && (!u.sy || u.sy === 0 || Boolean(u.upd && u.upd > u.sy))) ||
+      u.uid.startsWith('invite_') ||
+      u.uid.startsWith('staff_')
+    );
+  });
+
+  const handleUnblockAndCreateAllAccounts = async () => {
+    if (!currentUserEmail || !userIsAdmin) return;
+    setBulkRecoverLoading(true);
+    setOpMsg(null);
+    try {
+      const res = await unblockAndCreateAllAccountsInApk(currentUserEmail);
+      if (res.failedCount === 0) {
+        setOpMsg({
+          text: `All ${res.syncedCount} blocked/pending Firebase account(s) created, activated & synced live inside the APK!`,
+          isError: false,
+        });
+      } else {
+        setOpMsg({
+          text: `Unblocked ${res.syncedCount} account(s), ${res.failedCount} still pending: ${res.lastError || 'check Admin verification & internet'}`,
+          isError: true,
+        });
+      }
+    } catch (err: unknown) {
+      setOpMsg({ text: err instanceof Error ? err.message : String(err), isError: true });
+    } finally {
+      setBulkRecoverLoading(false);
+    }
+  };
+
+  const handleRefreshAdminVerification = async () => {
+    setAdminVerifyLoading(true);
+    try {
+      const st = await refreshPrimaryAdminVerificationStatus();
+      setAdminEmailVerified(st.emailVerified);
+      setOpMsg({
+        text: st.emailVerified
+          ? 'Primary Admin Firebase email verified & Firestore write access unlocked!'
+          : 'Email is not verified yet — check inbox/spam for the Firebase verification link, then tap Refresh again.',
+        isError: !st.emailVerified,
+      });
+    } catch (err: unknown) {
+      setOpMsg({ text: err instanceof Error ? err.message : String(err), isError: true });
+    } finally {
+      setAdminVerifyLoading(false);
+    }
+  };
+
+  const handleSendAdminVerification = async () => {
+    setAdminVerifyLoading(true);
+    try {
+      await sendPrimaryAdminVerificationLink();
+      setOpMsg({
+        text: `Verification link sent to ${auth.currentUser?.email || PRIMARY_ADMIN_EMAIL}. Open it and then click "Refresh Status".`,
+        isError: false,
+      });
+    } catch (err: unknown) {
+      setOpMsg({ text: err instanceof Error ? err.message : String(err), isError: true });
+    } finally {
+      setAdminVerifyLoading(false);
     }
   };
 
@@ -763,7 +857,7 @@ git push -u origin main`}
                 Open <b>dashboard.render.com</b> → click <b>New +</b> → <b>Blueprint</b> (uses <code className="text-sky-300">render.yaml</code> automatically) or <b>Static Site</b>.
               </li>
               <li>
-                Build Command: <code className="bg-slate-900 px-1.5 py-0.5 rounded text-emerald-300">npm install &amp;&amp; npm run build</code>
+                Build Command: <code className="bg-slate-900 px-1.5 py-0.5 rounded text-emerald-300">npm ci --include=dev &amp;&amp; npm run build</code>
               </li>
               <li>
                 Publish Directory: <code className="bg-slate-900 px-1.5 py-0.5 rounded text-emerald-300">dist</code>{' '}
@@ -1015,13 +1109,79 @@ git push -u origin main`}
           </div>
         </div>
 
+        {/* Admin Verification Notice (if Firebase Auth emailVerified is still false) */}
+        {userIsAdmin &&
+          auth.currentUser?.email?.toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase() &&
+          !adminEmailVerified && (
+            <div className="mt-4 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+              <div className="space-y-0.5">
+                <div className="font-bold text-amber-300 flex items-center gap-1.5">
+                  <ShieldAlert className="h-4 w-4 shrink-0" />
+                  <span>Primary Admin Email Verification Recommended</span>
+                </div>
+                <p className="text-[11px] text-slate-300">
+                  Verify <code className="text-amber-200">{PRIMARY_ADMIN_EMAIL}</code> once via Firebase email so cloud rules allow creating &amp; unblocking all staff accounts directly.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleSendAdminVerification}
+                  disabled={adminVerifyLoading}
+                  className="rounded-lg bg-amber-500 hover:bg-amber-400 px-3 py-1.5 text-[11px] font-bold text-slate-950 disabled:opacity-50"
+                >
+                  Send Verify Link
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRefreshAdminVerification}
+                  disabled={adminVerifyLoading}
+                  className="rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-[11px] font-semibold text-white disabled:opacity-50"
+                >
+                  Refresh Status
+                </button>
+              </div>
+            </div>
+          )}
+
+        {/* Blocked / Pending Firebase Accounts One-Tap APK Recovery */}
+        {userIsAdmin && (
+          <div className="mt-4 rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
+                <UserCheck className="h-4 w-4 shrink-0" />
+                <span>
+                  Create &amp; Unblock All Blocked Firebase Accounts Inside APK (
+                  {blockedOrPendingAccounts.length} pending / blocked)
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-300">
+                Fixes suspended, unlinked, or pending-sync Firebase Auth / Google accounts so every staff account activates cleanly inside the APK.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleUnblockAndCreateAllAccounts}
+              disabled={bulkRecoverLoading}
+              className="flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-3.5 py-2 text-xs font-bold text-white shadow transition disabled:opacity-50 shrink-0"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${bulkRecoverLoading ? 'animate-spin' : ''}`} />
+              <span>
+                {bulkRecoverLoading
+                  ? 'Activating in APK...'
+                  : 'Create & Unblock All in APK'}
+              </span>
+            </button>
+          </div>
+        )}
+
         {/* Admin Provision Form */}
         {userIsAdmin ? (
           <div className="mt-4 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <h4 className="text-xs font-bold text-amber-300 uppercase tracking-wider flex items-center gap-1.5">
                 <UserPlus className="h-4 w-4" />
-                <span>Create Personnel Login (Confidential Role-Based Access)</span>
+                <span>Create / Unblock Personnel Login (Confidential Role-Based Access)</span>
               </h4>
               <span className="text-[10px] text-slate-400">
                 Select a template below to auto-lock permitted sections
@@ -1135,18 +1295,36 @@ git push -u origin main`}
 
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                    Login Password (Min 6 chars)
+                    {allowExistingNoPassword
+                      ? 'Login Password (Optional for Existing Account)'
+                      : 'Login Password (Min 6 chars)'}
                   </label>
                   <input
                     type="text"
-                    required
-                    placeholder="e.g. Plant@2026"
+                    required={!allowExistingNoPassword}
+                    placeholder={
+                      allowExistingNoPassword
+                        ? 'Leave blank to activate Google/Firebase login'
+                        : 'e.g. Plant@2026'
+                    }
                     value={newOpPassword}
                     onChange={(e) => setNewOpPassword(e.target.value)}
                     className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-500 focus:outline-none"
                   />
                 </div>
               </div>
+
+              <label className="flex items-center gap-2 text-[11px] font-medium text-amber-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={allowExistingNoPassword}
+                  onChange={(e) => setAllowExistingNoPassword(e.target.checked)}
+                  className="rounded border-slate-600 bg-slate-950 text-amber-500"
+                />
+                <span>
+                  Activate / unblock existing Google Sign-In or Firebase Auth email inside APK (password optional)
+                </span>
+              </label>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -1647,13 +1825,13 @@ git push -u origin main`}
                 : (totalPendingCount ?? pendingBreakdown.totalPending) > 0
                 ? `${totalPendingCount ?? pendingBreakdown.totalPending} Unsent on Device`
                 : isOnline
-                ? 'Server Synced'
-                : 'Offline Mode'}
+                ? 'Always Online'
+                : 'Reconnecting...'}
             </span>
 
             <button
               onClick={handleManualSync}
-              disabled={isSyncingNow || !isOnline}
+              disabled={isSyncingNow}
               className="flex items-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 px-3.5 py-1.5 text-xs font-bold text-white disabled:opacity-50 transition shadow"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${isSyncingNow ? 'animate-spin' : ''}`} />
@@ -1794,7 +1972,7 @@ git push -u origin main`}
           <div className="rounded-lg border border-blue-500/20 bg-blue-950/20 p-2.5 text-[11px] text-slate-300 flex items-start gap-2">
             <Info className="h-4 w-4 text-blue-400 shrink-0 mt-0.5" />
             <span>
-              <b>Note on Render, Shared Link &amp; Live Data (Build {CURRENT_APP_BUILD_ID}):</b> Render Blueprint (<code className="text-sky-300">render.yaml</code>) deploys via <code className="text-slate-200">npm install &amp;&amp; npm run build</code> with no-cache headers on <code className="text-slate-200">index.html</code>, <code className="text-slate-200">sw.js</code>, and <code className="text-slate-200">version.json</code> so new updates appear automatically on phones. Tap <b>Reload App Version</b> above anytime to force-clear older PWA cache.
+              <b>Note on Render, Shared Link &amp; Live Data (Build {CURRENT_APP_BUILD_ID}):</b> Render Blueprint (<code className="text-sky-300">render.yaml</code>) deploys via <code className="text-slate-200">npm ci --include=dev &amp;&amp; npm run build</code> with no-cache headers on <code className="text-slate-200">index.html</code>, <code className="text-slate-200">sw.js</code>, and <code className="text-slate-200">version.json</code> so new updates appear automatically on phones. Tap <b>Reload App Version</b> above anytime to force-clear older PWA cache.
             </span>
           </div>
         </div>

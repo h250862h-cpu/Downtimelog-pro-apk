@@ -14,7 +14,7 @@ export const OfflineBanner: React.FC<OfflineBannerProps> = ({ isOnline }) => {
         <div className="flex items-center gap-2">
           <WifiOff className="h-4 w-4 text-amber-700 shrink-0" />
           <span>
-            <strong>Offline Mode Active:</strong> Entries and signatures remain cached locally and will synchronize automatically upon network reconnection.
+            <strong>Reconnecting to Live Cloud:</strong> Network hiccup detected — records stay cached and will synchronize automatically in seconds.
           </span>
         </div>
       </div>

@@ -353,11 +353,6 @@ export function subscribePowerCutLogs(onUpdate: (logs: PowerCutLog[]) => void) {
     }
   };
   start();
-  pollPowerCutLogs()
-    .then((merged) => {
-      if (!cancelled) onUpdate(merged);
-    })
-    .catch(() => {});
 
   const handleOnline = () => {
     if (cancelled) return;
@@ -374,14 +369,14 @@ export function subscribePowerCutLogs(onUpdate: (logs: PowerCutLog[]) => void) {
   }
 
   pollTimer = setInterval(() => {
-    if (cancelled || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
+    if (cancelled) return;
     flushPendingPowerGenData().catch(() => {});
     pollPowerCutLogs()
       .then((merged) => {
         if (!cancelled) onUpdate(merged);
       })
       .catch(() => {});
-  }, 60000);
+  }, 180000);
 
   return () => {
     cancelled = true;
@@ -748,11 +743,6 @@ export function subscribeGeneratorLogs(onUpdate: (logs: GeneratorLog[]) => void)
     }
   };
   start();
-  pollGeneratorLogs()
-    .then((merged) => {
-      if (!cancelled) onUpdate(merged);
-    })
-    .catch(() => {});
 
   const handleOnline = () => {
     if (cancelled) return;
@@ -769,14 +759,14 @@ export function subscribeGeneratorLogs(onUpdate: (logs: GeneratorLog[]) => void)
   }
 
   pollTimer = setInterval(() => {
-    if (cancelled || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
+    if (cancelled) return;
     flushPendingPowerGenData().catch(() => {});
     pollGeneratorLogs()
       .then((merged) => {
         if (!cancelled) onUpdate(merged);
       })
       .catch(() => {});
-  }, 60000);
+  }, 180000);
 
   return () => {
     cancelled = true;

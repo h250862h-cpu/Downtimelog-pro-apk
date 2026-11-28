@@ -75,6 +75,34 @@ service cloud.firestore {
         && (!('department' in data) || (data.department is string && data.department.size() <= 120));
     }
 
+    function emailToInviteId(rawEmail) {
+      return rawEmail.lower().replace('[^a-zA-Z0-9_.\\-]', '_');
+    }
+
+    function hasVerifiedAuthEmail() {
+      return isSignedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email.size() >= 3
+        && request.auth.token.email_verified == true;
+    }
+
+    function canClaimAdminInvite(userId) {
+      return hasVerifiedAuthEmail()
+        && userId == request.auth.uid
+        && !exists(/databases/$(database)/documents/plant_users/$(request.auth.uid))
+        && exists(/databases/$(database)/documents/plant_user_invites/$(emailToInviteId(request.auth.token.email)))
+        && get(/databases/$(database)/documents/plant_user_invites/$(emailToInviteId(request.auth.token.email))).data.email == request.auth.token.email.lower()
+        && get(/databases/$(database)/documents/plant_user_invites/$(emailToInviteId(request.auth.token.email))).data.status == 'active'
+        && get(/databases/$(database)/documents/plant_user_invites/$(emailToInviteId(request.auth.token.email))).data.revoked != true
+        && incoming().uid == request.auth.uid
+        && incoming().email == request.auth.token.email.lower()
+        && incoming().role == get(/databases/$(database)/documents/plant_user_invites/$(emailToInviteId(request.auth.token.email))).data.role
+        && incoming().department == get(/databases/$(database)/documents/plant_user_invites/$(emailToInviteId(request.auth.token.email))).data.department
+        && incoming().permissions == get(/databases/$(database)/documents/plant_user_invites/$(emailToInviteId(request.auth.token.email))).data.permissions
+        && incoming().status == 'active'
+        && incoming().revoked == false;
+    }
+
     function isValidDowntimeEntry(data) {
       return (!('del' in data) || data.del != 1)
         && (!('id' in data) || (data.id is string && data.id.size() <= 160))
@@ -124,15 +152,31 @@ service cloud.firestore {
       allow list, write: if false;
     }
 
-    // Plant User Directory — PII isolated: users read own doc only; Admins manage directory; never deleted
+    // Plant User Directory — PII isolated: users read own doc only; Admins manage directory; verified invite claim allowed; never deleted
     match /plant_users/{userId} {
       allow get: if isSignedIn()
         && isValidDocId(userId)
         && (userId == request.auth.uid || isAdmin());
       allow list: if isAdmin()
         || (isSignedIn() && existing().email == request.auth.token.email);
-      allow create, update: if isAdmin()
+      allow create: if isValidDocId(userId)
+        && isBoundedPayload()
+        && isValidPlantUser(incoming())
+        && (isAdmin() || canClaimAdminInvite(userId));
+      allow update: if isAdmin()
         && isValidDocId(userId)
+        && isBoundedPayload()
+        && isValidPlantUser(incoming());
+      allow delete: if false;
+    }
+
+    // Admin-Issued Account Activations — allows auto-linking existing Firebase Auth / Google accounts on verified sign-in
+    match /plant_user_invites/{inviteId} {
+      allow get: if isValidDocId(inviteId)
+        && (isAdmin() || (hasVerifiedAuthEmail() && inviteId == emailToInviteId(request.auth.token.email)));
+      allow list: if isAdmin();
+      allow create, update: if isAdmin()
+        && isValidDocId(inviteId)
         && isBoundedPayload()
         && isValidPlantUser(incoming());
       allow delete: if false;

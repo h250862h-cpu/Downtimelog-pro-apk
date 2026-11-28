@@ -111,12 +111,14 @@ import {
   isCreatedPlantAccountEmail,
   logoutUser,
   PRIMARY_ADMIN_EMAIL,
+  probeFirestoreCloudHealth,
+  reconnectFirestoreNetwork,
+  resetFirestorePathAccessCache,
   resolveUserPermissions,
   setActiveSessionUser,
   subscribeCloudSyncBus,
   subscribePlantUsers,
   subscribePlantUsersServerLoaded,
-  testConnection,
   withTimeout,
 } from './firebase';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
@@ -196,6 +198,8 @@ import {
   subscribeSpecialOrderWhDispatches,
 } from './services/specialOrderStore';
 import {
+  CloudSyncDiagnosticsResult,
+  flushAllPendingOutboxesFast,
   getUnifiedPendingQueueBreakdown,
   repairAllPendingSyncQueues,
   runFullCloudSyncNow,
@@ -494,12 +498,12 @@ export default function App() {
     return 'white';
   });
 
-  // Always-Live Screen Wake Lock & Heartbeat state
+  // Always-Live Screen Wake Lock & Heartbeat state (Enabled by default for continuous APK uptime)
   const [keepAwakeEnabled, setKeepAwakeEnabled] = useState<boolean>(() => {
     try {
-      return localStorage.getItem('lgplast_keep_awake') === '1';
+      return localStorage.getItem('lgplast_keep_awake') !== '0';
     } catch {
-      return false;
+      return true;
     }
   });
   const [wakeLockActive, setWakeLockActive] = useState(false);
@@ -533,39 +537,38 @@ export default function App() {
     let mounted = true;
 
     const initFirebaseSession = async () => {
+      await reconnectFirestoreNetwork(true).catch(() => false);
       await completeGoogleRedirectSignIn().catch(() => null);
       const session = getActiveSessionUser();
       const authed = await ensureFirebaseAuth().catch(() => false);
-      const isCurrentlyOnline =
-        typeof navigator === 'undefined' || navigator.onLine !== false;
 
-      if (session && (authed || !isCurrentlyOnline)) {
+      if (session && authed) {
         setUser(session);
         setPlantUsers(getLocalPlantUsers());
         setPlantUsersServerReady(hasPlantUsersServerLoaded());
         const namePart = session.displayName || session.email.split('@')[0].toUpperCase();
         setCurrentReporter(namePart);
         setCurrentReporterName(namePart);
-      } else if (session && isCurrentlyOnline && !authed) {
-        // Reject stale or forged localStorage session without an active Firebase Auth user
-        setActiveSessionUser(null);
-        setUser(null);
+      } else if (session && !authed) {
+        // Keep session only if genuinely disconnected; clear stale unauthenticated cache if Firebase Auth responds
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          setUser(session);
+        } else {
+          setActiveSessionUser(null);
+          setUser(null);
+        }
       }
 
       if (!mounted) return;
       if (auth.currentUser) {
-        // Fetch live user clearance directory immediately while attaching real-time WatchStreams
-        if (isCurrentlyOnline) {
-          withTimeout(fetchPlantUsersDirectory(), 3500, 'Directory check timed out')
-            .then((users) => {
-              if (mounted && Array.isArray(users)) {
-                setPlantUsers(users);
-              }
-            })
-            .catch(() => {});
-        }
-        // Non-blocking connectivity check so all real-time onSnapshot streams attach immediately
-        testConnection().catch(() => {});
+        // Fetch live user clearance directory asynchronously while attaching real-time WatchStreams
+        withTimeout(fetchPlantUsersDirectory(), 4000, 'Directory check timed out')
+          .then((users) => {
+            if (mounted && Array.isArray(users)) {
+              setPlantUsers(users);
+            }
+          })
+          .catch(() => {});
       }
       if (mounted) {
         repairAllPendingSyncQueues();
@@ -721,41 +724,73 @@ export default function App() {
       }
     }, 4000);
 
-    // 24/7 Live Keep-Alive & Server-First Cross-Device Reconciliation
-    let keepAliveInFlight = false;
-    let lastKeepAliveAt = 0;
+    // Only trigger React state setters when collection length or top-item signature changed
+    const listSig = <T extends Record<string, any>>(arr: T[] | undefined): string => {
+      if (!arr || arr.length === 0) return '0';
+      const first = arr[0];
+      const last = arr[arr.length - 1];
+      return `${arr.length}:${first?.id || first?.uid || ''}:${first?.upd || first?.sy || first?.createdAt || first?.status || ''}:${last?.id || last?.uid || ''}:${last?.upd || last?.status || ''}`;
+    };
 
-    const runLiveKeepAlive = async () => {
-      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    const setListIfChanged = <T extends Record<string, any>>(
+      setter: React.Dispatch<React.SetStateAction<T[]>>,
+      next: T[]
+    ) => {
+      const nextSig = listSig(next);
+      setter((prev) => (listSig(prev) === nextSig ? prev : next));
+    };
+
+    const applySyncDataIfChanged = (data: CloudSyncDiagnosticsResult['data']) => {
+      setListIfChanged(setEntries, data.entries);
+      setMachines((prev) =>
+        prev.length === data.machines.length && prev[0] === data.machines[0] ? prev : data.machines
+      );
+      setListIfChanged(setDispatchEntries, data.dispatches);
+      setListIfChanged(setSopProductionLogs, data.sopProduction);
+      setListIfChanged(setSopQcChecks, data.sopQc);
+      setListIfChanged(setSopScrapPipeline, data.sopScrap);
+      setListIfChanged(setSopMixingReports, data.sopMixing);
+      setListIfChanged(setSopHandovers, data.sopHandovers);
+      setListIfChanged(setUploadedBackgroundDispatches, data.histDispatches);
+      setListIfChanged(setMonthlyPlans, data.plans);
+      setDieselTank((prev) =>
+        prev.currentLevelLitres === data.dieselTank.currentLevelLitres &&
+        prev.lastUpdatedAt === data.dieselTank.lastUpdatedAt &&
+        prev.upd === data.dieselTank.upd
+          ? prev
+          : data.dieselTank
+      );
+      setListIfChanged(setDieselRequests, data.dieselRequests);
+      setListIfChanged(setDieselGrns, data.dieselGrns);
+      setListIfChanged(setPowerCutLogs, data.powerCutLogs);
+      setListIfChanged(setGeneratorLogs, data.generatorLogs);
+      setListIfChanged(setSpecialOrders, data.specialOrders);
+      setListIfChanged(setSpecialOrderProductions, data.specialOrderProductions);
+      setListIfChanged(setSpecialOrderWhDispatches, data.specialOrderWhDispatches);
+      setListIfChanged(setQualityTrials, data.qualityTrials);
+      setListIfChanged(setScrapSalesInvoices, data.scrapSalesInvoices);
+      setListIfChanged(setTqmCapas, data.tqmCapas);
+      setListIfChanged(setAttendanceBatch, data.attendanceBatches);
+      setListIfChanged(setQcLogs, data.qcLogs);
+      setListIfChanged(setPlantUsers, data.plantUsers);
+    };
+
+    // 24/7 Live Keep-Alive: lightweight 30s heartbeat/outbox flush + staggered 3-min reconciliation
+    let keepAliveInFlight = false;
+    let lastFullSyncAt = 0;
+
+    const runFullReconciliation = async (forceRefresh = false) => {
       if (keepAliveInFlight) return;
       keepAliveInFlight = true;
-      lastKeepAliveAt = Date.now();
+      lastFullSyncAt = Date.now();
       try {
-        const res = await withTimeout(runFullCloudSyncNow(), 16000, 'Sync cycle timed out');
-        setEntries(res.data.entries);
-        setMachines(res.data.machines);
-        setDispatchEntries(res.data.dispatches);
-        setSopProductionLogs(res.data.sopProduction);
-        setSopQcChecks(res.data.sopQc);
-        setSopScrapPipeline(res.data.sopScrap);
-        setSopMixingReports(res.data.sopMixing);
-        setSopHandovers(res.data.sopHandovers);
-        setUploadedBackgroundDispatches(res.data.histDispatches);
-        setMonthlyPlans(res.data.plans);
-        setDieselTank(res.data.dieselTank);
-        setDieselRequests(res.data.dieselRequests);
-        setDieselGrns(res.data.dieselGrns);
-        setPowerCutLogs(res.data.powerCutLogs);
-        setGeneratorLogs(res.data.generatorLogs);
-        setSpecialOrders(res.data.specialOrders);
-        setSpecialOrderProductions(res.data.specialOrderProductions);
-        setSpecialOrderWhDispatches(res.data.specialOrderWhDispatches);
-        setQualityTrials(res.data.qualityTrials);
-        setScrapSalesInvoices(res.data.scrapSalesInvoices);
-        setTqmCapas(res.data.tqmCapas);
-        setAttendanceBatch(res.data.attendanceBatches);
-        setQcLogs(res.data.qcLogs);
-        setPlantUsers(res.data.plantUsers);
+        await reconnectFirestoreNetwork(forceRefresh).catch(() => false);
+        const res = await withTimeout(
+          runFullCloudSyncNow(forceRefresh),
+          16000,
+          'Sync cycle timed out'
+        );
+        applySyncDataIfChanged(res.data);
         setPendingSyncCount(res.pendingAfter.totalPending);
         if (res.ok) {
           setSyncErrorMsg(null);
@@ -768,9 +803,12 @@ export default function App() {
           new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
         );
         if ('serviceWorker' in navigator) {
-          navigator.serviceWorker.getRegistrations().then((regs) => {
-            regs.forEach((r) => r.update().catch(() => {}));
-          }).catch(() => {});
+          navigator.serviceWorker
+            .getRegistrations()
+            .then((regs) => {
+              regs.forEach((r) => r.update().catch(() => {}));
+            })
+            .catch(() => {});
         }
         checkForLiveServerUpdate({ autoReloadIfDifferent: true })
           .then((upd) => {
@@ -784,12 +822,36 @@ export default function App() {
       }
     };
 
-    // Auto-repair stale queues and pull/flush server updates on session start
+    const runLightweightHeartbeat = async () => {
+      if (keepAliveInFlight) return;
+      keepAliveInFlight = true;
+      try {
+        const pendingNow = getUnifiedPendingQueueBreakdown().totalPending;
+        if (pendingNow > 0) {
+          const out = await flushAllPendingOutboxesFast();
+          setPendingSyncCount(out.pendingAfter.totalPending);
+        }
+        const health = await probeFirestoreCloudHealth().catch(() => ({ ok: false, latencyMs: 0 }));
+        if (health.ok) {
+          setSyncErrorMsg(null);
+          setSyncStatus('synced');
+          setLastLiveHeartbeat(
+            new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+          );
+        } else {
+          await reconnectFirestoreNetwork(true).catch(() => false);
+        }
+      } catch {} finally {
+        keepAliveInFlight = false;
+      }
+    };
+
+    // Repair stale queues immediately; delay initial full pull by 8s so onSnapshot streams load instantaneously first
     repairAllPendingSyncQueues();
     setPendingSyncCount(getUnifiedPendingQueueBreakdown().totalPending);
     const initialPullTimer = setTimeout(() => {
-      runLiveKeepAlive();
-    }, 50);
+      void runFullReconciliation(false);
+    }, 8000);
 
     // Refresh pending badge instantaneously when any store saves or clears items (onSnapshot handles live push)
     const unsubSyncBus = subscribeCloudSyncBus(() => {
@@ -797,25 +859,34 @@ export default function App() {
     });
 
     const handleOnlineNow = () => {
-      runLiveKeepAlive();
+      void runFullReconciliation(true);
     };
 
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState === 'visible') {
-        if (Date.now() - lastKeepAliveAt > 10000) {
-          runLiveKeepAlive();
+        const elapsed = Date.now() - lastFullSyncAt;
+        if (elapsed > 60000) {
+          void runFullReconciliation(false);
+        } else {
+          void runLightweightHeartbeat();
         }
       }
     };
 
     const handlePageHide = () => {
-      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
       if (getUnifiedPendingQueueBreakdown().totalPending > 0) {
-        runLiveKeepAlive();
+        void flushAllPendingOutboxesFast();
       }
     };
 
-    const keepAliveTimer = setInterval(runLiveKeepAlive, 60000);
+    const heartbeatTimer = setInterval(() => {
+      if (Date.now() - lastFullSyncAt >= 180000) {
+        void runFullReconciliation(false);
+      } else {
+        void runLightweightHeartbeat();
+      }
+    }, 30000);
+    const keepAliveTimer = heartbeatTimer;
     document.addEventListener('visibilitychange', handleVisibilityOrFocus);
     window.addEventListener('online', handleOnlineNow);
     window.addEventListener('focus', handleVisibilityOrFocus);
@@ -920,14 +991,14 @@ export default function App() {
     matchedUserRecord && !isPrimaryAdmin && (matchedUserRecord.status === 'suspended' || matchedUserRecord.revoked)
   );
 
-  // Safety timeout so flaky mobile connections don't wait indefinitely on initial clearance check
+  // Fast safety timeout so mobile connections never stall on clearance check
   useEffect(() => {
     if (!isUserSignedIn || isPrimaryAdmin || plantUsersServerReady || !isOnline) {
       return;
     }
     const t = setTimeout(() => {
       setAuthDirectoryWaitTimedOut(true);
-    }, 3500);
+    }, 1800);
     return () => clearTimeout(t);
   }, [isUserSignedIn, isPrimaryAdmin, plantUsersServerReady, isOnline]);
 
@@ -1039,14 +1110,25 @@ export default function App() {
       const resolvedRole = isPrimaryAdmin
         ? 'Plant Administrator'
         : matchedUserRecord.role;
-      setActiveSessionUser({
-        uid: user.uid || matchedUserRecord.uid,
-        email: user.email,
-        displayName: resolvedDisplay,
-        role: resolvedRole,
-        isAdmin,
-        permissions: effectivePermissions,
-      });
+      const nextUid = user.uid || matchedUserRecord.uid;
+      const sessionUnchanged =
+        currentSession &&
+        currentSession.uid === nextUid &&
+        currentSession.email === user.email &&
+        currentSession.displayName === resolvedDisplay &&
+        currentSession.role === resolvedRole &&
+        currentSession.isAdmin === isAdmin &&
+        JSON.stringify(currentSession.permissions || {}) === JSON.stringify(effectivePermissions);
+      if (!sessionUnchanged) {
+        setActiveSessionUser({
+          uid: nextUid,
+          email: user.email,
+          displayName: resolvedDisplay,
+          role: resolvedRole,
+          isAdmin,
+          permissions: effectivePermissions,
+        });
+      }
       if (currentSession && currentSession.role !== resolvedRole) {
         setUser((prev) =>
           prev ? { ...prev, role: resolvedRole, displayName: resolvedDisplay } : prev
@@ -1551,7 +1633,7 @@ export default function App() {
   }
 
   // 2B. SERVER ACCESS CLEARANCE VERIFICATION & CREATED-ACCOUNTS-ONLY ENFORCEMENT
-  if (!isPrimaryAdmin && isOnline && !plantUsersServerReady && !authDirectoryWaitTimedOut) {
+  if (!isPrimaryAdmin && isOnline && !plantUsersServerReady && !authDirectoryWaitTimedOut && !isRegisteredAccount) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] flex flex-col justify-center items-center text-slate-700 gap-3 font-sans">
         <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#0F1E36] text-white shadow-sm">
@@ -1565,7 +1647,6 @@ export default function App() {
   }
 
   if (!isPrimaryAdmin && user.email && !isRegisteredAccount) {
-
     return (
       <div className="min-h-screen bg-[#F8FAFC] flex flex-col justify-center items-center p-4 text-slate-800 font-sans">
         <div className="w-full max-w-md rounded-2xl border border-rose-200 bg-white p-7 text-center space-y-4 shadow-lg">
@@ -1573,22 +1654,37 @@ export default function App() {
             <Lock className="h-7 w-7" />
           </div>
           <div className="space-y-1.5">
-            <h2 className="text-lg font-bold text-slate-900">Account Not Created in System</h2>
+            <h2 className="text-lg font-bold text-slate-900">Account Needs Admin Activation</h2>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Only accounts created by the Plant Administrator can sign in. <span className="font-mono font-semibold text-slate-800">{user.email}</span> is not registered in the active plant user directory.
+              <span className="font-mono font-semibold text-slate-800">{user.email}</span> is not yet linked or unblocked in the active APK user directory.
             </p>
             <p className="text-[11px] text-slate-500">
-              Ask <span className="font-mono font-semibold text-[#0F1E36]">{PRIMARY_ADMIN_EMAIL}</span> to create your account first.
+              Sign out and tap <b>Admin: Create / Unblock This Account Inside APK</b> on the login screen, or ask <span className="font-mono font-semibold text-[#0F1E36]">{PRIMARY_ADMIN_EMAIL}</span> to unblock it under <b>Admin Access &amp; Sync</b>, then tap Retry below.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="w-full flex items-center justify-center gap-2 rounded-xl bg-[#0F1E36] hover:bg-[#193054] px-4 py-2.5 text-xs font-bold text-white transition"
-          >
-            <LogOut className="h-4 w-4" />
-            <span>Sign Out</span>
-          </button>
+          <div className="flex flex-col gap-2">
+            <button
+              type="button"
+              onClick={async () => {
+                resetFirestorePathAccessCache();
+                await reconnectFirestoreNetwork(true).catch(() => false);
+                const latest = await fetchPlantUsersDirectory().catch(() => getLocalPlantUsers());
+                setPlantUsers(latest);
+              }}
+              className="w-full flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 px-4 py-2.5 text-xs font-bold text-slate-800 transition"
+            >
+              <RefreshCw className="h-4 w-4 text-[#0F1E36]" />
+              <span>Retry Clearance Check</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="w-full flex items-center justify-center gap-2 rounded-xl bg-[#0F1E36] hover:bg-[#193054] px-4 py-2.5 text-xs font-bold text-white transition"
+            >
+              <LogOut className="h-4 w-4" />
+              <span>Sign Out &amp; Unblock on Login Screen</span>
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -1608,17 +1704,32 @@ export default function App() {
               Access for <span className="font-mono font-semibold text-slate-800">{user.email}</span> has been revoked or suspended by the Plant Administrator.
             </p>
             <p className="text-[11px] text-slate-500">
-              Contact <span className="font-mono font-semibold text-[#0F1E36]">{PRIMARY_ADMIN_EMAIL}</span> to restore clearance.
+              Ask <span className="font-mono font-semibold text-[#0F1E36]">{PRIMARY_ADMIN_EMAIL}</span> to tap <b>Unblock &amp; Create All in APK</b> under Admin Access &amp; Sync, then tap Retry below.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="w-full flex items-center justify-center gap-2 rounded-xl bg-[#0F1E36] hover:bg-[#193054] px-4 py-2.5 text-xs font-bold text-white transition"
-          >
-            <LogOut className="h-4 w-4" />
-            <span>Sign Out</span>
-          </button>
+          <div className="flex flex-col gap-2">
+            <button
+              type="button"
+              onClick={async () => {
+                resetFirestorePathAccessCache();
+                await reconnectFirestoreNetwork(true).catch(() => false);
+                const latest = await fetchPlantUsersDirectory().catch(() => getLocalPlantUsers());
+                setPlantUsers(latest);
+              }}
+              className="w-full flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 px-4 py-2.5 text-xs font-bold text-slate-800 transition"
+            >
+              <RefreshCw className="h-4 w-4 text-[#0F1E36]" />
+              <span>Retry Clearance Check</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="w-full flex items-center justify-center gap-2 rounded-xl bg-[#0F1E36] hover:bg-[#193054] px-4 py-2.5 text-xs font-bold text-white transition"
+            >
+              <LogOut className="h-4 w-4" />
+              <span>Sign Out</span>
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -1843,12 +1954,12 @@ export default function App() {
                 <span className="flex items-center gap-1.5 font-medium">
                   {isOnline ? (
                     <span className="text-slate-600 flex items-center gap-1.5">
-                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
-                      Online · {lastLiveHeartbeat}
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 animate-pulse" />
+                      Always Online · {lastLiveHeartbeat}
                     </span>
                   ) : (
                     <span className="text-amber-700 flex items-center gap-1">
-                      <CloudOff className="h-3 w-3" /> Offline Mode
+                      <CloudOff className="h-3 w-3 animate-pulse" /> Reconnecting...
                     </span>
                   )}
                 </span>
