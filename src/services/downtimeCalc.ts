@@ -72,7 +72,7 @@ export function calculateDayStats(
   const b = Math.min(a + 864e5, now);
   const o: MachineDayStats = { avail: 0, run: 0, down: 0, bd: 0, co: 0, ot: 0, jc: 0, jct: 0 };
 
-  if (b <= a) return o;
+  if (!Number.isFinite(a) || !Number.isFinite(b) || b <= a) return o;
   o.avail = (b - a) / 36e5; // hours
 
   const intervals: [number, number][] = [];
@@ -81,13 +81,15 @@ export function calculateDayStats(
   entries.forEach((e) => {
     if (normalizeMachineName(e.m).toLowerCase() !== target || e.del) return;
     const s = toTimestamp(e.start);
-    const en = e.end ? toTimestamp(e.end) : now;
+    if (!Number.isFinite(s)) return;
+    const rawEn = e.end ? toTimestamp(e.end) : now;
+    const en = Number.isFinite(rawEn) ? rawEn : now;
     const x = Math.max(s, a);
     const y = Math.min(en, b);
 
     if (y > x) {
       intervals.push([x, y]);
-      const catCode = getCatCode(e.cat);
+      const catCode = getCatCode(e.cat || '');
       o[catCode] += (y - x) / 36e5;
     }
 
@@ -132,6 +134,7 @@ export function getDaysList(from: string, to: string): string[] {
   const r: string[] = [];
   const d = new Date(from + 'T00:00');
   const e = new Date(to + 'T00:00');
+  if (Number.isNaN(d.getTime()) || Number.isNaN(e.getTime())) return r;
   let safety = 0;
   while (d <= e && safety < 400) {
     r.push(ymd(d));
@@ -363,15 +366,18 @@ export function buildDowntimeExcelWorkbook(
     entryHeaders,
   ];
   const filteredEntries = entries.filter((e) => {
-    if (e.del) return false;
-    const s = ymd(new Date(e.start));
+    if (e.del || !e.start) return false;
+    const sTime = toTimestamp(e.start);
+    if (!Number.isFinite(sTime)) return false;
+    const s = ymd(new Date(sTime));
     return s >= from && s <= to;
   });
 
   filteredEntries.forEach((e) => {
     const sTime = toTimestamp(e.start);
-    const eTime = e.end ? toTimestamp(e.end) : Date.now();
-    const hrs = r2((eTime - sTime) / 36e5);
+    const rawETime = e.end ? toTimestamp(e.end) : Date.now();
+    const eTime = Number.isFinite(rawETime) ? rawETime : Date.now();
+    const hrs = Number.isFinite(sTime) && eTime > sTime ? r2((eTime - sTime) / 36e5) : 0;
     entriesData.push([
       normalizeMachineName(e.m),
       e.cat,

@@ -310,7 +310,9 @@ export const TqmSystemView: React.FC<TqmSystemViewProps> = ({
       if (capaStatusFilter !== 'ALL' && c.status !== capaStatusFilter) return false;
       if (
         q &&
-        !`${c.capaNo} ${c.title} ${c.machine} ${c.product} ${c.ownerName}`.toLowerCase().includes(q)
+        !`${c.capaNo || ''} ${c.title || ''} ${c.machine || ''} ${c.product || ''} ${c.ownerName || ''}`
+          .toLowerCase()
+          .includes(q)
       ) {
         return false;
       }

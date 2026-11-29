@@ -40,7 +40,7 @@ export function useOnlineStatus() {
         if (typeof fetch !== 'undefined') {
           try {
             const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), 3000);
+            const timer = setTimeout(() => controller.abort(), 4500);
             const res = await fetch(`/version.json?probe=${Date.now()}`, {
               method: 'GET',
               cache: 'no-store',
@@ -60,7 +60,7 @@ export function useOnlineStatus() {
         if (health.ok) {
           updateStatus(true);
         } else {
-          // Avoid flapping offline unless browser itself confirms zero network or server failed
+          // Stay Always Online unless browser explicitly confirms offline and server probes failed
           const navOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
           updateStatus(navOnline);
         }

@@ -37,6 +37,7 @@ import {
   saveLocalAttendanceBatch,
   syncAttendanceBatchToFirebase,
 } from '../services/attendanceStore';
+import { ymd } from '../services/downtimeCalc';
 import { AttendancePerson, ParsedAttendanceMessage } from '../types/attendance';
 import { LgplastLogo } from './LgplastLogo';
 
@@ -128,50 +129,85 @@ Joseph Sakunyepa 94`;
 
   // Interactive Preview Corrections
   const handleToggleStatus = (msgIdx: number, rowIdx: number) => {
-    const updated = [...previewList];
-    const row = updated[msgIdx].rows[rowIdx];
-    row.status = row.status === 'Absent' ? 'Present' : 'Absent';
-    setPreviewList(updated);
+    setPreviewList((prev) =>
+      prev.map((m, i) =>
+        i !== msgIdx
+          ? m
+          : {
+              ...m,
+              rows: m.rows.map((r, ri) =>
+                ri !== rowIdx
+                  ? r
+                  : { ...r, status: r.status === 'Absent' ? 'Present' : 'Absent' }
+              ),
+            }
+      )
+    );
   };
 
   const handleToggleType = (msgIdx: number, rowIdx: number) => {
-    const updated = [...previewList];
-    const row = updated[msgIdx].rows[rowIdx];
-    row.type = row.type === 'Casual' ? 'Employee' : 'Casual';
-    setPreviewList(updated);
+    setPreviewList((prev) =>
+      prev.map((m, i) =>
+        i !== msgIdx
+          ? m
+          : {
+              ...m,
+              rows: m.rows.map((r, ri) =>
+                ri !== rowIdx
+                  ? r
+                  : { ...r, type: r.type === 'Casual' ? 'Employee' : 'Casual' }
+              ),
+            }
+      )
+    );
   };
 
   const handleDeleteRow = (msgIdx: number, rowIdx: number) => {
-    const updated = [...previewList];
-    updated[msgIdx].rows.splice(rowIdx, 1);
-    setPreviewList(updated);
+    setPreviewList((prev) =>
+      prev.map((m, i) =>
+        i !== msgIdx ? m : { ...m, rows: m.rows.filter((_, ri) => ri !== rowIdx) }
+      )
+    );
   };
 
   const handleChooseCandidate = (msgIdx: number, rowIdx: number, candIdx: number) => {
-    const updated = [...previewList];
-    choosePerson(updated[msgIdx].rows[rowIdx], candIdx);
-    setPreviewList(updated);
+    setPreviewList((prev) =>
+      prev.map((m, i) => {
+        if (i !== msgIdx) return m;
+        const rows = m.rows.map((r, ri) => {
+          if (ri !== rowIdx) return r;
+          const clone = { ...r, cands: r.cands ? [...r.cands] : undefined };
+          choosePerson(clone, candIdx);
+          return clone;
+        });
+        return { ...m, rows };
+      })
+    );
   };
 
   const handleAddSkipped = (msgIdx: number, skipIdx: number, type: 'Employee' | 'Casual') => {
-    const updated = [...previewList];
-    const msg = updated[msgIdx];
-    const item = msg.skipped[skipIdx];
-    if (!item) return;
-
-    const idMatch = item.line.match(/[A-Za-z]{0,3}\d+/);
-    const newPerson: AttendancePerson = {
-      section: 'Unassigned',
-      name: item.line.replace(/[^\p{L}.' \-]/gu, ' ').replace(/\s+/g, ' ').trim(),
-      id: idMatch ? idMatch[0].toUpperCase() : '',
-      type,
-      status: 'Present',
-      count: 1,
-      remark: 'Manually added from unparsed line',
-    };
-    msg.rows.push(newPerson);
-    msg.skipped.splice(skipIdx, 1);
-    setPreviewList(updated);
+    setPreviewList((prev) =>
+      prev.map((m, i) => {
+        if (i !== msgIdx) return m;
+        const item = m.skipped[skipIdx];
+        if (!item) return m;
+        const idMatch = item.line.match(/[A-Za-z]{0,3}\d+/);
+        const newPerson: AttendancePerson = {
+          section: 'Unassigned',
+          name: item.line.replace(/[^\p{L}.' \-]/gu, ' ').replace(/\s+/g, ' ').trim(),
+          id: idMatch ? idMatch[0].toUpperCase() : '',
+          type,
+          status: 'Present',
+          count: 1,
+          remark: 'Manually added from unparsed line',
+        };
+        return {
+          ...m,
+          rows: [...m.rows, newPerson],
+          skipped: m.skipped.filter((_, si) => si !== skipIdx),
+        };
+      })
+    );
   };
 
   const [editingBatchItem, setEditingBatchItem] = useState<ParsedAttendanceMessage | null>(null);
@@ -297,19 +333,20 @@ Joseph Sakunyepa 94`;
   ) => {
     const anchorStr = historyMeta.latestDate > todayISO() ? historyMeta.latestDate : todayISO();
     const anchorDate = new Date(`${anchorStr}T00:00:00`);
+    const safeAnchor = Number.isNaN(anchorDate.getTime()) ? new Date() : anchorDate;
     if (preset === 'today') {
       const t = todayISO();
       setFilterFromDate(t);
       setFilterToDate(t);
     } else if (preset === '7days') {
-      const f = new Date(anchorDate);
+      const f = new Date(safeAnchor);
       f.setDate(f.getDate() - 6);
-      setFilterFromDate(f.toISOString().slice(0, 10));
+      setFilterFromDate(ymd(f));
       setFilterToDate('');
     } else if (preset === '30days') {
-      const f = new Date(anchorDate);
+      const f = new Date(safeAnchor);
       f.setDate(f.getDate() - 29);
-      setFilterFromDate(f.toISOString().slice(0, 10));
+      setFilterFromDate(ymd(f));
       setFilterToDate('');
     } else if (preset === 'thisMonth') {
       const refMonth = todayISO().slice(0, 7);

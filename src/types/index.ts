@@ -678,6 +678,7 @@ export interface PlantUserAccount {
   createdBy: string;
   createdAt: string;
   status: 'active' | 'suspended';
+  authMethod?: 'password' | 'google_only';
   upd?: number;
   sy?: number;
   revoked?: boolean;

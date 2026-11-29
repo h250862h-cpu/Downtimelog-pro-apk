@@ -2,11 +2,13 @@ import { collection, doc, onSnapshot, setDoc } from 'firebase/firestore';
 import * as XLSX from '../utils/xlsxCompat';
 import {
   canAccessFirestorePath,
+  clearFirestorePathBlockedByRules,
   db,
   deepSanitizeForFirestore,
   ensureFirebaseAuth,
   getCollectionDocsServerFirst,
   isFirestorePathBlockedByRules,
+  isNonRetryableFirestoreError,
   isPermissionDeniedError,
   markFirestorePathBlockedByRules,
   notifyCloudSyncBus,
@@ -70,9 +72,7 @@ function readList<T>(key: string): T[] {
 function writeList<T>(key: string, items: T[]) {
   try {
     localStorage.setItem(key, JSON.stringify(items));
-  } catch (e) {
-    console.warn(`Failed saving ${key}:`, e);
-  }
+  } catch {}
 }
 
 function readQueue(key: string): string[] {
@@ -223,13 +223,16 @@ export async function savePowerCutLog(
 
   try {
     await ensureFirebaseAuth();
-    const syncTs = Date.now();
+    const syncTs = Math.max(Date.now(), saved.upd || 0);
     await setDocWithTimeout(
       doc(db, POWER_CUT_COLLECTION, saved.id),
       sanitizeObj({ ...saved, sy: syncTs }),
       { merge: true }
     );
+    clearFirestorePathBlockedByRules(POWER_CUT_COLLECTION);
     removeFromQueue(POWER_CUT_PENDING_KEY, saved.id);
+    const updatedList = mergeById(getLocalPowerCutLogs(), [{ ...saved, sy: syncTs } as PowerCutLog]);
+    writeList(POWER_CUT_KEY, updatedList);
     notifyCloudSyncBus('power_gen');
     return { ok: true, saved: { ...saved, sy: syncTs } as PowerCutLog };
   } catch (err: any) {
@@ -427,13 +430,16 @@ export async function saveGeneratorLog(
 
   try {
     await ensureFirebaseAuth();
-    const syncTs = Date.now();
+    const syncTs = Math.max(Date.now(), saved.upd || 0);
     await setDocWithTimeout(
       doc(db, GENERATOR_LOG_COLLECTION, saved.id),
       sanitizeObj({ ...saved, sy: syncTs }),
       { merge: true }
     );
+    clearFirestorePathBlockedByRules(GENERATOR_LOG_COLLECTION);
     removeFromQueue(GENERATOR_LOG_PENDING_KEY, saved.id);
+    const updatedList = mergeById(getLocalGeneratorLogs(), [{ ...saved, sy: syncTs } as GeneratorLog]);
+    writeList(GENERATOR_LOG_KEY, updatedList);
     notifyCloudSyncBus('power_gen');
     return { ok: true, saved: { ...saved, sy: syncTs } as GeneratorLog };
   } catch (err: any) {
@@ -811,6 +817,7 @@ export async function flushPendingPowerGenData(): Promise<number> {
     const pwrQueue = readQueue(POWER_CUT_PENDING_KEY);
     if (pwrQueue.length && (await canAccessFirestorePath(POWER_CUT_COLLECTION, false))) {
       const allPwr = getLocalPowerCutLogs();
+      const updatedPwr: PowerCutLog[] = [];
       for (const id of pwrQueue) {
         const found = allPwr.find((x) => x.id === id);
         if (!found) {
@@ -818,25 +825,35 @@ export async function flushPendingPowerGenData(): Promise<number> {
           continue;
         }
         try {
+          const syncTs = Math.max(Date.now(), found.upd || 0);
           await setDocWithTimeout(
             doc(db, POWER_CUT_COLLECTION, found.id),
-            sanitizeObj({ ...found, sy: Date.now() }),
+            sanitizeObj({ ...found, sy: syncTs }),
             { merge: true }
           );
+          clearFirestorePathBlockedByRules(POWER_CUT_COLLECTION);
           removeFromQueue(POWER_CUT_PENDING_KEY, found.id);
+          updatedPwr.push({ ...found, sy: syncTs } as PowerCutLog);
           flushed++;
         } catch (err: any) {
           if (isPermissionDeniedError(err)) {
             markFirestorePathBlockedByRules(POWER_CUT_COLLECTION);
             break;
           }
+          if (isNonRetryableFirestoreError(err)) {
+            removeFromQueue(POWER_CUT_PENDING_KEY, found.id);
+          }
         }
+      }
+      if (updatedPwr.length) {
+        writeList(POWER_CUT_KEY, mergeById(getLocalPowerCutLogs(), updatedPwr));
       }
     }
 
     const genQueue = readQueue(GENERATOR_LOG_PENDING_KEY);
     if (genQueue.length && (await canAccessFirestorePath(GENERATOR_LOG_COLLECTION, false))) {
       const allGen = getLocalGeneratorLogs();
+      const updatedGen: GeneratorLog[] = [];
       for (const id of genQueue) {
         const found = allGen.find((x) => x.id === id);
         if (!found) {
@@ -844,19 +861,28 @@ export async function flushPendingPowerGenData(): Promise<number> {
           continue;
         }
         try {
+          const syncTs = Math.max(Date.now(), found.upd || 0);
           await setDocWithTimeout(
             doc(db, GENERATOR_LOG_COLLECTION, found.id),
-            sanitizeObj({ ...found, sy: Date.now() }),
+            sanitizeObj({ ...found, sy: syncTs }),
             { merge: true }
           );
+          clearFirestorePathBlockedByRules(GENERATOR_LOG_COLLECTION);
           removeFromQueue(GENERATOR_LOG_PENDING_KEY, found.id);
+          updatedGen.push({ ...found, sy: syncTs } as GeneratorLog);
           flushed++;
         } catch (err: any) {
           if (isPermissionDeniedError(err)) {
             markFirestorePathBlockedByRules(GENERATOR_LOG_COLLECTION);
             break;
           }
+          if (isNonRetryableFirestoreError(err)) {
+            removeFromQueue(GENERATOR_LOG_PENDING_KEY, found.id);
+          }
         }
+      }
+      if (updatedGen.length) {
+        writeList(GENERATOR_LOG_KEY, mergeById(getLocalGeneratorLogs(), updatedGen));
       }
     }
   } catch {}
@@ -872,8 +898,8 @@ export function buildPowerCutWorkbook(
   toDate: string
 ): { wb: XLSX.WorkBook; filename: string } {
   const filtered = logs
-    .filter((l) => (!fromDate || l.date >= fromDate) && (!toDate || l.date <= toDate))
-    .sort((a, b) => (a.date + a.timeOut).localeCompare(b.date + b.timeOut));
+    .filter((l) => (!fromDate || (l.date || '') >= fromDate) && (!toDate || (l.date || '') <= toDate))
+    .sort((a, b) => `${a.date || ''}${a.timeOut || ''}`.localeCompare(`${b.date || ''}${b.timeOut || ''}`));
 
   const totalMins = filtered.reduce(
     (s, l) => s + (l.status === 'RESTORED' ? l.durationMinutes : calcDurationMinutes(l.timeOut)),

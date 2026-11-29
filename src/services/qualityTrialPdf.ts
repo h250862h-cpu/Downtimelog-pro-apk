@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { QualityTrialReport, normalizeMachineName } from '../types';
+import { saveFileBlob } from './downtimeCalc';
 import { checkQualityTrialCompleteness } from './qualityTrialTemplates';
 import { drawLgplastPdfHeader, ensureLgplastLogoLoaded } from './reportPdf';
 
@@ -34,8 +35,10 @@ export async function generateQualityTrialPdf(
   const contentWidth = pageWidth - marginX * 2;
 
   // Compact spacing density based on test + formulation row count to prefer 1 page cleanly
-  const totalTableRows =
-    (trial.formulationRows?.length || 0) + (trial.qcTests?.length || 0);
+  const standards = trial.applicableStandards || [];
+  const formulationRows = trial.formulationRows || [];
+  const qcTests = trial.qcTests || [];
+  const totalTableRows = formulationRows.length + qcTests.length;
   const ultraCompact = totalTableRows > 12;
   const cellPad = ultraCompact ? 1.25 : 1.55;
   const tblFont = ultraCompact ? 6.6 : 7.0;
@@ -43,11 +46,11 @@ export async function generateQualityTrialPdf(
   drawLgplastPdfHeader(
     doc,
     'QUALITY CONTROL TRIAL & COMPLIANCE REPORT',
-    `QMS FORM ${trial.qmsDocCode} · CONFORMANCE: ${trial.applicableStandards.slice(0, 4).join(' / ')}`,
+    `QMS FORM ${trial.qmsDocCode} · CONFORMANCE: ${standards.slice(0, 4).join(' / ')}`,
     [
       `Trial No: ${trial.trialNo}`,
       `Date: ${trial.date} (${trial.shift})`,
-      `Decision: ${trial.overallVerdict.replace(/_/g, ' ')}`,
+      `Decision: ${(trial.overallVerdict || 'DRAFT').replace(/_/g, ' ')}`,
     ]
   );
 
@@ -78,7 +81,7 @@ export async function generateQualityTrialPdf(
         'Trial Category',
         trial.trialCategory,
         'Applicable Standards',
-        trial.applicableStandards.join(', '),
+        standards.join(', '),
       ],
       [
         'Objective / Scope',
@@ -131,7 +134,7 @@ export async function generateQualityTrialPdf(
     startY: afterMetaY + 1.4,
     margin: { left: marginX, right: marginX },
     head: [['Component / Material Name', 'Classification / Role', 'Ratio / PHR / %', 'Batch Qty (kg)', 'Supplier / Lot Ref']],
-    body: trial.formulationRows.map((r) => [
+    body: formulationRows.map((r) => [
       r.ingredientName,
       r.role,
       r.ratioOrPhr,
@@ -169,7 +172,7 @@ export async function generateQualityTrialPdf(
     startY: afterFormY + 1.4,
     margin: { left: marginX, right: marginX },
     head: [['#', 'Quality Parameter / Test', 'Standard Ref', 'Method', 'Spec Requirement', 'Actual Result', 'Verdict']],
-    body: trial.qcTests.map((t, idx) => [
+    body: qcTests.map((t, idx) => [
       String(idx + 1),
       t.testName,
       t.standardRef,
@@ -230,8 +233,8 @@ export async function generateQualityTrialPdf(
     footerStartY = 36;
   }
 
-  const passCount = trial.qcTests.filter((q) => q.verdict === 'PASS').length;
-  const failCount = trial.qcTests.filter((q) => q.verdict === 'FAIL').length;
+  const passCount = qcTests.filter((q) => q.verdict === 'PASS').length;
+  const failCount = qcTests.filter((q) => q.verdict === 'FAIL').length;
 
   // Disposition & Findings Box (Compact 13.5mm)
   const isApproved = trial.overallVerdict === 'APPROVED_FOR_PRODUCTION';
@@ -252,7 +255,7 @@ export async function generateQualityTrialPdf(
   doc.setFontSize(7.2);
   doc.setTextColor(15, 23, 42);
   doc.text(
-    `3. QA RELEASE DECISION: ${trial.overallVerdict.replace(/_/g, ' ')}   (Tests Passed: ${passCount}/${trial.qcTests.length}${failCount > 0 ? ` · Failed: ${failCount}` : ''})`,
+    `3. QA RELEASE DECISION: ${(trial.overallVerdict || 'DRAFT').replace(/_/g, ' ')}   (Tests Passed: ${passCount}/${qcTests.length}${failCount > 0 ? ` · Failed: ${failCount}` : ''})`,
     marginX + 2.5,
     footerStartY + 4.2
   );
@@ -419,7 +422,7 @@ export async function generateQualityTrialPdf(
     );
   }
 
-  const safeName = trial.product.replace(/[^a-zA-Z0-9]+/g, '_').slice(0, 32);
-  doc.save(`LGPLAST_QMS_Trial_${trial.trialNo}_${safeName}.pdf`);
+  const safeName = (trial.product || 'Trial').replace(/[^a-zA-Z0-9]+/g, '_').slice(0, 32);
+  saveFileBlob(`LGPLAST_QMS_Trial_${trial.trialNo}_${safeName}.pdf`, doc.output('blob'));
   return { ok: true };
 }

@@ -187,8 +187,8 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
     const waitingDispatches = dispatchEntries.filter(
       (d) =>
         (d.status === 'PENDING_WH' || d.status === 'PENDING_HOD') &&
-        (normalizeMachineMatchKey(d.machine) === mKey ||
-          d.machine.trim().toLowerCase() === m.trim().toLowerCase())
+        (normalizeMachineMatchKey(d.machine || '') === mKey ||
+          (d.machine || '').trim().toLowerCase() === m.trim().toLowerCase())
     );
     const waitingQty = waitingDispatches.reduce(
       (sum, d) => sum + Number(d.whReceivedQty ?? d.recordedQty ?? 0),
@@ -212,8 +212,8 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
     const machineProdLogs = sopProductionLogs
       .filter(
         (p) =>
-          normalizeMachineMatchKey(p.machine) === mKey ||
-          p.machine.trim().toLowerCase() === m.trim().toLowerCase()
+          normalizeMachineMatchKey(p.machine || '') === mKey ||
+          (p.machine || '').trim().toLowerCase() === m.trim().toLowerCase()
       )
       .sort((a, b) => (b.upd || 0) - (a.upd || 0));
     const latestProdLog = machineProdLogs[0];
@@ -222,8 +222,8 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
     const todaySopScrapLogs = sopScrapPipeline.filter(
       (s) =>
         s.date === todayStr &&
-        (normalizeMachineMatchKey(s.machine) === mKey ||
-          s.machine.trim().toLowerCase() === m.trim().toLowerCase())
+        (normalizeMachineMatchKey(s.machine || '') === mKey ||
+          (s.machine || '').trim().toLowerCase() === m.trim().toLowerCase())
     );
     const todayAssistantScrapKg = r2(
       todaySopScrapLogs.reduce((sum, s) => sum + Number(s.scrapKg || 0), 0)
@@ -256,7 +256,7 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
     if (open) {
       offCount++;
       if (open.cat === 'Breakdown') breakdownCount++;
-      else if (open.cat.startsWith('Changeover')) changeoverCount++;
+      else if ((open.cat || '').startsWith('Changeover')) changeoverCount++;
     }
 
     if (isNoPlan) noPlanningCount++;
@@ -540,7 +540,7 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
             e.cat?.toLowerCase().includes(q)
           );
         })
-        .sort((a, b) => new Date(b.start).getTime() - new Date(a.start).getTime())
+        .sort((a, b) => (new Date(b.start || 0).getTime() || 0) - (new Date(a.start || 0).getTime() || 0))
     : [];
 
   return (
@@ -759,7 +759,7 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
             open?.jcp === 'Production plan finish' ||
             open?.jcp === 'Finished' ||
             (!open && item.isPlanDone);
-          const isChangeover = isOff && open?.cat.startsWith('Changeover');
+          const isChangeover = isOff && (open?.cat || '').startsWith('Changeover');
 
           if (isBreakdown) {
             statusTextClass = 'text-rose-300';
@@ -778,7 +778,7 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
             } else if (isChangeover) {
               statusTextClass = 'text-orange-300';
               statusLabel = 'CHANGEOVER';
-            } else if (open?.cat.startsWith('Planned')) {
+            } else if ((open?.cat || '').startsWith('Planned')) {
               statusTextClass = 'text-sky-300';
               statusLabel = 'MAINTENANCE';
             } else {
@@ -898,7 +898,7 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
                   const activeGenLog =
                     generatorLogs.find((g) => g.status === 'RUNNING') ||
                     [...generatorLogs].sort((a, b) =>
-                      (b.date + b.startTime).localeCompare(a.date + a.startTime)
+                      `${b.date || ''}${b.startTime || ''}`.localeCompare(`${a.date || ''}${a.startTime || ''}`)
                     )[0];
                   const ongoingPwrCount = powerCutLogs.filter(
                     (p) => p.status === 'ONGOING' || !p.timeBack
@@ -1211,7 +1211,7 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
                             className={
                               entry.cat === 'Breakdown'
                                 ? 'text-rose-700'
-                                : entry.cat.startsWith('Changeover')
+                                : (entry.cat || '').startsWith('Changeover')
                                 ? 'text-amber-800'
                                 : 'text-[#0F1E36]'
                             }

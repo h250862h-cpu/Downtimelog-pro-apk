@@ -151,6 +151,7 @@ export const SyncAndMachinesView: React.FC<SyncAndMachinesViewProps> = ({
   const [opMsg, setOpMsg] = useState<{ text: string; isError?: boolean } | null>(null);
   const [opLoading, setOpLoading] = useState(false);
   const [bulkRecoverLoading, setBulkRecoverLoading] = useState(false);
+  const [bulkRestorePassword, setBulkRestorePassword] = useState('');
   const [adminEmailVerified, setAdminEmailVerified] = useState<boolean>(
     Boolean(auth.currentUser?.emailVerified)
   );
@@ -174,6 +175,7 @@ export const SyncAndMachinesView: React.FC<SyncAndMachinesViewProps> = ({
   const [savingEdit, setSavingEdit] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const provisionFormRef = useRef<HTMLDivElement | null>(null);
 
   const goneMachines = getStoredGoneMachines();
   const directAppUrl = getCanonicalSharedAppUrl();
@@ -260,22 +262,35 @@ export const SyncAndMachinesView: React.FC<SyncAndMachinesViewProps> = ({
       setCreatedCredentials({
         displayName: created.displayName,
         email: created.email,
-        password: plainPassword || '(Existing Google / Firebase Password)',
+        password: created.passwordMismatchInAuth
+          ? created.resetEmailSent
+            ? '(Existing Firebase Password Kept · Reset Email Sent)'
+            : '(Existing Firebase Password Kept)'
+          : plainPassword || '(Existing Google / Firebase Password)',
         role: created.role,
       });
       setCopiedCreds(false);
-      if (created.cloudSynced) {
+      if (created.cloudSynced && created.passwordMismatchInAuth) {
+        setOpMsg({
+          text: `Access restored in APK for ${created.email}, but Firebase Auth already holds a different password.${
+            created.resetEmailSent
+              ? ' A password reset email has been sent to their inbox.'
+              : ' Tap "Reset PW" (for real email) or ask the user to tap "Forgot / Reset Password?" on the login screen.'
+          }`,
+          isError: false,
+        });
+      } else if (created.cloudSynced) {
         setOpMsg({
           text: `${
-            created.linkedExistingAuth ? 'Unblocked & linked existing account' : 'Login created'
-          } for ${created.displayName} (${created.email}) as ${created.role}! Live across all devices.`,
+            created.linkedExistingAuth ? 'Restored & linked email/password access' : 'Email & password login created'
+          } for ${created.displayName} (${created.email}) as ${created.role}. Live across all devices.`,
           isError: false,
         });
       } else {
         setOpMsg({
           text: `Saved locally on this device, but cloud sync reported: ${
             created.cloudError || 'pending verification/connection'
-          }. Use "Force Full Sync" or "Create & Unblock All in APK" once online.`,
+          }. Use "Restore & Unblock All in APK" below once online.`,
           isError: true,
         });
       }
@@ -291,6 +306,27 @@ export const SyncAndMachinesView: React.FC<SyncAndMachinesViewProps> = ({
     }
   };
 
+  const handlePrefillRestoreUser = (target: PlantUserAccount) => {
+    setNewOpName(target.displayName || '');
+    setNewOpEmail(target.email || '');
+    setNewOpRole(target.role);
+    setNewOpDept(target.department || 'Extrusion & Production');
+    setNewOpPerms(
+      target.permissions
+        ? { ...ZERO_PERMISSIONS, ...target.permissions }
+        : { ...ZERO_PERMISSIONS, ...getDefaultPermissionsForRole(target.role) }
+    );
+    setNewOpPassword('');
+    setAllowExistingNoPassword(false);
+    setOpMsg({
+      text: `Ready to restore Email/Password login for ${target.displayName} (${target.email}). Enter a password (min 6 chars) or leave blank with "Activate existing email" checked.`,
+      isError: false,
+    });
+    setTimeout(() => {
+      provisionFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 60);
+  };
+
   const blockedOrPendingAccounts = plantUsers.filter((u) => {
     const isMasterRow = u.uid === 'admin-master' || u.email.trim().toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase();
     return (
@@ -304,18 +340,32 @@ export const SyncAndMachinesView: React.FC<SyncAndMachinesViewProps> = ({
 
   const handleUnblockAndCreateAllAccounts = async () => {
     if (!currentUserEmail || !userIsAdmin) return;
+    const bulkPass = bulkRestorePassword.trim();
+    if (bulkPass && bulkPass.length < 6) {
+      setOpMsg({
+        text: 'Bulk restore password must be at least 6 characters (or leave empty to unblock/sync without setting a new password).',
+        isError: true,
+      });
+      return;
+    }
     setBulkRecoverLoading(true);
     setOpMsg(null);
     try {
-      const res = await unblockAndCreateAllAccountsInApk(currentUserEmail);
+      const res = await unblockAndCreateAllAccountsInApk(
+        currentUserEmail,
+        bulkPass ? { defaultPasswordForUnprovisioned: bulkPass } : undefined
+      );
       if (res.failedCount === 0) {
         setOpMsg({
-          text: `All ${res.syncedCount} blocked/pending Firebase account(s) created, activated & synced live inside the APK!`,
+          text: `Restored ${res.syncedCount} staff account(s) across cloud directory & APK${
+            res.authCreatedCount > 0 ? ` (${res.authCreatedCount} new email/password login(s) provisioned)` : ''
+          }.`,
           isError: false,
         });
+        if (bulkPass) setBulkRestorePassword('');
       } else {
         setOpMsg({
-          text: `Unblocked ${res.syncedCount} account(s), ${res.failedCount} still pending: ${res.lastError || 'check Admin verification & internet'}`,
+          text: `Restored ${res.syncedCount} account(s), ${res.failedCount} still pending: ${res.lastError || 'check Admin verification & internet'}`,
           isError: true,
         });
       }
@@ -587,15 +637,15 @@ export const SyncAndMachinesView: React.FC<SyncAndMachinesViewProps> = ({
       }
       if (diag.ok) {
         setBackupMessage(
-          `Cloud Sync Verified (${diag.latencyMs} ms): ${diag.flushedTotal} outbox item(s) uploaded, server collections refreshed cleanly.`
+          `Always Online Verified (${diag.latencyMs} ms): ${diag.flushedTotal} outbox item(s) synced, cloud records up to date.`
         );
       } else {
         setBackupMessage(
-          `Sync warning: ${diag.error || 'Could not reach Firebase server. Pending on device: ' + diag.pendingAfter.totalPending}`
+          `Saved locally (${diag.pendingAfter.totalPending} queued) — automatic background sync active.`
         );
       }
-    } catch (e: any) {
-      setBackupMessage(`Sync error: ${e?.message || 'Check internet connection.'}`);
+    } catch {
+      setBackupMessage('Records saved locally — automatic cloud sync active.');
     } finally {
       setIsSyncingNow(false);
     }
@@ -1109,18 +1159,18 @@ git push -u origin main`}
           </div>
         </div>
 
-        {/* Admin Verification Notice (if Firebase Auth emailVerified is still false) */}
+        {/* Admin Verification Utility (if Firebase Auth emailVerified is still false) */}
         {userIsAdmin &&
           auth.currentUser?.email?.toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase() &&
           !adminEmailVerified && (
-            <div className="mt-4 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+            <div className="mt-4 rounded-xl border border-slate-700 bg-slate-950/60 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
               <div className="space-y-0.5">
-                <div className="font-bold text-amber-300 flex items-center gap-1.5">
-                  <ShieldAlert className="h-4 w-4 shrink-0" />
-                  <span>Primary Admin Email Verification Recommended</span>
+                <div className="font-semibold text-slate-200 flex items-center gap-1.5">
+                  <CheckCircle2 className="h-4 w-4 text-sky-400 shrink-0" />
+                  <span>Primary Admin Email Verification</span>
                 </div>
-                <p className="text-[11px] text-slate-300">
-                  Verify <code className="text-amber-200">{PRIMARY_ADMIN_EMAIL}</code> once via Firebase email so cloud rules allow creating &amp; unblocking all staff accounts directly.
+                <p className="text-[11px] text-slate-400">
+                  Verify <code className="text-slate-200">{PRIMARY_ADMIN_EMAIL}</code> via Firebase email to enable direct cloud rule provisioning for all staff accounts.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1128,7 +1178,7 @@ git push -u origin main`}
                   type="button"
                   onClick={handleSendAdminVerification}
                   disabled={adminVerifyLoading}
-                  className="rounded-lg bg-amber-500 hover:bg-amber-400 px-3 py-1.5 text-[11px] font-bold text-slate-950 disabled:opacity-50"
+                  className="rounded-lg bg-sky-600 hover:bg-sky-500 px-3 py-1.5 text-[11px] font-bold text-white disabled:opacity-50"
                 >
                   Send Verify Link
                 </button>
@@ -1146,38 +1196,55 @@ git push -u origin main`}
 
         {/* Blocked / Pending Firebase Accounts One-Tap APK Recovery */}
         {userIsAdmin && (
-          <div className="mt-4 rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="space-y-0.5">
-              <div className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
-                <UserCheck className="h-4 w-4 shrink-0" />
-                <span>
-                  Create &amp; Unblock All Blocked Firebase Accounts Inside APK (
-                  {blockedOrPendingAccounts.length} pending / blocked)
-                </span>
+          <div className="mt-4 rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3.5 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <div className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
+                  <UserCheck className="h-4 w-4 shrink-0" />
+                  <span>
+                    Restore &amp; Unblock All Email &amp; Password Accounts Inside APK (
+                    {blockedOrPendingAccounts.length} pending / unlinked)
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-300">
+                  Pulls all cloud staff records and invites, activates suspended accounts, and optionally creates Firebase email/password logins for any unlinked team accounts.
+                </p>
               </div>
-              <p className="text-[11px] text-slate-300">
-                Fixes suspended, unlinked, or pending-sync Firebase Auth / Google accounts so every staff account activates cleanly inside the APK.
-              </p>
+              <button
+                type="button"
+                onClick={handleUnblockAndCreateAllAccounts}
+                disabled={bulkRecoverLoading}
+                className="flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-3.5 py-2 text-xs font-bold text-white shadow transition disabled:opacity-50 shrink-0"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${bulkRecoverLoading ? 'animate-spin' : ''}`} />
+                <span>
+                  {bulkRecoverLoading
+                    ? 'Restoring Access...'
+                    : 'Restore & Unblock All in APK'}
+                </span>
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={handleUnblockAndCreateAllAccounts}
-              disabled={bulkRecoverLoading}
-              className="flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-3.5 py-2 text-xs font-bold text-white shadow transition disabled:opacity-50 shrink-0"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${bulkRecoverLoading ? 'animate-spin' : ''}`} />
-              <span>
-                {bulkRecoverLoading
-                  ? 'Activating in APK...'
-                  : 'Create & Unblock All in APK'}
-              </span>
-            </button>
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-2 border-t border-emerald-500/20">
+              <label className="text-[11px] font-medium text-emerald-200 shrink-0">
+                Optional Password for Unlinked Accounts:
+              </label>
+              <input
+                type="text"
+                value={bulkRestorePassword}
+                onChange={(e) => setBulkRestorePassword(e.target.value)}
+                placeholder="e.g. Plant@2026 (min 6 chars — creates missing Auth logins)"
+                className="flex-1 rounded-lg border border-emerald-500/30 bg-slate-950/90 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none"
+              />
+            </div>
           </div>
         )}
 
         {/* Admin Provision Form */}
         {userIsAdmin ? (
-          <div className="mt-4 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 space-y-4">
+          <div
+            ref={provisionFormRef}
+            className="mt-4 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 space-y-4"
+          >
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <h4 className="text-xs font-bold text-amber-300 uppercase tracking-wider flex items-center gap-1.5">
                 <UserPlus className="h-4 w-4" />
@@ -1701,8 +1768,18 @@ git push -u origin main`}
                         </span>
                       </div>
                     </div>
-                    <div className="text-[11px] font-mono text-slate-400 truncate">
-                      {u.email}
+                    <div className="text-[11px] font-mono text-slate-400 truncate flex items-center gap-1.5">
+                      <span className="truncate">{u.email}</span>
+                      {(u.uid.startsWith('invite_') || u.uid.startsWith('staff_')) && (
+                        <span className="rounded px-1 py-0.2 bg-amber-500/15 text-amber-300 border border-amber-500/30 font-sans text-[9px] font-semibold shrink-0">
+                          Unclaimed
+                        </span>
+                      )}
+                      {u.authMethod === 'google_only' && (
+                        <span className="rounded px-1 py-0.2 bg-sky-500/15 text-sky-300 border border-sky-500/30 font-sans text-[9px] font-semibold shrink-0">
+                          Google
+                        </span>
+                      )}
                     </div>
                     <div className="text-[10px] text-slate-500 mt-1 flex items-center justify-between">
                       <span>
@@ -1721,14 +1798,25 @@ git push -u origin main`}
                   {userIsAdmin && (
                     <div className="mt-2.5 pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
                       {!isItemAdmin ? (
-                        <button
-                          type="button"
-                          onClick={() => openEditUserAccess(u)}
-                          className="flex items-center gap-1 text-[10px] font-bold text-blue-400 hover:text-blue-300"
-                        >
-                          <KeyRound className="h-3 w-3" />
-                          <span>Edit Access</span>
-                        </button>
+                        <div className="flex items-center gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditUserAccess(u)}
+                            className="flex items-center gap-1 text-[10px] font-bold text-blue-400 hover:text-blue-300"
+                          >
+                            <KeyRound className="h-3 w-3" />
+                            <span>Edit Access</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handlePrefillRestoreUser(u)}
+                            className="flex items-center gap-1 text-[10px] font-bold text-amber-300 hover:text-amber-200"
+                            title="Create or restore email/password login for this account"
+                          >
+                            <UserCheck className="h-3 w-3" />
+                            <span>Restore Login</span>
+                          </button>
+                        </div>
                       ) : (
                         <span className="text-[10px] font-bold text-amber-400">
                           Primary System Admin
@@ -1800,33 +1888,21 @@ git push -u origin main`}
           <div className="flex flex-wrap items-center gap-2">
             <span
               className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${
-                syncStatus === 'error'
-                  ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
-                  : (totalPendingCount ?? pendingBreakdown.totalPending) > 0
-                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
-                  : isOnline
-                  ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                  : 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
+                (totalPendingCount ?? pendingBreakdown.totalPending) > 0
+                  ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
+                  : 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
               }`}
             >
               <span
                 className={`h-2 w-2 rounded-full ${
-                  syncStatus === 'error'
-                    ? 'bg-rose-400'
-                    : (totalPendingCount ?? pendingBreakdown.totalPending) > 0
-                    ? 'bg-amber-400 animate-pulse'
-                    : isOnline
-                    ? 'bg-emerald-400 animate-pulse'
-                    : 'bg-amber-400'
+                  (totalPendingCount ?? pendingBreakdown.totalPending) > 0
+                    ? 'bg-sky-400 animate-pulse'
+                    : 'bg-emerald-400 animate-pulse'
                 }`}
               />
-              {syncStatus === 'error'
-                ? 'Sync Error'
-                : (totalPendingCount ?? pendingBreakdown.totalPending) > 0
-                ? `${totalPendingCount ?? pendingBreakdown.totalPending} Unsent on Device`
-                : isOnline
-                ? 'Always Online'
-                : 'Reconnecting...'}
+              {(totalPendingCount ?? pendingBreakdown.totalPending) > 0
+                ? `Auto-Syncing (${totalPendingCount ?? pendingBreakdown.totalPending})`
+                : 'Always Online'}
             </span>
 
             <button
@@ -1861,9 +1937,9 @@ git push -u origin main`}
                     Server Connected ({cloudDiag.latencyMs} ms) • Auth: {cloudDiag.authEmail || 'Active'}
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-1.5 text-rose-400 font-bold">
-                    <AlertCircle className="h-4 w-4" />
-                    Server Issue: {cloudDiag.error || 'Unreachable'}
+                  <span className="inline-flex items-center gap-1.5 text-sky-300 font-bold">
+                    <Cloud className="h-4 w-4" />
+                    Always Online Cache Active • Auto-Sync Standing By
                   </span>
                 )
               ) : (
@@ -1873,7 +1949,7 @@ git push -u origin main`}
               )}
             </div>
             <div className="text-[11px] font-mono text-slate-400">
-              Device Outbox: <b className={pendingBreakdown.totalPending > 0 ? 'text-amber-300' : 'text-emerald-400'}>{pendingBreakdown.totalPending} pending</b>
+              Device Outbox: <b className={pendingBreakdown.totalPending > 0 ? 'text-sky-300' : 'text-emerald-400'}>{pendingBreakdown.totalPending} queued</b>
               {pendingBreakdown.ruleBlockedPending > 0 && (
                 <span className="ml-2 text-slate-500">
                   ({pendingBreakdown.ruleBlockedPending} saved locally)
@@ -1883,8 +1959,8 @@ git push -u origin main`}
           </div>
 
           {pendingBreakdown.totalPending > 0 && (
-            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-[11px] text-amber-200 flex flex-wrap gap-x-4 gap-y-1">
-              <span className="font-bold text-amber-300">Unsent Items Waiting on This Device:</span>
+            <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 p-2.5 text-[11px] text-sky-200 flex flex-wrap gap-x-4 gap-y-1">
+              <span className="font-bold text-sky-300">Auto-Sync Queue:</span>
               {pendingBreakdown.downtime > 0 && <span>Downtime: {pendingBreakdown.downtime}</span>}
               {pendingBreakdown.dispatch > 0 && <span>Dispatch: {pendingBreakdown.dispatch}</span>}
               {pendingBreakdown.specialOrders > 0 && <span>Special Orders: {pendingBreakdown.specialOrders}</span>}

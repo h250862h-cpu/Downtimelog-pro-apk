@@ -7,12 +7,15 @@ import {
 import * as XLSX from '../utils/xlsxCompat';
 import {
   canAccessFirestorePath,
+  clearFirestorePathBlockedByRules,
   db,
   deepSanitizeForFirestore,
   ensureFirebaseAuth,
   getCollectionDocsServerFirst,
   isFirestorePathBlockedByRules,
+  isNonRetryableFirestoreError,
   isPermissionDeniedError,
+  isValidFirestoreDocId,
   markFirestorePathBlockedByRules,
   notifyCloudSyncBus,
   setDocWithTimeout,
@@ -173,11 +176,17 @@ export async function saveQualityTrialToFirebase(
   addPendingId(updated.id);
   notifyCloudSyncBus('quality_trials');
 
+  if (!isValidFirestoreDocId(updated.id)) {
+    removePendingId(updated.id);
+    return { ok: false, error: 'Invalid quality trial document ID' };
+  }
+
   try {
     await ensureFirebaseAuth();
     const syncTs = Math.max(Date.now(), updated.upd || 0);
     const payload = sanitizeForFirestore({ ...updated, sy: syncTs });
     await setDocWithTimeout(doc(db, TRIAL_COLLECTION, updated.id), payload, { merge: true });
+    clearFirestorePathBlockedByRules(TRIAL_COLLECTION);
     removePendingId(updated.id);
     const latest = readLocalTrials().map((t) =>
       t.id === updated.id ? ({ ...t, sy: syncTs } as QualityTrialReport) : t
@@ -188,8 +197,12 @@ export async function saveQualityTrialToFirebase(
   } catch (err: any) {
     if (isPermissionDeniedError(err)) {
       markFirestorePathBlockedByRules(TRIAL_COLLECTION);
+      addPendingId(updated.id);
+    } else if (isNonRetryableFirestoreError(err)) {
+      removePendingId(updated.id);
+    } else {
+      addPendingId(updated.id);
     }
-    addPendingId(updated.id);
     return { ok: false, error: err?.message || 'Saved locally (offline)' };
   }
 }
@@ -232,6 +245,7 @@ export async function pollQualityTrials(): Promise<QualityTrialReport[]> {
       return readLocalTrials();
     }
     const snap = await getCollectionDocsServerFirst(collection(db, TRIAL_COLLECTION));
+    clearFirestorePathBlockedByRules(TRIAL_COLLECTION);
     const remote: QualityTrialReport[] = [];
     snap.forEach((d) => {
       const raw = d.data() as QualityTrialReport & { sy?: number };
@@ -287,6 +301,7 @@ export function subscribeQualityTrials(
         collection(db, TRIAL_COLLECTION),
         { includeMetadataChanges: true },
         (snap) => {
+          clearFirestorePathBlockedByRules(TRIAL_COLLECTION);
           const remote: QualityTrialReport[] = [];
           snap.forEach((d) => {
             const raw = d.data() as QualityTrialReport & { sy?: number };
@@ -308,7 +323,6 @@ export function subscribeQualityTrials(
           if (isPermissionDeniedError(err)) {
             markFirestorePathBlockedByRules(TRIAL_COLLECTION);
           }
-          console.warn('QualityTrials listener warning:', err.message);
           scheduleRetry();
         }
       );
@@ -362,12 +376,14 @@ export function buildQualityTrialsWorkbook(
   trials: QualityTrialReport[]
 ): { wb: XLSX.WorkBook; filename: string } {
   const sorted = [...trials].sort((a, b) =>
-    (b.date + b.conductedAt).localeCompare(a.date + a.conductedAt)
+    `${b.date || ''}${b.conductedAt || ''}`.localeCompare(`${a.date || ''}${a.conductedAt || ''}`)
   );
 
   const registerRows = sorted.map((t) => {
-    const passCount = t.qcTests.filter((q) => q.verdict === 'PASS').length;
-    const failCount = t.qcTests.filter((q) => q.verdict === 'FAIL').length;
+    const qcTests = t.qcTests || [];
+    const standards = t.applicableStandards || [];
+    const passCount = qcTests.filter((q) => q.verdict === 'PASS').length;
+    const failCount = qcTests.filter((q) => q.verdict === 'FAIL').length;
     return {
       'Trial No.': t.trialNo,
       'QMS Doc Code': t.qmsDocCode,
@@ -377,23 +393,23 @@ export function buildQualityTrialsWorkbook(
       'Product Family': t.productFamily,
       Machine: normalizeMachineName(t.machine),
       'Trial Category': t.trialCategory,
-      Standards: t.applicableStandards.join(', '),
+      Standards: standards.join(', '),
       'Scrap Ratio %': t.scrapRatioPct || '—',
       'Additive / Colourant': t.additiveDetails || '—',
       'New Material / Supplier': t.newMaterialSource || '—',
-      'Tests Passed': `${passCount}/${t.qcTests.length}`,
+      'Tests Passed': `${passCount}/${qcTests.length}`,
       'Tests Failed': failCount,
-      'Overall QA Decision': t.overallVerdict.replace(/_/g, ' ') || 'DRAFT',
+      'Overall QA Decision': (t.overallVerdict || 'DRAFT').replace(/_/g, ' '),
       'Conducted By': t.conductedByName,
       'Signed By Conductor': t.conductorSignature ? 'YES' : 'No',
       'HOD Reviewer': t.reviewedByHodName || '—',
       Status: t.status,
-      Recommendations: t.recommendations,
+      Recommendations: t.recommendations || '',
     };
   });
 
   const testDetailRows = sorted.flatMap((t) =>
-    t.qcTests.map((q) => ({
+    (t.qcTests || []).map((q) => ({
       'Trial No.': t.trialNo,
       Date: t.date,
       Product: t.product,

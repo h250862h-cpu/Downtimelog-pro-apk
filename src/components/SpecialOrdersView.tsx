@@ -318,7 +318,7 @@ export const SpecialOrdersView: React.FC<SpecialOrdersViewProps> = ({
   const openPlanningModal = () => {
     if (!activeOrder) return;
     const draft: Record<string, string> = {};
-    activeOrder.sizes.forEach((sz) => {
+    (activeOrder.sizes || []).forEach((sz) => {
       const existing = Number(activeOrder.sizeTargets?.[sz] || 0);
       draft[sz] = existing > 0 ? String(existing) : '';
     });
@@ -385,7 +385,7 @@ export const SpecialOrdersView: React.FC<SpecialOrdersViewProps> = ({
     if (!activeOrder) return;
     setSavingPlan(true);
     const numericTargets: Record<string, number> = {};
-    activeOrder.sizes.forEach((sz) => {
+    (activeOrder.sizes || []).forEach((sz) => {
       const val = Number(planDraftTargets[sz] || 0);
       numericTargets[sz] = Number.isFinite(val) && val > 0 ? Math.round(val) : 0;
     });
@@ -409,7 +409,7 @@ export const SpecialOrdersView: React.FC<SpecialOrdersViewProps> = ({
     if (!activeOrder) return;
     setSavingPlan(true);
     const cleared: Record<string, number> = {};
-    activeOrder.sizes.forEach((sz) => {
+    (activeOrder.sizes || []).forEach((sz) => {
       cleared[sz] = 0;
     });
     const res = await updateSpecialOrderSizePlanning({
@@ -475,7 +475,7 @@ export const SpecialOrdersView: React.FC<SpecialOrdersViewProps> = ({
   const handleSubmitFactoryProd = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeOrder) return;
-    const items: SpecialOrderSizeItem[] = activeOrder.sizes
+    const items: SpecialOrderSizeItem[] = (activeOrder.sizes || [])
       .map((sizeLabel) => {
         const qty = Number(prodSizeQtys[sizeLabel] || 0);
         const unitWeightKg = Number(prodSizeUnitWt[sizeLabel] || 0) || undefined;
@@ -560,7 +560,7 @@ export const SpecialOrdersView: React.FC<SpecialOrdersViewProps> = ({
       flashMsg('Enter Trolley / Pallet Number for WH dispatch movement.', true);
       return;
     }
-    const items: SpecialOrderSizeItem[] = activeOrder.sizes
+    const items: SpecialOrderSizeItem[] = (activeOrder.sizes || [])
       .map((sizeLabel) => {
         const qty = Number(whSizeQtys[sizeLabel] || 0);
         const unitWeightKg = Number(whSizeUnitWt[sizeLabel] || 0) || undefined;
@@ -630,7 +630,7 @@ export const SpecialOrdersView: React.FC<SpecialOrdersViewProps> = ({
 
   const openWhReceiveModal = (dsp: SpecialOrderWhDispatch) => {
     const initial: Record<string, string> = {};
-    dsp.items.forEach((it) => {
+    (dsp.items || []).forEach((it) => {
       initial[it.sizeLabel] = String(it.qty);
     });
     setWhConfirmQtys(initial);
@@ -648,7 +648,7 @@ export const SpecialOrdersView: React.FC<SpecialOrdersViewProps> = ({
     }
 
     let anyChanged = false;
-    const receivedItems: SpecialOrderSizeItem[] = activeWhConfirm.items.map((it) => {
+    const receivedItems: SpecialOrderSizeItem[] = (activeWhConfirm.items || []).map((it) => {
       const q = Number(whConfirmQtys[it.sizeLabel] ?? it.qty);
       if (q !== it.qty) anyChanged = true;
       const totalWeightKg =

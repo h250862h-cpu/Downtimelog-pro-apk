@@ -44,9 +44,7 @@ export function ensureLgplastLogoLoaded(): Promise<string | null> {
           resolve(cachedLogoDataUrl);
           return;
         }
-      } catch (err) {
-        console.warn('LG PLAST PDF logo canvas conversion failed:', err);
-      }
+      } catch {}
       logoLoadPromise = null;
       resolve(null);
     };

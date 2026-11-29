@@ -108,15 +108,15 @@ export const PowerCutAndGeneratorView: React.FC<PowerCutAndGeneratorViewProps> =
   const filteredPowerCuts = useMemo(
     () =>
       powerCutLogs
-        .filter((l) => (!fromDate || l.date >= fromDate) && (!toDate || l.date <= toDate))
-        .sort((a, b) => (b.date + b.timeOut).localeCompare(a.date + a.timeOut)),
+        .filter((l) => (!fromDate || (l.date || '') >= fromDate) && (!toDate || (l.date || '') <= toDate))
+        .sort((a, b) => `${b.date || ''}${b.timeOut || ''}`.localeCompare(`${a.date || ''}${a.timeOut || ''}`)),
     [powerCutLogs, fromDate, toDate]
   );
 
   const totalPowerCutMins = useMemo(
     () =>
       filteredPowerCuts.reduce(
-        (sum, l) => sum + (l.status === 'RESTORED' ? l.durationMinutes : calcDurationMinutes(l.timeOut)),
+        (sum, l) => sum + (l.status === 'RESTORED' ? (l.durationMinutes || 0) : calcDurationMinutes(l.timeOut)),
         0
       ),
     [filteredPowerCuts]
@@ -247,7 +247,7 @@ export const PowerCutAndGeneratorView: React.FC<PowerCutAndGeneratorViewProps> =
   const latestMachineGenEntry = useMemo(
     () =>
       downtimeEntries
-        .filter((e) => !e.del && e.m.toLowerCase() === 'generator')
+        .filter((e) => !e.del && (e.m || '').toLowerCase() === 'generator')
         .sort((a, b) => (b.upd || 0) - (a.upd || 0))[0],
     [downtimeEntries]
   );
@@ -255,15 +255,15 @@ export const PowerCutAndGeneratorView: React.FC<PowerCutAndGeneratorViewProps> =
   const filteredGeneratorLogs = useMemo(
     () =>
       generatorLogs
-        .filter((g) => (!fromDate || g.date >= fromDate) && (!toDate || g.date <= toDate))
-        .sort((a, b) => (b.date + b.startTime).localeCompare(a.date + a.startTime)),
+        .filter((g) => (!fromDate || (g.date || '') >= fromDate) && (!toDate || (g.date || '') <= toDate))
+        .sort((a, b) => `${b.date || ''}${b.startTime || ''}`.localeCompare(`${a.date || ''}${a.startTime || ''}`)),
     [generatorLogs, fromDate, toDate]
   );
 
   const totalGenRunMins = useMemo(
     () =>
       filteredGeneratorLogs.reduce(
-        (sum, g) => sum + (g.status === 'STOPPED' ? g.durationMinutes : calcDurationMinutes(g.startTime)),
+        (sum, g) => sum + (g.status === 'STOPPED' ? (g.durationMinutes || 0) : calcDurationMinutes(g.startTime)),
         0
       ),
     [filteredGeneratorLogs]
@@ -283,10 +283,12 @@ export const PowerCutAndGeneratorView: React.FC<PowerCutAndGeneratorViewProps> =
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+    const touch = 'touches' in e && e.touches.length > 0 ? e.touches[0] : null;
+    if ('touches' in e && !touch) return;
     setDrawing(true);
     const rect = canvas.getBoundingClientRect();
-    const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX;
-    const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY;
+    const clientX = touch ? touch.clientX : (e as React.MouseEvent<HTMLCanvasElement>).clientX;
+    const clientY = touch ? touch.clientY : (e as React.MouseEvent<HTMLCanvasElement>).clientY;
     ctx.beginPath();
     ctx.moveTo(clientX - rect.left, clientY - rect.top);
     ctx.strokeStyle = '#0F1E36';
@@ -303,9 +305,11 @@ export const PowerCutAndGeneratorView: React.FC<PowerCutAndGeneratorViewProps> =
     if (!isDrawing || !canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+    const touch = 'touches' in e && e.touches.length > 0 ? e.touches[0] : null;
+    if ('touches' in e && !touch) return;
     const rect = canvas.getBoundingClientRect();
-    const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX;
-    const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY;
+    const clientX = touch ? touch.clientX : (e as React.MouseEvent<HTMLCanvasElement>).clientX;
+    const clientY = touch ? touch.clientY : (e as React.MouseEvent<HTMLCanvasElement>).clientY;
     ctx.lineTo(clientX - rect.left, clientY - rect.top);
     ctx.stroke();
   };

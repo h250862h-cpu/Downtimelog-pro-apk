@@ -8,13 +8,21 @@ const BUILD_ID = (process.env.RENDER_GIT_COMMIT || '').slice(0, 12) || String(Da
 const BUILT_AT = new Date().toISOString();
 
 function lgplastBuildVersionPlugin(): Plugin {
+  const payload = JSON.stringify({ buildId: BUILD_ID, builtAt: BUILT_AT }, null, 2);
   return {
     name: 'lgplast-build-version-manifest',
+    configureServer(server) {
+      server.middlewares.use('/version.json', (_req, res) => {
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.end(payload);
+      });
+    },
     generateBundle() {
       this.emitFile({
         type: 'asset',
         fileName: 'version.json',
-        source: JSON.stringify({ buildId: BUILD_ID, builtAt: BUILT_AT }, null, 2),
+        source: payload,
       });
     },
   };

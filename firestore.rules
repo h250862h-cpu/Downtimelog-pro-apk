@@ -86,21 +86,54 @@ service cloud.firestore {
         && request.auth.token.email_verified == true;
     }
 
-    function canClaimAdminInvite(userId) {
-      return hasVerifiedAuthEmail()
-        && userId == request.auth.uid
-        && !exists(/databases/$(database)/documents/plant_users/$(request.auth.uid))
-        && exists(/databases/$(database)/documents/plant_user_invites/$(emailToInviteId(request.auth.token.email)))
-        && get(/databases/$(database)/documents/plant_user_invites/$(emailToInviteId(request.auth.token.email))).data.email == request.auth.token.email.lower()
-        && get(/databases/$(database)/documents/plant_user_invites/$(emailToInviteId(request.auth.token.email))).data.status == 'active'
-        && get(/databases/$(database)/documents/plant_user_invites/$(emailToInviteId(request.auth.token.email))).data.revoked != true
+    function hasEmailClaimAccess() {
+      return isSignedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email.size() >= 3
+        && (
+          request.auth.token.email_verified == true
+          || request.auth.token.firebase.sign_in_provider == 'password'
+        );
+    }
+
+    function matchesActiveInviteRecord(userId, inviteData) {
+      return inviteData.email == request.auth.token.email.lower()
+        && inviteData.status == 'active'
+        && inviteData.revoked != true
+        && (
+          request.auth.token.email_verified == true
+          || !('authMethod' in inviteData)
+          || inviteData.authMethod != 'google_only'
+        )
         && incoming().uid == request.auth.uid
         && incoming().email == request.auth.token.email.lower()
-        && incoming().role == get(/databases/$(database)/documents/plant_user_invites/$(emailToInviteId(request.auth.token.email))).data.role
-        && incoming().department == get(/databases/$(database)/documents/plant_user_invites/$(emailToInviteId(request.auth.token.email))).data.department
-        && incoming().permissions == get(/databases/$(database)/documents/plant_user_invites/$(emailToInviteId(request.auth.token.email))).data.permissions
+        && incoming().role == inviteData.role
+        && incoming().department == inviteData.department
+        && incoming().permissions == inviteData.permissions
         && incoming().status == 'active'
         && incoming().revoked == false;
+    }
+
+    function canClaimAdminInvite(userId) {
+      return hasEmailClaimAccess()
+        && userId == request.auth.uid
+        && !exists(/databases/$(database)/documents/plant_users/$(request.auth.uid))
+        && (
+          (
+            exists(/databases/$(database)/documents/plant_user_invites/$(emailToInviteId(request.auth.token.email)))
+            && matchesActiveInviteRecord(
+              userId,
+              get(/databases/$(database)/documents/plant_user_invites/$(emailToInviteId(request.auth.token.email))).data
+            )
+          )
+          || (
+            exists(/databases/$(database)/documents/plant_users/$(('invite_' + emailToInviteId(request.auth.token.email))))
+            && matchesActiveInviteRecord(
+              userId,
+              get(/databases/$(database)/documents/plant_users/$(('invite_' + emailToInviteId(request.auth.token.email)))).data
+            )
+          )
+        );
     }
 
     function isValidDowntimeEntry(data) {
@@ -152,13 +185,22 @@ service cloud.firestore {
       allow list, write: if false;
     }
 
-    // Plant User Directory — PII isolated: users read own doc only; Admins manage directory; verified invite claim allowed; never deleted
+    // Plant User Directory — PII isolated: users read own doc or own invite doc only; Admins manage directory; verified/password invite claim allowed; never deleted
     match /plant_users/{userId} {
       allow get: if isSignedIn()
         && isValidDocId(userId)
-        && (userId == request.auth.uid || isAdmin());
+        && (
+          userId == request.auth.uid
+          || isAdmin()
+          || (
+            hasEmailClaimAccess()
+            && userId == ('invite_' + emailToInviteId(request.auth.token.email))
+            && resource != null
+            && existing().email == request.auth.token.email.lower()
+          )
+        );
       allow list: if isAdmin()
-        || (isSignedIn() && existing().email == request.auth.token.email);
+        || (isSignedIn() && request.auth.token.email is string && existing().email == request.auth.token.email.lower());
       allow create: if isValidDocId(userId)
         && isBoundedPayload()
         && isValidPlantUser(incoming())
@@ -170,10 +212,22 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Admin-Issued Account Activations — allows auto-linking existing Firebase Auth / Google accounts on verified sign-in
+    // Admin-Issued Account Activations — allows auto-linking existing Firebase Auth / Email-Password / Google accounts on sign-in
     match /plant_user_invites/{inviteId} {
       allow get: if isValidDocId(inviteId)
-        && (isAdmin() || (hasVerifiedAuthEmail() && inviteId == emailToInviteId(request.auth.token.email)));
+        && (
+          isAdmin()
+          || (
+            hasEmailClaimAccess()
+            && inviteId == emailToInviteId(request.auth.token.email)
+            && (
+              resource == null
+              || request.auth.token.email_verified == true
+              || !('authMethod' in existing())
+              || existing().authMethod != 'google_only'
+            )
+          )
+        );
       allow list: if isAdmin();
       allow create, update: if isAdmin()
         && isValidDocId(inviteId)

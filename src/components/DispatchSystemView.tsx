@@ -454,13 +454,13 @@ export const DispatchSystemView: React.FC<DispatchSystemViewProps> = ({
     if (!q) return dispatchEntries;
     return dispatchEntries.filter(
       (e) =>
-        e.trolleyNo.toLowerCase().includes(q) ||
-        e.product.toLowerCase().includes(q) ||
-        e.machine.toLowerCase().includes(q) ||
-        e.operatorName.toLowerCase().includes(q) ||
-        e.shiftInChargeName.toLowerCase().includes(q) ||
+        (e.trolleyNo || '').toLowerCase().includes(q) ||
+        (e.product || '').toLowerCase().includes(q) ||
+        (e.machine || '').toLowerCase().includes(q) ||
+        (e.operatorName || '').toLowerCase().includes(q) ||
+        (e.shiftInChargeName || '').toLowerCase().includes(q) ||
         (e.whPersonnelName || '').toLowerCase().includes(q) ||
-        e.date.includes(q)
+        (e.date || '').includes(q)
     );
   }, [dispatchEntries, shiftLogSearch]);
 
@@ -468,21 +468,21 @@ export const DispatchSystemView: React.FC<DispatchSystemViewProps> = ({
 
   const ledgerEntries = useMemo(() => {
     return ledgerSource.filter((e) => {
-      if (fromDate && e.date < fromDate) return false;
-      if (toDate && e.date > toDate) return false;
+      if (fromDate && (e.date || '') < fromDate) return false;
+      if (toDate && (e.date || '') > toDate) return false;
       if (ledgerStatusFilter !== 'ALL' && e.status !== ledgerStatusFilter) return false;
       if (ledgerShiftFilter !== 'ALL' && e.shift !== ledgerShiftFilter) return false;
       if (ledgerMachineFilter !== 'ALL' && e.machine !== ledgerMachineFilter) return false;
       if (ledgerSearch.trim()) {
         const q = ledgerSearch.toLowerCase();
         const hit =
-          e.machine.toLowerCase().includes(q) ||
-          e.product.toLowerCase().includes(q) ||
-          e.trolleyNo.toLowerCase().includes(q) ||
-          e.operatorName.toLowerCase().includes(q) ||
-          e.shiftInChargeName.toLowerCase().includes(q) ||
+          (e.machine || '').toLowerCase().includes(q) ||
+          (e.product || '').toLowerCase().includes(q) ||
+          (e.trolleyNo || '').toLowerCase().includes(q) ||
+          (e.operatorName || '').toLowerCase().includes(q) ||
+          (e.shiftInChargeName || '').toLowerCase().includes(q) ||
           (e.whPersonnelName || '').toLowerCase().includes(q) ||
-          e.date.includes(q);
+          (e.date || '').includes(q);
         if (!hit) return false;
       }
       return true;

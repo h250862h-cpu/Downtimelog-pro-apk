@@ -8,12 +8,15 @@ import * as XLSX from '../utils/xlsxCompat';
 import { QC_CSV_SEED_VERSION, SEEDED_QC_RECORDS } from '../data/qcCsvSeed';
 import {
   canAccessFirestorePath,
+  clearFirestorePathBlockedByRules,
   db,
   deepSanitizeForFirestore,
   ensureFirebaseAuth,
   getCollectionDocsServerFirst,
   isFirestorePathBlockedByRules,
+  isNonRetryableFirestoreError,
   isPermissionDeniedError,
+  isValidFirestoreDocId,
   markFirestorePathBlockedByRules,
   notifyCloudSyncBus,
   notifyFirestoreServerAlive,
@@ -71,9 +74,7 @@ function readLocalList<T>(key: string): T[] {
 function writeLocalList<T>(key: string, items: T[]) {
   try {
     localStorage.setItem(key, JSON.stringify(items));
-  } catch (e) {
-    console.warn(`Failed saving ${key} to localStorage:`, e);
-  }
+  } catch {}
 }
 
 function readPendingQueue(key: string): string[] {
@@ -225,6 +226,10 @@ function createCollectionStore<T extends { id: string; upd?: number; sy?: number
     addPendingId(pendingKey, updatedItem.id);
     notifyCloudSyncBus('sop');
 
+    if (!isValidFirestoreDocId(updatedItem.id)) {
+      removePendingId(pendingKey, updatedItem.id);
+      return { ok: false, error: `Invalid ${collectionName} document ID` };
+    }
     try {
       await ensureFirebaseAuth();
       const payload = sanitizeForFirestore({
@@ -232,6 +237,7 @@ function createCollectionStore<T extends { id: string; upd?: number; sy?: number
         sy: Math.max(Date.now(), updatedItem.upd || 0),
       });
       await setDocWithTimeout(doc(db, collectionName, updatedItem.id), payload, { merge: true });
+      clearFirestorePathBlockedByRules(collectionName);
       removePendingId(pendingKey, updatedItem.id);
 
       const latest = getLocal().map((x) =>
@@ -243,8 +249,12 @@ function createCollectionStore<T extends { id: string; upd?: number; sy?: number
     } catch (err: any) {
       if (isPermissionDeniedError(err)) {
         markFirestorePathBlockedByRules(collectionName);
+        addPendingId(pendingKey, updatedItem.id);
+      } else if (isNonRetryableFirestoreError(err)) {
+        removePendingId(pendingKey, updatedItem.id);
+      } else {
+        addPendingId(pendingKey, updatedItem.id);
       }
-      addPendingId(pendingKey, updatedItem.id);
       return { ok: false, error: err?.message || `Failed syncing ${collectionName}` };
     }
   };
@@ -277,6 +287,7 @@ function createCollectionStore<T extends { id: string; upd?: number; sy?: number
         return getLocal();
       }
       const snap = await getCollectionDocsServerFirst(collection(db, collectionName));
+      clearFirestorePathBlockedByRules(collectionName);
       const remote: T[] = [];
       snap.forEach((d) => {
         const raw = d.data() as T;
@@ -336,6 +347,7 @@ function createCollectionStore<T extends { id: string; upd?: number; sy?: number
           collection(db, collectionName),
           { includeMetadataChanges: true },
           (snapshot) => {
+            clearFirestorePathBlockedByRules(collectionName);
             const remote: T[] = [];
             snapshot.forEach((d) => {
               const raw = d.data() as T;
@@ -359,13 +371,11 @@ function createCollectionStore<T extends { id: string; upd?: number; sy?: number
             if (isPermissionDeniedError(err)) {
               markFirestorePathBlockedByRules(collectionName);
             }
-            console.warn(`${collectionName} listener fallback:`, err.message);
             scheduleAttachRetry();
           }
         );
-      } catch (e) {
+      } catch {
         listenerActive = false;
-        console.warn(`${collectionName} subscribe error:`, e);
         scheduleAttachRetry();
       }
     };

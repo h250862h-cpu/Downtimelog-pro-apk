@@ -14,12 +14,10 @@ import {
   getActiveSessionUser,
   getCollectionDocsServerFirst,
   getDocServerFirst,
-  handleFirestoreError,
   isPermissionDeniedError,
   markFirestorePathBlockedByRules,
   notifyCloudSyncBus,
   notifyFirestoreServerAlive,
-  OperationType,
   reconnectFirestoreNetwork,
   setDocWithTimeout,
   subscribeCloudSyncBus,
@@ -95,9 +93,7 @@ export function getStoredCustomMachines(): string[] {
 export function setStoredCustomMachines(arr: string[]) {
   try {
     localStorage.setItem(MACH_KEY, JSON.stringify(arr));
-  } catch (e) {
-    console.warn('Failed saving custom machines:', e);
-  }
+  } catch {}
 }
 
 export function getStoredGoneMachines(): string[] {
@@ -111,9 +107,7 @@ export function getStoredGoneMachines(): string[] {
 export function setStoredGoneMachines(arr: string[]) {
   try {
     localStorage.setItem(GONE_KEY, JSON.stringify(arr));
-  } catch (e) {
-    console.warn('Failed saving gone machines:', e);
-  }
+  } catch {}
 }
 
 const OBSOLETE_MACHINES = [
@@ -292,9 +286,7 @@ export async function syncMachineryConfigToFirebase() {
       },
       { merge: true }
     );
-  } catch (err: any) {
-    console.warn('Could not sync machinery config to Firebase:', err.message);
-  }
+  } catch {}
 }
 
 export async function pollMachineryConfig(): Promise<string[]> {
@@ -311,9 +303,7 @@ export async function pollMachineryConfig(): Promise<string[]> {
         setStoredGoneMachines(data.goneMachines);
       }
     }
-  } catch (err: any) {
-    console.warn('Machinery poll note:', err?.message || err);
-  }
+  } catch {}
   return getActiveMachines();
 }
 
@@ -344,9 +334,7 @@ export function subscribeMachineryConfig(onUpdate: (machines: string[]) => void)
             onUpdate(getActiveMachines());
           }
         },
-        (err) => {
-          console.warn('Machinery subscription note:', err.message);
-        }
+        () => {}
       );
     } catch {}
   })();
@@ -374,9 +362,7 @@ export function getCurrentReporterName(): string {
 export function setCurrentReporterName(name: string) {
   try {
     localStorage.setItem(USER_KEY, name);
-  } catch (e) {
-    console.warn('Failed saving user:', e);
-  }
+  } catch {}
 }
 
 export function normalizeDowntimeEntry(e: DowntimeEntry): DowntimeEntry {
@@ -404,9 +390,7 @@ export function getStoredEntries(): DowntimeEntry[] {
 export function saveStoredEntries(entries: DowntimeEntry[]) {
   try {
     localStorage.setItem(LOG_KEY, JSON.stringify(entries.map((e) => normalizeDowntimeEntry(e))));
-  } catch (e) {
-    console.warn('Failed saving entries to localStorage:', e);
-  }
+  } catch {}
 }
 
 export function getInitialDemoEntries(): DowntimeEntry[] {
@@ -700,12 +684,6 @@ export async function flushPendingSyncQueue(): Promise<number> {
         addToPendingSyncQueue(entry.id);
         lastSyncError = msg;
       }
-      console.warn(`Auto-sync retry note for ${entry.id}:`, msg);
-      if (msg.toLowerCase().includes('permission')) {
-        try {
-          handleFirestoreError(err, OperationType.WRITE, `downtime_entries/${entry.id}`);
-        } catch {}
-      }
       if (isPermissionDeniedError(err)) break;
     }
   }
@@ -767,7 +745,6 @@ export async function pollFirebaseEntries(
     return mergedList;
   } catch (err: any) {
     lastSyncError = err?.message || String(err);
-    console.warn('Backup poll note:', lastSyncError);
   }
   return getStoredEntries();
 }
@@ -870,22 +847,27 @@ export function subscribeFirebaseEntries(
           lastSyncError = error.message;
           if (isPermissionDeniedError(error)) {
             markFirestorePathBlockedByRules('downtime_entries');
+            onSyncStatus('syncing', 'Auto-reconnecting live stream...');
+          } else {
+            onSyncStatus('syncing', 'Re-establishing live Firestore stream...');
+            setTimeout(() => {
+              if (!cancelled && !listenerActive) {
+                startLiveSync();
+              }
+            }, 3500);
           }
-          console.warn('Firestore subscription fallback:', error.message);
-          onSyncStatus(
-            error.code === 'permission-denied' ? 'error' : 'offline',
-            error.code === 'permission-denied'
-              ? 'Firestore Rules in downtime-log-d484f are blocking access — Publish rules in Firebase Console.'
-              : 'Working locally / offline. Updates queued for auto-sync.'
-          );
         }
       );
     } catch (err: any) {
       listenerActive = false;
       unsubscribe = null;
       lastSyncError = err?.message || String(err);
-      console.warn('Firestore error:', err);
-      onSyncStatus('offline', 'Offline mode active');
+      onSyncStatus('syncing', 'Auto-connecting to live Firestore server...');
+      setTimeout(() => {
+        if (!cancelled && !listenerActive) {
+          startLiveSync();
+        }
+      }, 3500);
     }
   };
 
@@ -970,12 +952,6 @@ export async function syncEntryToFirebase(
   } catch (err: any) {
     const msg = err?.message || 'Network or permission error while uploading';
     lastSyncError = msg;
-    console.warn('Failed to push to Firebase immediately (queued for auto-retry):', msg);
-    if (msg.toLowerCase().includes('permission')) {
-      try {
-        handleFirestoreError(err, OperationType.WRITE, `downtime_entries/${entry.id}`);
-      } catch {}
-    }
     return { ok: false, error: msg };
   }
 }

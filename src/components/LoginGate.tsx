@@ -68,6 +68,8 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onLoginSuccess }) => {
     cloudSynced: boolean;
     cloudError?: string;
     linkedExistingAuth?: boolean;
+    passwordMismatchInAuth?: boolean;
+    resetEmailSent?: boolean;
   } | null>(null);
 
   const [errorMsg, setErrorMsg] = useState('');
@@ -118,7 +120,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onLoginSuccess }) => {
         msg.includes('auth/wrong-password')
       ) {
         setErrorMsg(
-          'Invalid work email or password. If your account uses Google Sign-In, tap "Continue with Google" above or click "Forgot / Reset Password" below.'
+          'Invalid email, username ID, or password. Check for typos, tap "Forgot / Reset Password?" (for real email addresses), use "Continue with Google", or ask Admin to tap "Restore Login" inside Admin Access & Sync.'
         );
       } else {
         setErrorMsg(msg);
@@ -243,6 +245,8 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onLoginSuccess }) => {
         cloudSynced: created.cloudSynced,
         cloudError: created.cloudError,
         linkedExistingAuth: created.linkedExistingAuth,
+        passwordMismatchInAuth: created.passwordMismatchInAuth,
+        resetEmailSent: created.resetEmailSent,
       });
 
       // Reset operator inputs
@@ -383,14 +387,14 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onLoginSuccess }) => {
               <form onSubmit={handleSignIn} className="space-y-3.5">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Work Email or Phone Number
+                    Work Email or Username ID
                   </label>
                   <div className="relative">
                     <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
                     <input
                       type="text"
                       required
-                      placeholder="e.g. operator email or phone number"
+                      placeholder="e.g. wh1 or name@company.com"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F1E36] focus:outline-none"
@@ -763,12 +767,18 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onLoginSuccess }) => {
               <div>
                 <h3 className="text-base font-semibold text-slate-900">
                   {lastCreatedUser.linkedExistingAuth
-                    ? 'Account Unblocked & Linked Inside APK'
+                    ? 'Account Restored & Linked Inside APK'
                     : 'Account Created Inside APK'}
                 </h3>
                 <p className="text-xs text-slate-500 mt-1">
-                  {lastCreatedUser.cloudSynced
-                    ? 'Synced live to Firebase Cloud Firestore and ready for immediate sign-in on all devices.'
+                  {lastCreatedUser.passwordMismatchInAuth
+                    ? `Access restored in Firestore, while Firebase Auth kept its existing password.${
+                        lastCreatedUser.resetEmailSent
+                          ? ' A password reset email was sent to their inbox.'
+                          : ' Use "Forgot / Reset Password" on the Sign In screen if they need a new password.'
+                      }`
+                    : lastCreatedUser.cloudSynced
+                    ? 'Synced live to Firebase Cloud Firestore and ready for immediate Email/Password sign-in on all devices.'
                     : `Saved on this device, but cloud sync reported: ${lastCreatedUser.cloudError || 'pending connection'}.`}
                 </p>
               </div>

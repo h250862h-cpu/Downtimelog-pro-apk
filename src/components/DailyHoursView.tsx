@@ -38,7 +38,8 @@ export const DailyHoursView: React.FC<DailyHoursViewProps> = ({
 
   // Handlers for previous / next / today
   const handleShiftDate = (days: number) => {
-    const d = new Date(selectedDate + 'T00:00');
+    const parsed = new Date(`${selectedDate}T00:00`);
+    const d = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
     d.setDate(d.getDate() + days);
     setSelectedDate(ymd(d));
   };

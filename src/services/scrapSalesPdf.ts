@@ -113,7 +113,7 @@ export async function generateScrapSalesInvoicePdf(invoice: ScrapSalesInvoice) {
   doc.setFontSize(11);
   doc.setTextColor(15, 23, 42);
   doc.text(
-    `${invoice.totalNetKg.toLocaleString(undefined, {
+    `${Number(invoice.totalNetKg || 0).toLocaleString(undefined, {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     })} kg`,
@@ -132,7 +132,7 @@ export async function generateScrapSalesInvoicePdf(invoice: ScrapSalesInvoice) {
   doc.text('TOTAL COST', 15, summaryY + 29);
   doc.setFontSize(11);
   doc.setTextColor(15, 23, 42);
-  doc.text(`$${invoice.totalCost.toFixed(2)}`, pageWidth - 15, summaryY + 29, { align: 'right' });
+  doc.text(`$${Number(invoice.totalCost || 0).toFixed(2)}`, pageWidth - 15, summaryY + 29, { align: 'right' });
 
   // Highlighted Bar: INVOICE AMOUNT DUE
   doc.setFillColor(15, 47, 102);
@@ -143,7 +143,7 @@ export async function generateScrapSalesInvoicePdf(invoice: ScrapSalesInvoice) {
   doc.text('INVOICE AMOUNT DUE', 16, summaryY + 41.2);
   doc.setFontSize(12);
   doc.setTextColor(167, 243, 208);
-  doc.text(`$${invoice.totalCost.toFixed(2)}`, pageWidth - 16, summaryY + 41.2, { align: 'right' });
+  doc.text(`$${Number(invoice.totalCost || 0).toFixed(2)}`, pageWidth - 16, summaryY + 41.2, { align: 'right' });
 
   // 5. Three Signatures Block (Formatted for 3 Signatures — Digital or Manual Ink Sign-Off)
   let sigY = summaryY + summaryH + 12;

@@ -2,21 +2,24 @@ import {
   collection,
   doc,
   onSnapshot,
-  setDoc,
 } from 'firebase/firestore';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from '../utils/xlsxCompat';
 import {
   canAccessFirestorePath,
+  clearFirestorePathBlockedByRules,
   db,
   deepSanitizeForFirestore,
   ensureFirebaseAuth,
   getCollectionDocsServerFirst,
   isFirestorePathBlockedByRules,
+  isNonRetryableFirestoreError,
   isPermissionDeniedError,
+  isValidFirestoreDocId,
   markFirestorePathBlockedByRules,
   notifyCloudSyncBus,
+  setDocWithTimeout,
   subscribeCloudSyncBus,
 } from '../firebase';
 import {
@@ -300,27 +303,28 @@ async function commitDocWithUiTimeout(
   onCommitSuccess: () => void,
   onCommitFailure: (err: any) => void
 ): Promise<{ ok: boolean; error?: string }> {
-  const writePromise = (async () => {
+  if (!isValidFirestoreDocId(docId)) {
+    const err = new Error(`Invalid document ID for ${colName}`);
+    onCommitFailure(err);
+    return { ok: false, error: err.message };
+  }
+  try {
     await ensureFirebaseAuth();
-    await setDoc(doc(db, colName, docId), payload, { merge: true });
-  })().then(
-    () => {
+    await setDocWithTimeout(doc(db, colName, docId), payload, { merge: true }, FIRESTORE_WRITE_TIMEOUT_MS);
+    clearFirestorePathBlockedByRules(colName);
+    onCommitSuccess();
+    return { ok: true };
+  } catch (err: any) {
+    if (isNonRetryableFirestoreError(err)) {
       onCommitSuccess();
-      return { ok: true as const };
-    },
-    (err: any) => {
+    } else {
       onCommitFailure(err);
-      return { ok: false as const, error: err?.message || 'Saved locally (offline)' };
     }
-  );
-
-  const timeoutPromise = new Promise<{ ok: false; error: string }>((resolve) =>
-    setTimeout(() => {
-      resolve({ ok: false, error: 'Saved locally — queued for cloud sync' });
-    }, FIRESTORE_WRITE_TIMEOUT_MS)
-  );
-
-  return Promise.race([writePromise, timeoutPromise]);
+    return {
+      ok: false,
+      error: err?.message || 'Saved locally — queued for cloud sync',
+    };
+  }
 }
 
 export async function saveSpecialOrderToFirebase(
@@ -694,7 +698,6 @@ export function subscribeSpecialOrders(onUpdate: (rows: SpecialOrder[]) => void)
           if (isPermissionDeniedError(err)) {
             markFirestorePathBlockedByRules(ORDERS_COL);
           }
-          console.warn('SpecialOrders listener warning:', err.message);
           scheduleRetry();
         }
       );
@@ -798,7 +801,6 @@ export function subscribeSpecialOrderProductions(
           if (isPermissionDeniedError(err)) {
             markFirestorePathBlockedByRules(PROD_COL);
           }
-          console.warn('SpecialOrderProduction listener warning:', err.message);
           scheduleRetry();
         }
       );
@@ -902,7 +904,6 @@ export function subscribeSpecialOrderWhDispatches(
           if (isPermissionDeniedError(err)) {
             markFirestorePathBlockedByRules(WH_DISPATCH_COL);
           }
-          console.warn('SpecialOrderWhDispatches listener warning:', err.message);
           scheduleRetry();
         }
       );
@@ -990,14 +991,14 @@ export function computeOrderFactoryStock(
     (w) => w.orderId === order.id && !w.deleted && !deletedSet.has(w.id)
   );
 
-  const rows: SpecialOrderSizeStockRow[] = order.sizes.map((sizeLabel) => {
+  const rows: SpecialOrderSizeStockRow[] = (order.sizes || []).map((sizeLabel) => {
     const productName = buildSpecialOrderSizeProductName(order.productPrefix, sizeLabel);
     const targetQty = Math.max(0, Number(order.sizeTargets?.[sizeLabel] || 0));
 
     let producedConfirmed = 0;
     let pendingFactoryHod = 0;
     orderProd.forEach((batch) => {
-      const match = batch.items.find((i) => i.sizeLabel === sizeLabel);
+      const match = (batch.items || []).find((i) => i.sizeLabel === sizeLabel);
       if (!match) return;
       if (batch.status === 'CONFIRMED_IN_FACTORY') {
         producedConfirmed += Number(match.qty || 0);
@@ -1012,7 +1013,7 @@ export function computeOrderFactoryStock(
       const activeItems =
         dsp.whReceivedItems && dsp.whReceivedItems.length > 0
           ? dsp.whReceivedItems
-          : dsp.items;
+          : dsp.items || [];
       const match = activeItems.find((i) => i.sizeLabel === sizeLabel);
       if (!match) return;
       const qty = Number(match.qty || 0);
@@ -1627,10 +1628,14 @@ export async function exportSpecialOrderWhDispatchedExcel(params: {
   const deletedSet = readDeletedIdSet();
   const list = whDispatches
     .filter((w) => w.orderId === order.id && !w.deleted && !deletedSet.has(w.id))
-    .sort((a, b) => (b.date + b.shiftSubmittedAt).localeCompare(a.date + a.shiftSubmittedAt));
+    .sort((a, b) =>
+      `${b.date || ''}${b.shiftSubmittedAt || ''}`.localeCompare(
+        `${a.date || ''}${a.shiftSubmittedAt || ''}`
+      )
+    );
 
   const summaryRows = list.map((d) => {
-    const sizeBreakdown = (d.whReceivedItems || d.items)
+    const sizeBreakdown = (d.whReceivedItems && d.whReceivedItems.length > 0 ? d.whReceivedItems : d.items || [])
       .filter((i) => i.qty > 0)
       .map((i) => `${i.sizeLabel}: ${i.qty}`)
       .join(' | ');
@@ -1660,9 +1665,9 @@ export async function exportSpecialOrderWhDispatchedExcel(params: {
   });
 
   const perSizeRows = list.flatMap((d) => {
-    const active = d.whReceivedItems && d.whReceivedItems.length > 0 ? d.whReceivedItems : d.items;
+    const active = d.whReceivedItems && d.whReceivedItems.length > 0 ? d.whReceivedItems : d.items || [];
     return active.map((item, idx) => {
-      const orig = d.items.find((x) => x.sizeLabel === item.sizeLabel);
+      const orig = (d.items || []).find((x) => x.sizeLabel === item.sizeLabel);
       return {
         'Dispatch Ref': d.dispatchRef,
         Date: d.date,
@@ -1768,14 +1773,14 @@ export async function generateSpecialOrderMovementPdf(
   const activeItems =
     dispatch.whReceivedItems && dispatch.whReceivedItems.length > 0
       ? dispatch.whReceivedItems
-      : dispatch.items;
+      : dispatch.items || [];
 
   autoTable(doc, {
     startY: ((doc as any).lastAutoTable?.finalY || 92) + 5,
     margin: { left: 10, right: 10 },
     head: [['Size', 'Inventory Item Name', 'Shift Qty', 'WH Confirmed Qty', 'Weight (kg)']],
     body: activeItems.map((item) => {
-      const orig = dispatch.items.find((x) => x.sizeLabel === item.sizeLabel);
+      const orig = (dispatch.items || []).find((x) => x.sizeLabel === item.sizeLabel);
       return [
         item.sizeLabel,
         item.productName,
@@ -1817,5 +1822,5 @@ export async function generateSpecialOrderMovementPdf(
     try { doc.addImage(dispatch.hodSignature, 'PNG', 139, sigY + 14, 48, 18); } catch {}
   }
 
-  doc.save(`LGPLAST_SpecialOrder_${dispatch.dispatchRef}.pdf`);
+  saveFileBlob(`LGPLAST_SpecialOrder_${dispatch.dispatchRef}.pdf`, doc.output('blob'));
 }

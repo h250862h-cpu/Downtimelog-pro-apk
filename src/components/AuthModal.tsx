@@ -50,8 +50,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         setErrorMsg(
           'Email/Password provider is not enabled in Firebase Console yet. Please enable it under Firebase Console -> Authentication -> Sign-in method.'
         );
-      } else if (msg.includes('auth/user-not-found') || msg.includes('auth/invalid-credential')) {
-        setErrorMsg('Invalid email/ID or password. You can use Google Sign-In below or tap Forgot / Reset Password.');
+      } else if (
+        msg.includes('auth/user-not-found') ||
+        msg.includes('auth/invalid-credential') ||
+        msg.includes('auth/wrong-password')
+      ) {
+        setErrorMsg(
+          'Invalid email, username ID, or password. Try "Forgot / Reset Password?" (for real emails), "Continue with Google", or ask Admin to restore the account.'
+        );
       } else {
         setErrorMsg(msg);
       }

@@ -1036,15 +1036,15 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
                 </div>
                 <div>
                   <div className="text-[10px] font-bold uppercase text-slate-400">TOTAL KG</div>
-                  <div className="font-black text-white">{confirmModalInv.totalNetKg.toFixed(2)} kg</div>
+                  <div className="font-black text-white">{Number(confirmModalInv.totalNetKg || 0).toFixed(2)} kg</div>
                 </div>
                 <div>
                   <div className="text-[10px] font-bold uppercase text-slate-400">TOTAL COST</div>
-                  <div className="font-black text-sky-300">${confirmModalInv.totalCost.toFixed(2)}</div>
+                  <div className="font-black text-sky-300">${Number(confirmModalInv.totalCost || 0).toFixed(2)}</div>
                 </div>
                 <div>
                   <div className="text-[10px] font-bold uppercase text-emerald-300">INVOICE AMOUNT DUE</div>
-                  <div className="font-black text-emerald-300">${confirmModalInv.totalCost.toFixed(2)}</div>
+                  <div className="font-black text-emerald-300">${Number(confirmModalInv.totalCost || 0).toFixed(2)}</div>
                 </div>
               </div>
 

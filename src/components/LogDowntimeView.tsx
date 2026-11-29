@@ -179,8 +179,10 @@ export const LogDowntimeView: React.FC<LogDowntimeViewProps> = ({
 
     setIsDrawing(true);
     const rect = canvas.getBoundingClientRect();
-    const x = 'touches' in e ? e.touches[0].clientX - rect.left : e.clientX - rect.left;
-    const y = 'touches' in e ? e.touches[0].clientY - rect.top : e.clientY - rect.top;
+    const touch = 'touches' in e && e.touches.length > 0 ? e.touches[0] : null;
+    if ('touches' in e && !touch) return;
+    const x = touch ? touch.clientX - rect.left : (e as React.MouseEvent<HTMLCanvasElement>).clientX - rect.left;
+    const y = touch ? touch.clientY - rect.top : (e as React.MouseEvent<HTMLCanvasElement>).clientY - rect.top;
 
     ctx.beginPath();
     ctx.moveTo(x, y);
@@ -198,8 +200,10 @@ export const LogDowntimeView: React.FC<LogDowntimeViewProps> = ({
     if (!ctx) return;
 
     const rect = canvas.getBoundingClientRect();
-    const x = 'touches' in e ? e.touches[0].clientX - rect.left : e.clientX - rect.left;
-    const y = 'touches' in e ? e.touches[0].clientY - rect.top : e.clientY - rect.top;
+    const touch = 'touches' in e && e.touches.length > 0 ? e.touches[0] : null;
+    if ('touches' in e && !touch) return;
+    const x = touch ? touch.clientX - rect.left : (e as React.MouseEvent<HTMLCanvasElement>).clientX - rect.left;
+    const y = touch ? touch.clientY - rect.top : (e as React.MouseEvent<HTMLCanvasElement>).clientY - rect.top;
 
     ctx.lineTo(x, y);
     ctx.stroke();
@@ -431,8 +435,8 @@ export const LogDowntimeView: React.FC<LogDowntimeViewProps> = ({
     .filter((e) => {
       const q = searchFilter.toLowerCase();
       const matchesSearch =
-        e.m.toLowerCase().includes(q) ||
-        e.reason.toLowerCase().includes(q) ||
+        (e.m || '').toLowerCase().includes(q) ||
+        (e.reason || '').toLowerCase().includes(q) ||
         (e.rep && e.rep.toLowerCase().includes(q)) ||
         (e.operator && e.operator.toLowerCase().includes(q)) ||
         (e.generalHand && e.generalHand.toLowerCase().includes(q)) ||
@@ -1323,14 +1327,16 @@ export const LogDowntimeView: React.FC<LogDowntimeViewProps> = ({
               ) : (
                 activeEntries.map((e) => {
                   const sTime = toTimestamp(e.start);
-                  const eTime = e.end ? toTimestamp(e.end) : Date.now();
-                  const downHours = r2((eTime - sTime) / 36e5);
+                  const rawEnd = e.end ? toTimestamp(e.end) : Date.now();
+                  const eTime = Number.isFinite(rawEnd) && rawEnd > 0 ? rawEnd : Date.now();
+                  const downHours = Number.isFinite(sTime) && sTime > 0 ? Math.max(0, r2((eTime - sTime) / 36e5)) : 0;
 
                   // Color badge logic
-                  const isBreakdown = e.cat === 'Breakdown';
-                  const isNoPlan = e.cat === 'No planning' || e.jcp === 'No planning';
-                  const isPlanDone = e.cat === 'Production plan finish' || e.jcp === 'Production plan finish' || e.jcp === 'Finished';
-                  const isChangeover = e.cat.startsWith('Changeover');
+                  const cat = e.cat || '';
+                  const isBreakdown = cat === 'Breakdown';
+                  const isNoPlan = cat === 'No planning' || e.jcp === 'No planning';
+                  const isPlanDone = cat === 'Production plan finish' || e.jcp === 'Production plan finish' || e.jcp === 'Finished';
+                  const isChangeover = cat.startsWith('Changeover');
 
                   let badgeColor = 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30';
                   if (isBreakdown) {

@@ -732,13 +732,13 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
             </div>
             <div className="flex items-center justify-between text-xs tabular-nums">
               <span className="font-black text-white text-base">
-                {liveTank.currentLevelLitres.toLocaleString()} L{' '}
+                {Number(liveTank.currentLevelLitres || 0).toLocaleString()} L{' '}
                 <span className="text-[11px] font-semibold text-slate-400">
-                  / {liveTank.capacityLitres.toLocaleString()} L Capacity
+                  / {Number(liveTank.capacityLitres || 0).toLocaleString()} L Capacity
                 </span>
               </span>
               <span className="text-[10px] text-emerald-300 font-semibold truncate max-w-[220px]">
-                Net: Positives ({liveTank.totalReceivedLitres.toLocaleString()}) - Negatives ({liveTank.totalIssuedLitres.toLocaleString()})
+                Net: Positives ({Number(liveTank.totalReceivedLitres || 0).toLocaleString()}) - Negatives ({Number(liveTank.totalIssuedLitres || 0).toLocaleString()})
               </span>
             </div>
           </div>
@@ -749,7 +749,7 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
               Current Bowser Meter Reading
             </div>
             <div className="text-2xl font-black text-white font-mono tabular-nums mt-1">
-              {liveTank.currentMeterReading.toLocaleString()}
+              {Number(liveTank.currentMeterReading || 0).toLocaleString()}
             </div>
             <div className="text-[10px] text-slate-500">Live cumulative flow meter</div>
           </div>
@@ -758,19 +758,19 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
             <div className="flex justify-between">
               <span className="text-slate-400 font-semibold">Positives (GRN +):</span>
               <span className="font-black text-emerald-400">
-                +{liveTank.totalReceivedLitres.toLocaleString()} L
+                +{Number(liveTank.totalReceivedLitres || 0).toLocaleString()} L
               </span>
             </div>
             <div className="flex justify-between">
               <span className="text-slate-400 font-semibold">Negatives (Issued -):</span>
               <span className="font-black text-amber-300">
-                -{liveTank.totalIssuedLitres.toLocaleString()} L
+                -{Number(liveTank.totalIssuedLitres || 0).toLocaleString()} L
               </span>
             </div>
             <div className="flex justify-between pt-1 border-t border-slate-800">
               <span className="text-slate-400">Current Tank Balance:</span>
               <span className="font-black text-white">
-                {liveTank.currentLevelLitres.toLocaleString()} L
+                {Number(liveTank.currentLevelLitres || 0).toLocaleString()} L
               </span>
             </div>
           </div>

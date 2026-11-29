@@ -25,9 +25,11 @@ import {
   syncQCLogToFirebase,
 } from '../services/attendanceStore';
 import { generateQcLogsExcelWorkbook } from '../services/attendanceParser';
+import { ymd } from '../services/downtimeCalc';
 import { normalizeMachineName } from '../types';
 import { QCInspectionRecord } from '../types/attendance';
 import { LgplastLogo } from './LgplastLogo';
+import { QCInspectionTrendChart } from './QCInspectionTrendChart';
 
 interface QCLoggerAppProps {
   logs: QCInspectionRecord[];
@@ -66,7 +68,7 @@ export const QCLoggerApp: React.FC<QCLoggerAppProps> = ({
   };
 
   // Manual Form State
-  const [date, setDate] = useState<string>(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState<string>(ymd(new Date()));
   const [shift, setShift] = useState<'Day' | 'Night' | 'Unknown'>('Day');
   const [machineOrLine, setMachineOrLine] = useState<string>(machines[0] || 'Extrusion Machine 1');
   const [product, setProduct] = useState<string>('');
@@ -125,13 +127,15 @@ Status: Hold`;
 
     // Extract Date & Shift
     const dateMatch = text.match(/\((\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})\)/);
-    let parsedDate = new Date().toISOString().slice(0, 10);
+    let parsedDate = ymd(new Date());
     if (dateMatch) {
       let d = +dateMatch[1],
         m = +dateMatch[2],
         y = +dateMatch[3];
       if (y < 100) y += 2000;
-      parsedDate = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+        parsedDate = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      }
     }
 
     let parsedShift: 'Day' | 'Night' | 'Unknown' = 'Day';
@@ -297,20 +301,20 @@ Status: Hold`;
 
   const filteredLogs = logs
     .filter((l) => {
-      if (filterFromDate && l.date < filterFromDate) return false;
-      if (filterToDate && l.date > filterToDate) return false;
+      if (filterFromDate && (l.date || '') < filterFromDate) return false;
+      if (filterToDate && (l.date || '') > filterToDate) return false;
       if (searchFilter) {
         const q = searchFilter.toLowerCase();
         return (
-          l.machineOrLine.toLowerCase().includes(q) ||
-          l.product.toLowerCase().includes(q) ||
-          l.defectReason.toLowerCase().includes(q) ||
-          l.inspector.toLowerCase().includes(q)
+          (l.machineOrLine || '').toLowerCase().includes(q) ||
+          (l.product || '').toLowerCase().includes(q) ||
+          (l.defectReason || '').toLowerCase().includes(q) ||
+          (l.inspector || '').toLowerCase().includes(q)
         );
       }
       return true;
     })
-    .sort((a, b) => b.date.localeCompare(a.date));
+    .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
 
   return (
     <div className="space-y-6 max-w-6xl mx-auto pb-8">
@@ -630,6 +634,14 @@ Status: Hold`;
             </div>
           )}
         </div>
+
+        {/* 30-Day Passed vs Rejected Inspections Trend Chart (History Tab) */}
+        {activeTab === 'history' && (
+          <QCInspectionTrendChart
+            logs={logs}
+            onSwitchToManual={() => setActiveTab('manual')}
+          />
+        )}
 
         {/* Date Filters & Search */}
         <div className="flex flex-wrap items-center justify-between gap-3">

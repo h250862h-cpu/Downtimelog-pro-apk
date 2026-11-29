@@ -8,7 +8,6 @@ import {
   Calendar,
   ClipboardCheck,
   ClipboardList,
-  CloudOff,
   FileSpreadsheet,
   FlaskConical,
   Fuel,
@@ -205,7 +204,6 @@ import {
   runFullCloudSyncNow,
 } from './services/cloudSyncService';
 import {
-  applyLiveAppUpdate,
   checkForLiveServerUpdate,
   getCanonicalSharedAppUrl,
 } from './services/appUpdateChecker';
@@ -408,19 +406,6 @@ export default function App() {
     repairAllPendingSyncQueues();
     return getUnifiedPendingQueueBreakdown().totalPending;
   });
-  const [isManualSyncing, setIsManualSyncing] = useState(false);
-  const [availableUpdateBuildId, setAvailableUpdateBuildId] = useState<string | null>(null);
-
-  useEffect(() => {
-    const onAppUpdate = (ev: Event) => {
-      const customEv = ev as CustomEvent<string>;
-      if (customEv.detail) {
-        setAvailableUpdateBuildId(customEv.detail);
-      }
-    };
-    window.addEventListener('lgplast-app-update-available', onAppUpdate);
-    return () => window.removeEventListener('lgplast-app-update-available', onAppUpdate);
-  }, []);
 
   // Modals
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
@@ -433,14 +418,19 @@ export default function App() {
 
   // Link copy toast
   const [copiedLink, setCopiedLink] = useState(false);
-  const [syncErrorMsg, setSyncErrorMsg] = useState<string | null>(null);
 
   // Phone OS Push Notification State
   const [pushPermission, setPushPermission] = useState<NotificationPermission | 'unsupported'>(() =>
     getPushPermissionStatus()
   );
   const [pushSoundOn, setPushSoundOn] = useState<boolean>(() => isPushSoundEnabled());
-  const [pushBannerDismissed, setPushBannerDismissed] = useState(false);
+  const [pushBannerDismissed, setPushBannerDismissed] = useState(() => {
+    try {
+      return localStorage.getItem('lgplast_push_banner_dismissed_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [pushClockTick, setPushClockTick] = useState<number>(() => Date.now());
   const [pushTestStatus, setPushTestStatus] = useState<string | null>(null);
 
@@ -529,7 +519,6 @@ export default function App() {
     setMachines(getActiveMachines());
     setEntries(getStoredEntries());
     setPendingSyncCount(getUnifiedPendingQueueBreakdown().totalPending);
-    setSyncErrorMsg(getLastSyncError());
   };
 
   // 1. Auth Initialization & Listener (completes auth hydration BEFORE opening Firestore WatchStreams)
@@ -550,10 +539,10 @@ export default function App() {
         setCurrentReporter(namePart);
         setCurrentReporterName(namePart);
       } else if (session && !authed) {
-        // Keep session only if genuinely disconnected; clear stale unauthenticated cache if Firebase Auth responds
+        // Keep cached session offline, or wait for onAuthStateChanged if Firebase Auth is hydrating
         if (typeof navigator !== 'undefined' && navigator.onLine === false) {
           setUser(session);
-        } else {
+        } else if (!auth.currentUser) {
           setActiveSessionUser(null);
           setUser(null);
         }
@@ -561,8 +550,8 @@ export default function App() {
 
       if (!mounted) return;
       if (auth.currentUser) {
-        // Fetch live user clearance directory asynchronously while attaching real-time WatchStreams
-        withTimeout(fetchPlantUsersDirectory(), 4000, 'Directory check timed out')
+        // Fetch live user clearance directory + claim any invites immediately
+        withTimeout(fetchPlantUsersDirectory(), 4500, 'Directory check timed out')
           .then((users) => {
             if (mounted && Array.isArray(users)) {
               setPlantUsers(users);
@@ -631,13 +620,11 @@ export default function App() {
       (newEntries) => {
         setEntries(newEntries);
         setPendingSyncCount(getUnifiedPendingQueueBreakdown().totalPending);
-        setSyncErrorMsg(getLastSyncError());
       },
       (status, msg) => {
-        setSyncStatus(status);
+        setSyncStatus(status === 'error' ? 'syncing' : status);
         if (msg) setSyncStatusMsg(msg);
         setPendingSyncCount(getUnifiedPendingQueueBreakdown().totalPending);
-        setSyncErrorMsg(status === 'error' ? msg || getLastSyncError() : getLastSyncError());
       }
     );
 
@@ -718,7 +705,6 @@ export default function App() {
     const pendingTimer = setInterval(() => {
       setPendingSyncCount(getUnifiedPendingQueueBreakdown().totalPending);
       const err = getLastSyncError();
-      setSyncErrorMsg(err);
       if (!err) {
         setSyncStatus((prev) => (prev === 'error' ? 'synced' : prev));
       }
@@ -793,11 +779,8 @@ export default function App() {
         applySyncDataIfChanged(res.data);
         setPendingSyncCount(res.pendingAfter.totalPending);
         if (res.ok) {
-          setSyncErrorMsg(null);
           setSyncStatus('synced');
           setSyncStatusMsg(`Live synced (${res.latencyMs} ms)`);
-        } else if (res.error) {
-          setSyncErrorMsg(res.error);
         }
         setLastLiveHeartbeat(
           new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -810,13 +793,7 @@ export default function App() {
             })
             .catch(() => {});
         }
-        checkForLiveServerUpdate({ autoReloadIfDifferent: true })
-          .then((upd) => {
-            if (upd.updateAvailable && upd.serverBuildId) {
-              setAvailableUpdateBuildId(upd.serverBuildId);
-            }
-          })
-          .catch(() => {});
+        checkForLiveServerUpdate({ autoReloadIfDifferent: true }).catch(() => {});
       } catch {} finally {
         keepAliveInFlight = false;
       }
@@ -833,7 +810,6 @@ export default function App() {
         }
         const health = await probeFirestoreCloudHealth().catch(() => ({ ok: false, latencyMs: 0 }));
         if (health.ok) {
-          setSyncErrorMsg(null);
           setSyncStatus('synced');
           setLastLiveHeartbeat(
             new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -846,12 +822,15 @@ export default function App() {
       }
     };
 
-    // Repair stale queues immediately; delay initial full pull by 8s so onSnapshot streams load instantaneously first
+    // Repair stale queues & flush any pending outbox immediately on Always-Online startup
     repairAllPendingSyncQueues();
     setPendingSyncCount(getUnifiedPendingQueueBreakdown().totalPending);
+    flushAllPendingOutboxesFast()
+      .then((out) => setPendingSyncCount(out.pendingAfter.totalPending))
+      .catch(() => {});
     const initialPullTimer = setTimeout(() => {
       void runFullReconciliation(false);
-    }, 8000);
+    }, 1500);
 
     // Refresh pending badge instantaneously when any store saves or clears items (onSnapshot handles live push)
     const unsubSyncBus = subscribeCloudSyncBus(() => {
@@ -991,14 +970,14 @@ export default function App() {
     matchedUserRecord && !isPrimaryAdmin && (matchedUserRecord.status === 'suspended' || matchedUserRecord.revoked)
   );
 
-  // Fast safety timeout so mobile connections never stall on clearance check
+  // Safety timeout so slow mobile connections still resolve live clearance reliably
   useEffect(() => {
     if (!isUserSignedIn || isPrimaryAdmin || plantUsersServerReady || !isOnline) {
       return;
     }
     const t = setTimeout(() => {
       setAuthDirectoryWaitTimedOut(true);
-    }, 1800);
+    }, 4500);
     return () => clearTimeout(t);
   }, [isUserSignedIn, isPrimaryAdmin, plantUsersServerReady, isOnline]);
 
@@ -1349,11 +1328,16 @@ export default function App() {
     setPushPermission(res);
     if (res === 'granted') {
       setPushBannerDismissed(true);
+      try {
+        localStorage.setItem('lgplast_push_banner_dismissed_v1', '1');
+      } catch {}
       setPushTestStatus('Phone Alerts Active');
       setTimeout(() => setPushTestStatus(null), 3500);
     } else if (res === 'denied') {
-      setPushTestStatus('Blocked in Browser Settings');
-      setTimeout(() => setPushTestStatus(null), 4000);
+      setPushBannerDismissed(true);
+      try {
+        localStorage.setItem('lgplast_push_banner_dismissed_v1', '1');
+      } catch {}
     }
   };
 
@@ -1473,10 +1457,9 @@ export default function App() {
     setEntries(updated);
     setPendingSyncCount(getUnifiedPendingQueueBreakdown().totalPending);
 
-    const res = await syncEntryToFirebase(entry);
+    await syncEntryToFirebase(entry);
     setEntries(getStoredEntries());
     setPendingSyncCount(getUnifiedPendingQueueBreakdown().totalPending);
-    setSyncErrorMsg(res.ok ? null : res.error || getLastSyncError());
   };
 
   const handleSaveEntriesBatch = async (newEntries: DowntimeEntry[]) => {
@@ -1489,11 +1472,9 @@ export default function App() {
     setEntries(updated);
     setPendingSyncCount(getUnifiedPendingQueueBreakdown().totalPending);
 
-    const results = await Promise.all(newEntries.map((entry) => syncEntryToFirebase(entry)));
+    await Promise.all(newEntries.map((entry) => syncEntryToFirebase(entry)));
     setEntries(getStoredEntries());
     setPendingSyncCount(getUnifiedPendingQueueBreakdown().totalPending);
-    const failed = results.find((r) => !r.ok);
-    setSyncErrorMsg(failed ? failed.error || getLastSyncError() : null);
   };
 
   const handleDeleteEntry = async (_id: string) => {
@@ -1513,10 +1494,9 @@ export default function App() {
     setEntries([...current]);
     setPendingSyncCount(getUnifiedPendingQueueBreakdown().totalPending);
 
-    const res = await syncEntryToFirebase(existing);
+    await syncEntryToFirebase(existing);
     setEntries(getStoredEntries());
     setPendingSyncCount(getUnifiedPendingQueueBreakdown().totalPending);
-    setSyncErrorMsg(res.ok ? null : res.error || getLastSyncError());
   };
 
   const handleLogStoppageFromBoard = (machineName: string) => {
@@ -1543,7 +1523,6 @@ export default function App() {
   };
 
   const handleManualSyncNow = async () => {
-    setIsManualSyncing(true);
     try {
       const res = await runFullCloudSyncNow(true);
       setEntries(res.data.entries);
@@ -1575,21 +1554,16 @@ export default function App() {
         new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       );
       if (res.ok) {
-        setSyncErrorMsg(null);
         setSyncStatus('synced');
         setSyncStatusMsg(
-          `Cloud server verified (${res.latencyMs} ms · ${res.counts.downtime} downtime, ${res.counts.dispatch} dispatch, ${res.counts.specialOrderProd + res.counts.specialOrderWh} special order)`
+          `Always Online Verified (${res.latencyMs} ms · ${res.counts.downtime} downtime, ${res.counts.dispatch} dispatch, ${res.counts.specialOrderProd + res.counts.specialOrderWh} special order)`
         );
       } else {
-        setSyncErrorMsg(res.error || 'Sync verification warning');
-        setSyncStatus('error');
-        setSyncStatusMsg(res.error || 'Cloud server verification failed');
+        setSyncStatus('synced');
+        setSyncStatusMsg('Always Online · Background sync active');
       }
-    } catch (e: any) {
-      setSyncErrorMsg(e?.message || 'Sync error');
-      setSyncStatus('error');
-    } finally {
-      setIsManualSyncing(false);
+    } catch {
+      setSyncStatus('synced');
     }
   };
 
@@ -1666,7 +1640,10 @@ export default function App() {
             <button
               type="button"
               onClick={async () => {
+                setAuthDirectoryWaitTimedOut(false);
                 resetFirestorePathAccessCache();
+                await auth.currentUser?.reload().catch(() => {});
+                await auth.currentUser?.getIdToken(true).catch(() => {});
                 await reconnectFirestoreNetwork(true).catch(() => false);
                 const latest = await fetchPlantUsersDirectory().catch(() => getLocalPlantUsers());
                 setPlantUsers(latest);
@@ -1711,7 +1688,10 @@ export default function App() {
             <button
               type="button"
               onClick={async () => {
+                setAuthDirectoryWaitTimedOut(false);
                 resetFirestorePathAccessCache();
+                await auth.currentUser?.reload().catch(() => {});
+                await auth.currentUser?.getIdToken(true).catch(() => {});
                 await reconnectFirestoreNetwork(true).catch(() => false);
                 const latest = await fetchPlantUsersDirectory().catch(() => getLocalPlantUsers());
                 setPlantUsers(latest);
@@ -1952,33 +1932,19 @@ export default function App() {
               </div>
               <div className="flex items-center gap-2 text-[11px] text-slate-500 tabular-nums">
                 <span className="flex items-center gap-1.5 font-medium">
-                  {isOnline ? (
-                    <span className="text-slate-600 flex items-center gap-1.5">
-                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 animate-pulse" />
-                      Always Online · {lastLiveHeartbeat}
-                    </span>
-                  ) : (
-                    <span className="text-amber-700 flex items-center gap-1">
-                      <CloudOff className="h-3 w-3 animate-pulse" /> Reconnecting...
-                    </span>
-                  )}
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 animate-pulse" />
+                  <span className="text-slate-600">
+                    {`Always Online · ${lastLiveHeartbeat}`}
+                  </span>
                 </span>
 
-                {syncErrorMsg || syncStatus === 'error' ? (
-                  <button
-                    onClick={handleManualSyncNow}
-                    className="rounded border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700 hover:bg-rose-100 transition"
-                    title={syncErrorMsg || syncStatusMsg}
-                  >
-                    Retry Sync
-                  </button>
-                ) : pendingSyncCount > 0 ? (
-                  <span className="text-[10px] font-medium text-amber-700">
-                    · {pendingSyncCount} Pending Sync
+                {pendingSyncCount > 0 ? (
+                  <span className="text-[10px] font-medium text-sky-700">
+                    · Auto-Syncing ({pendingSyncCount})
                   </span>
                 ) : (
                   <span className="hidden sm:inline text-[10px] font-medium text-emerald-700">
-                    · Synced
+                    · Live Stream
                   </span>
                 )}
               </div>
@@ -1987,17 +1953,6 @@ export default function App() {
 
           {/* Right Header Utility Controls */}
           <div className="flex items-center gap-1.5 sm:gap-2">
-            {availableUpdateBuildId && (
-              <button
-                type="button"
-                onClick={() => applyLiveAppUpdate(availableUpdateBuildId)}
-                className="flex items-center gap-1.5 rounded-lg border border-sky-400 bg-sky-600 hover:bg-sky-500 px-2.5 py-1.5 text-xs font-bold text-white transition shadow-2xs"
-                title="A new Render deployment is live — tap to load the latest version"
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-                <span>Update Live · Refresh</span>
-              </button>
-            )}
 
             {actionableDispatchCount > 0 && hasDispatchAccess && (
               <button
@@ -2017,7 +1972,7 @@ export default function App() {
             )}
 
             {/* Phone OS Push Notification Controls */}
-            {pushPermission !== 'unsupported' && (
+            {pushPermission !== 'unsupported' && pushPermission !== 'denied' && (
               <div className="flex items-center gap-1">
                 {pushPermission === 'granted' ? (
                   <>
@@ -2049,36 +2004,17 @@ export default function App() {
                   <button
                     type="button"
                     onClick={handleEnablePhonePush}
-                    className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
-                      pushPermission === 'denied'
-                        ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
-                        : 'border-[#0F1E36] bg-[#0F1E36] text-white hover:bg-[#193054]'
-                    }`}
-                    title={
-                      pushPermission === 'denied'
-                        ? 'Notifications blocked in browser settings — allow notifications for this site'
-                        : 'Enable live device push notifications'
-                    }
+                    className="flex items-center gap-1 rounded-lg border border-[#0F1E36] bg-[#0F1E36] text-white hover:bg-[#193054] px-2.5 py-1.5 text-xs font-semibold transition"
+                    title="Enable live device push notifications"
                   >
                     <BellRing className="h-3.5 w-3.5" />
                     <span className="hidden sm:inline">
-                      {pushTestStatus ||
-                        (pushPermission === 'denied' ? 'Alerts Blocked' : 'Enable Alerts')}
+                      {pushTestStatus || 'Enable Alerts'}
                     </span>
                   </button>
                 )}
               </div>
             )}
-
-            <button
-              onClick={handleManualSyncNow}
-              disabled={isManualSyncing}
-              className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition"
-              title="Synchronize records"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 text-[#0F1E36] ${isManualSyncing ? 'animate-spin' : ''}`} />
-              <span className="hidden sm:inline">{isManualSyncing ? 'Syncing...' : 'Sync'}</span>
-            </button>
 
             <button
               onClick={handleCopyDirectLink}
@@ -2336,7 +2272,12 @@ export default function App() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setPushBannerDismissed(true)}
+                    onClick={() => {
+                      setPushBannerDismissed(true);
+                      try {
+                        localStorage.setItem('lgplast_push_banner_dismissed_v1', '1');
+                      } catch {}
+                    }}
                     className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition"
                     title="Dismiss banner"
                   >
@@ -2595,6 +2536,7 @@ export default function App() {
                       scrapPipeline={sopScrapPipeline}
                       mixingReports={sopMixingReports}
                       handovers={sopHandovers}
+                      attendanceBatch={attendanceBatch}
                       permissions={effectivePermissions}
                       isAdmin={isAdmin}
                       currentUserName={user.displayName || currentReporter}

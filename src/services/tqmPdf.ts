@@ -706,8 +706,8 @@ export async function generateTqmCapaPdf(capa: TqmCapaRecord): Promise<void> {
       ['Preventive / Systemic Control', capa.preventiveAction || 'Pending systemic control'],
       [
         'Linked Plant Records',
-        capa.linkedRefs.length
-          ? capa.linkedRefs.map((r) => `[${r.module}] ${r.label}`).join('\n')
+        (capa.linkedRefs || []).length
+          ? (capa.linkedRefs || []).map((r) => `[${r.module}] ${r.label}`).join('\n')
           : 'No specific record IDs attached',
       ],
       ['HOD Verification Notes', capa.verificationNotes || 'Pending HOD closure verification'],

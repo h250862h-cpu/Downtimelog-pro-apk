@@ -3,11 +3,13 @@ import * as XLSX from '../utils/xlsxCompat';
 import historicalDispatchRaw from '../data/historicalDispatch.json';
 import {
   canAccessFirestorePath,
+  clearFirestorePathBlockedByRules,
   db,
   deepSanitizeForFirestore,
   ensureFirebaseAuth,
   getCollectionDocsServerFirst,
   isFirestorePathBlockedByRules,
+  isNonRetryableFirestoreError,
   isPermissionDeniedError,
   markFirestorePathBlockedByRules,
   notifyCloudSyncBus,
@@ -140,9 +142,7 @@ function readList<T>(key: string): T[] {
 function writeList<T>(key: string, items: T[]) {
   try {
     localStorage.setItem(key, JSON.stringify(items));
-  } catch (e) {
-    console.warn(`Failed writing ${key} to localStorage:`, e);
-  }
+  } catch {}
 }
 
 function readQueue(key: string): string[] {
@@ -297,24 +297,41 @@ export async function saveUploadedBackgroundDispatchesBatch(
     const chunkSize = 25;
     for (let i = 0; i < entries.length; i += chunkSize) {
       const slice = entries.slice(i, i + chunkSize);
+      const syncedIds = new Set<string>();
       const results = await Promise.all(
         slice.map(async (entry) => {
           try {
-            const payload = sanitizeObj({ ...entry, sy: Date.now() });
+            const syncTs = Math.max(Date.now(), entry.upd || 0);
+            const payload = sanitizeObj({ ...entry, sy: syncTs });
             await setDocWithTimeout(doc(db, HIST_UPLOAD_COLLECTION, entry.id), payload, {
               merge: true,
             });
+            clearFirestorePathBlockedByRules(HIST_UPLOAD_COLLECTION);
             removeFromQueue(HIST_UPLOAD_PENDING_KEY, entry.id);
+            syncedIds.add(entry.id);
             return true;
           } catch (err: any) {
             if (isPermissionDeniedError(err)) {
               markFirestorePathBlockedByRules(HIST_UPLOAD_COLLECTION);
+              addToQueue(HIST_UPLOAD_PENDING_KEY, entry.id);
+            } else if (isNonRetryableFirestoreError(err)) {
+              removeFromQueue(HIST_UPLOAD_PENDING_KEY, entry.id);
+            } else {
+              addToQueue(HIST_UPLOAD_PENDING_KEY, entry.id);
             }
-            addToQueue(HIST_UPLOAD_PENDING_KEY, entry.id);
             return false;
           }
         })
       );
+      if (syncedIds.size > 0) {
+        const syncTs = Date.now();
+        writeList(
+          HIST_UPLOAD_KEY,
+          getLocalUploadedBackgroundDispatches().map((x) =>
+            syncedIds.has(x.id) ? { ...x, sy: Math.max(syncTs, x.upd || 0) } : x
+          )
+        );
+      }
       cloudSynced += results.filter(Boolean).length;
     }
   } catch {
@@ -332,28 +349,46 @@ export async function flushPendingUploadedBackgroundDispatches(): Promise<number
   if (!(await canAccessFirestorePath(HIST_UPLOAD_COLLECTION, false))) return 0;
   const all = getLocalUploadedBackgroundDispatches();
   let flushed = 0;
+  const syncedIds = new Set<string>();
   try {
     await ensureFirebaseAuth();
     for (const id of queue) {
+      if (isFirestorePathBlockedByRules(HIST_UPLOAD_COLLECTION)) break;
       const found = all.find((x) => x.id === id);
       if (!found) {
         removeFromQueue(HIST_UPLOAD_PENDING_KEY, id);
         continue;
       }
       try {
+        const syncTs = Math.max(Date.now(), found.upd || 0);
         await setDocWithTimeout(
           doc(db, HIST_UPLOAD_COLLECTION, found.id),
-          sanitizeObj({ ...found, sy: Date.now() }),
+          sanitizeObj({ ...found, sy: syncTs }),
           { merge: true }
         );
+        clearFirestorePathBlockedByRules(HIST_UPLOAD_COLLECTION);
         removeFromQueue(HIST_UPLOAD_PENDING_KEY, found.id);
+        syncedIds.add(found.id);
         flushed++;
       } catch (err: any) {
         if (isPermissionDeniedError(err)) {
           markFirestorePathBlockedByRules(HIST_UPLOAD_COLLECTION);
           break;
         }
+        if (isNonRetryableFirestoreError(err)) {
+          removeFromQueue(HIST_UPLOAD_PENDING_KEY, found.id);
+        }
       }
+    }
+    if (syncedIds.size > 0) {
+      const syncTs = Date.now();
+      writeList(
+        HIST_UPLOAD_KEY,
+        getLocalUploadedBackgroundDispatches().map((x) =>
+          syncedIds.has(x.id) ? { ...x, sy: Math.max(syncTs, x.upd || 0) } : x
+        )
+      );
+      notifyCloudSyncBus('production_plans');
     }
   } catch {}
   return flushed;
@@ -366,6 +401,7 @@ export async function pollUploadedBackgroundDispatches(): Promise<DispatchEntry[
       return getLocalUploadedBackgroundDispatches();
     }
     const snap = await getCollectionDocsServerFirst(collection(db, HIST_UPLOAD_COLLECTION));
+    clearFirestorePathBlockedByRules(HIST_UPLOAD_COLLECTION);
     const remote: DispatchEntry[] = [];
     snap.forEach((d) => {
       const raw = d.data() as DispatchEntry;
@@ -421,6 +457,7 @@ export function subscribeUploadedBackgroundDispatches(
         collection(db, HIST_UPLOAD_COLLECTION),
         { includeMetadataChanges: true },
         (snap) => {
+          clearFirestorePathBlockedByRules(HIST_UPLOAD_COLLECTION);
           const remote: DispatchEntry[] = [];
           snap.forEach((d) => {
             const raw = d.data() as DispatchEntry;
@@ -438,7 +475,12 @@ export function subscribeUploadedBackgroundDispatches(
             flushPendingUploadedBackgroundDispatches().catch(() => {});
           }
         },
-        () => scheduleRetry()
+        (err) => {
+          if (isPermissionDeniedError(err)) {
+            markFirestorePathBlockedByRules(HIST_UPLOAD_COLLECTION);
+          }
+          scheduleRetry();
+        }
       );
     } catch {
       scheduleRetry();
@@ -549,16 +591,28 @@ export async function saveProductionPlanItem(
 
   try {
     await ensureFirebaseAuth();
-    const payload = sanitizeObj({ ...updated, sy: Date.now() });
+    const syncTs = Math.max(Date.now(), updated.upd || 0);
+    const payload = sanitizeObj({ ...updated, sy: syncTs });
     await setDocWithTimeout(doc(db, PLAN_COLLECTION, updated.id), payload, { merge: true });
+    clearFirestorePathBlockedByRules(PLAN_COLLECTION);
     removeFromQueue(PLAN_PENDING_KEY, updated.id);
+    writeList(
+      PLAN_STORAGE_KEY,
+      getAllRawLocalProductionPlans().map((p) =>
+        p.id === updated.id ? ({ ...p, sy: syncTs } as ProductionPlanItem) : p
+      )
+    );
     notifyCloudSyncBus('production_plans');
     return { ok: true };
   } catch (err: any) {
     if (isPermissionDeniedError(err)) {
       markFirestorePathBlockedByRules(PLAN_COLLECTION);
+      addToQueue(PLAN_PENDING_KEY, updated.id);
+    } else if (isNonRetryableFirestoreError(err)) {
+      removeFromQueue(PLAN_PENDING_KEY, updated.id);
+    } else {
+      addToQueue(PLAN_PENDING_KEY, updated.id);
     }
-    addToQueue(PLAN_PENDING_KEY, updated.id);
     return { ok: false, error: err?.message || 'Offline cached; queued for cloud sync' };
   }
 }
@@ -575,23 +629,40 @@ export async function saveProductionPlanBatch(
   notifyCloudSyncBus('production_plans');
 
   let cloudSynced = 0;
+  const syncedIds = new Set<string>();
   try {
     await ensureFirebaseAuth();
     for (const item of items) {
       try {
+        const syncTs = Math.max(Date.now(), item.upd || 0);
         await setDocWithTimeout(
           doc(db, PLAN_COLLECTION, item.id),
-          sanitizeObj({ ...item, sy: Date.now() }),
+          sanitizeObj({ ...item, sy: syncTs }),
           { merge: true }
         );
+        clearFirestorePathBlockedByRules(PLAN_COLLECTION);
         removeFromQueue(PLAN_PENDING_KEY, item.id);
+        syncedIds.add(item.id);
         cloudSynced++;
       } catch (err: any) {
         if (isPermissionDeniedError(err)) {
           markFirestorePathBlockedByRules(PLAN_COLLECTION);
+          addToQueue(PLAN_PENDING_KEY, item.id);
+        } else if (isNonRetryableFirestoreError(err)) {
+          removeFromQueue(PLAN_PENDING_KEY, item.id);
+        } else {
+          addToQueue(PLAN_PENDING_KEY, item.id);
         }
-        addToQueue(PLAN_PENDING_KEY, item.id);
       }
+    }
+    if (syncedIds.size > 0) {
+      const syncTs = Date.now();
+      writeList(
+        PLAN_STORAGE_KEY,
+        getAllRawLocalProductionPlans().map((p) =>
+          syncedIds.has(p.id) ? ({ ...p, sy: Math.max(syncTs, p.upd || 0) } as ProductionPlanItem) : p
+        )
+      );
     }
   } catch {
     items.forEach((i) => addToQueue(PLAN_PENDING_KEY, i.id));
@@ -690,23 +761,40 @@ export async function replaceProductionPlanWithSignature(params: {
   notifyCloudSyncBus('production_plans');
 
   let cloudSynced = 0;
+  const syncedIds = new Set<string>();
   try {
     await ensureFirebaseAuth();
     for (const item of allUpdated) {
       try {
+        const syncTs = Math.max(Date.now(), item.upd || 0);
         await setDocWithTimeout(
           doc(db, PLAN_COLLECTION, item.id),
-          sanitizeObj({ ...item, sy: Date.now() }),
+          sanitizeObj({ ...item, sy: syncTs }),
           { merge: true }
         );
+        clearFirestorePathBlockedByRules(PLAN_COLLECTION);
         removeFromQueue(PLAN_PENDING_KEY, item.id);
+        syncedIds.add(item.id);
         cloudSynced++;
       } catch (err: any) {
         if (isPermissionDeniedError(err)) {
           markFirestorePathBlockedByRules(PLAN_COLLECTION);
+          addToQueue(PLAN_PENDING_KEY, item.id);
+        } else if (isNonRetryableFirestoreError(err)) {
+          removeFromQueue(PLAN_PENDING_KEY, item.id);
+        } else {
+          addToQueue(PLAN_PENDING_KEY, item.id);
         }
-        addToQueue(PLAN_PENDING_KEY, item.id);
       }
+    }
+    if (syncedIds.size > 0) {
+      const syncTs = Date.now();
+      writeList(
+        PLAN_STORAGE_KEY,
+        getAllRawLocalProductionPlans().map((p) =>
+          syncedIds.has(p.id) ? ({ ...p, sy: Math.max(syncTs, p.upd || 0) } as ProductionPlanItem) : p
+        )
+      );
     }
   } catch {
     allUpdated.forEach((i) => addToQueue(PLAN_PENDING_KEY, i.id));
@@ -747,28 +835,46 @@ export async function flushPendingProductionPlans(): Promise<number> {
   if (!(await canAccessFirestorePath(PLAN_COLLECTION, false))) return 0;
   const all = getAllRawLocalProductionPlans();
   let flushed = 0;
+  const syncedIds = new Set<string>();
   try {
     await ensureFirebaseAuth();
     for (const id of queue) {
+      if (isFirestorePathBlockedByRules(PLAN_COLLECTION)) break;
       const found = all.find((x) => x.id === id);
       if (!found) {
         removeFromQueue(PLAN_PENDING_KEY, id);
         continue;
       }
       try {
+        const syncTs = Math.max(Date.now(), found.upd || 0);
         await setDocWithTimeout(
           doc(db, PLAN_COLLECTION, found.id),
-          sanitizeObj({ ...found, sy: Date.now() }),
+          sanitizeObj({ ...found, sy: syncTs }),
           { merge: true }
         );
+        clearFirestorePathBlockedByRules(PLAN_COLLECTION);
         removeFromQueue(PLAN_PENDING_KEY, found.id);
+        syncedIds.add(found.id);
         flushed++;
       } catch (err: any) {
         if (isPermissionDeniedError(err)) {
           markFirestorePathBlockedByRules(PLAN_COLLECTION);
           break;
         }
+        if (isNonRetryableFirestoreError(err)) {
+          removeFromQueue(PLAN_PENDING_KEY, found.id);
+        }
       }
+    }
+    if (syncedIds.size > 0) {
+      const syncTs = Date.now();
+      writeList(
+        PLAN_STORAGE_KEY,
+        getAllRawLocalProductionPlans().map((p) =>
+          syncedIds.has(p.id) ? ({ ...p, sy: Math.max(syncTs, p.upd || 0) } as ProductionPlanItem) : p
+        )
+      );
+      notifyCloudSyncBus('production_plans');
     }
   } catch {}
   return flushed;
@@ -785,6 +891,7 @@ export async function pollProductionPlans(): Promise<ProductionPlanItem[]> {
       return getLocalProductionPlans();
     }
     const snap = await getCollectionDocsServerFirst(collection(db, PLAN_COLLECTION));
+    clearFirestorePathBlockedByRules(PLAN_COLLECTION);
     const remote: ProductionPlanItem[] = [];
     snap.forEach((d) => {
       const raw = d.data() as ProductionPlanItem & { sy?: number };
@@ -838,6 +945,7 @@ export function subscribeProductionPlans(onUpdate: (items: ProductionPlanItem[])
         collection(db, PLAN_COLLECTION),
         { includeMetadataChanges: true },
         (snap) => {
+          clearFirestorePathBlockedByRules(PLAN_COLLECTION);
           const remote: ProductionPlanItem[] = [];
           snap.forEach((d) => {
             const raw = d.data() as ProductionPlanItem & { sy?: number };
@@ -855,7 +963,12 @@ export function subscribeProductionPlans(onUpdate: (items: ProductionPlanItem[])
             flushPendingProductionPlans().catch(() => {});
           }
         },
-        () => scheduleRetry()
+        (err) => {
+          if (isPermissionDeniedError(err)) {
+            markFirestorePathBlockedByRules(PLAN_COLLECTION);
+          }
+          scheduleRetry();
+        }
       );
     } catch {
       scheduleRetry();
@@ -1862,16 +1975,17 @@ export function buildUnifiedProductionReportWorkbook(
       'Notes',
     ],
   ];
-  if (report.generatorRows.length === 0) {
+  const generatorRows = report.generatorRows || [];
+  if (generatorRows.length === 0) {
     aoaGen.push([`No Generator Start/Stop logs found between ${report.fromDate} and ${report.toDate}.`]);
   } else {
-    report.generatorRows.forEach((g) => {
-      const mins = g.status === 'STOPPED' ? g.durationMinutes : calcDurationMinutes(g.startTime);
+    generatorRows.forEach((g) => {
+      const mins = g.status === 'STOPPED' ? (g.durationMinutes ?? 0) : calcDurationMinutes(g.startTime);
       aoaGen.push([
         g.date,
         g.shift,
         extractTimeLabel(g.startTime),
-        r2(g.startFuelLitres),
+        r2(g.startFuelLitres || 0),
         g.stopTime ? extractTimeLabel(g.stopTime) : 'RUNNING',
         typeof g.stopFuelLitres === 'number' ? r2(g.stopFuelLitres) : '',
         typeof g.fuelUsedLitres === 'number' ? r2(g.fuelUsedLitres) : '',

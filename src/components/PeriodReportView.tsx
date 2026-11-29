@@ -137,8 +137,10 @@ export const PeriodReportView: React.FC<PeriodReportViewProps> = ({
   const rangeEntries = useMemo(() => {
     return entries
       .filter((e) => {
-        if (e.del) return false;
-        const entryDate = ymd(new Date(e.start));
+        if (e.del || !e.start) return false;
+        const ts = toTimestamp(e.start);
+        if (!Number.isFinite(ts) || ts <= 0) return false;
+        const entryDate = ymd(new Date(ts));
         return entryDate >= fromDate && entryDate <= toDate;
       })
       .sort((a, b) => toTimestamp(b.start) - toTimestamp(a.start));
@@ -557,8 +559,9 @@ export const PeriodReportView: React.FC<PeriodReportViewProps> = ({
                 ) : (
                   rangeEntries.map((e) => {
                     const sTime = toTimestamp(e.start);
-                    const eTime = e.end ? toTimestamp(e.end) : Date.now();
-                    const hrs = r2((eTime - sTime) / 36e5);
+                    const rawEnd = e.end ? toTimestamp(e.end) : Date.now();
+                    const eTime = Number.isFinite(rawEnd) && rawEnd > 0 ? rawEnd : Date.now();
+                    const hrs = Number.isFinite(sTime) && sTime > 0 ? Math.max(0, r2((eTime - sTime) / 36e5)) : 0;
                     return (
                       <tr key={e.id} className="hover:bg-slate-850/50 whitespace-nowrap">
                         <td className="py-2.5 px-3 font-bold text-slate-100">{e.m}</td>

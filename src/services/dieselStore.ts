@@ -7,12 +7,14 @@ import {
 } from '../data/dieselCsvSeed';
 import {
   canAccessFirestorePath,
+  clearFirestorePathBlockedByRules,
   db,
   deepSanitizeForFirestore,
   ensureFirebaseAuth,
   getCollectionDocsServerFirst,
   getDocServerFirst,
   isFirestorePathBlockedByRules,
+  isNonRetryableFirestoreError,
   isPermissionDeniedError,
   markFirestorePathBlockedByRules,
   notifyCloudSyncBus,
@@ -152,9 +154,7 @@ function readLocalList<T>(key: string): T[] {
 function writeLocalList<T>(key: string, items: T[]) {
   try {
     localStorage.setItem(key, JSON.stringify(items));
-  } catch (e) {
-    console.warn(`Failed writing ${key} to localStorage:`, e);
-  }
+  } catch {}
 }
 
 function readQueue(key: string): string[] {
@@ -317,12 +317,14 @@ export async function saveDieselTankConfig(
 
   try {
     await ensureFirebaseAuth();
-    const syncTs = Date.now();
+    const syncTs = Math.max(Date.now(), next.upd || 0);
     await setDocWithTimeout(
       doc(db, TANK_COLLECTION, 'main_bowser'),
       sanitizeObj({ ...next, sy: syncTs }),
       { merge: true }
     );
+    clearFirestorePathBlockedByRules(TANK_COLLECTION);
+    saveLocalDieselTank({ ...next, sy: syncTs } as DieselTankConfig);
     localStorage.removeItem(TANK_PENDING_KEY);
     notifyCloudSyncBus('diesel');
     return { ok: true };
@@ -481,13 +483,16 @@ export async function saveDieselRequest(
 
   try {
     await ensureFirebaseAuth();
-    const syncTs = Date.now();
+    const syncTs = Math.max(Date.now(), updated.upd || 0);
     await setDocWithTimeout(
       doc(db, REQ_COLLECTION, updated.id),
       sanitizeObj({ ...updated, sy: syncTs }),
       { merge: true }
     );
+    clearFirestorePathBlockedByRules(REQ_COLLECTION);
     removeFromQueue(REQ_PENDING_KEY, updated.id);
+    const latest = mergeById(getLocalDieselRequests(), [{ ...updated, sy: syncTs } as DieselFuelRequest]);
+    writeLocalList(REQ_KEY, latest);
     notifyCloudSyncBus('diesel');
     return { ok: true };
   } catch (err: any) {
@@ -648,7 +653,10 @@ export async function saveDieselGrn(
       sanitizeObj({ ...updated, sy: syncTs }),
       { merge: true }
     );
+    clearFirestorePathBlockedByRules(GRN_COLLECTION);
     removeFromQueue(GRN_PENDING_KEY, updated.id);
+    const latest = mergeById(getLocalDieselGrns(), [{ ...updated, sy: syncTs } as DieselGrnRecord]);
+    writeLocalList(GRN_KEY, latest);
     notifyCloudSyncBus('diesel');
     return { ok: true };
   } catch (err: any) {
@@ -824,11 +832,14 @@ export async function flushPendingDieselData(): Promise<number> {
     ) {
       const tank = getLocalDieselTank();
       try {
+        const syncTs = Math.max(Date.now(), tank.upd || 0);
         await setDocWithTimeout(
           doc(db, TANK_COLLECTION, 'main_bowser'),
-          sanitizeObj({ ...tank, sy: Date.now() }),
+          sanitizeObj({ ...tank, sy: syncTs }),
           { merge: true }
         );
+        clearFirestorePathBlockedByRules(TANK_COLLECTION);
+        saveLocalDieselTank({ ...tank, sy: syncTs } as DieselTankConfig);
         localStorage.removeItem(TANK_PENDING_KEY);
         flushed++;
       } catch (err: any) {
@@ -841,6 +852,7 @@ export async function flushPendingDieselData(): Promise<number> {
     const reqQueue = readQueue(REQ_PENDING_KEY);
     if (reqQueue.length && (await canAccessFirestorePath(REQ_COLLECTION, false))) {
       const allReqs = getLocalDieselRequests();
+      const updatedReqs: DieselFuelRequest[] = [];
       for (const id of reqQueue) {
         const found = allReqs.find((r) => r.id === id);
         if (!found) {
@@ -848,25 +860,35 @@ export async function flushPendingDieselData(): Promise<number> {
           continue;
         }
         try {
+          const syncTs = Math.max(Date.now(), found.upd || 0);
           await setDocWithTimeout(
             doc(db, REQ_COLLECTION, found.id),
-            sanitizeObj({ ...found, sy: Date.now() }),
+            sanitizeObj({ ...found, sy: syncTs }),
             { merge: true }
           );
+          clearFirestorePathBlockedByRules(REQ_COLLECTION);
           removeFromQueue(REQ_PENDING_KEY, found.id);
+          updatedReqs.push({ ...found, sy: syncTs } as DieselFuelRequest);
           flushed++;
         } catch (err: any) {
           if (isPermissionDeniedError(err)) {
             markFirestorePathBlockedByRules(REQ_COLLECTION);
             break;
           }
+          if (isNonRetryableFirestoreError(err)) {
+            removeFromQueue(REQ_PENDING_KEY, found.id);
+          }
         }
+      }
+      if (updatedReqs.length) {
+        writeLocalList(REQ_KEY, mergeById(getLocalDieselRequests(), updatedReqs));
       }
     }
 
     const grnQueue = readQueue(GRN_PENDING_KEY);
     if (grnQueue.length && (await canAccessFirestorePath(GRN_COLLECTION, false))) {
       const allGrns = getLocalDieselGrns();
+      const updatedGrns: DieselGrnRecord[] = [];
       for (const id of grnQueue) {
         const found = allGrns.find((g) => g.id === id);
         if (!found) {
@@ -874,19 +896,28 @@ export async function flushPendingDieselData(): Promise<number> {
           continue;
         }
         try {
+          const syncTs = Math.max(Date.now(), found.upd || 0);
           await setDocWithTimeout(
             doc(db, GRN_COLLECTION, found.id),
-            sanitizeObj({ ...found, sy: Date.now() }),
+            sanitizeObj({ ...found, sy: syncTs }),
             { merge: true }
           );
+          clearFirestorePathBlockedByRules(GRN_COLLECTION);
           removeFromQueue(GRN_PENDING_KEY, found.id);
+          updatedGrns.push({ ...found, sy: syncTs } as DieselGrnRecord);
           flushed++;
         } catch (err: any) {
           if (isPermissionDeniedError(err)) {
             markFirestorePathBlockedByRules(GRN_COLLECTION);
             break;
           }
+          if (isNonRetryableFirestoreError(err)) {
+            removeFromQueue(GRN_PENDING_KEY, found.id);
+          }
         }
+      }
+      if (updatedGrns.length) {
+        writeLocalList(GRN_KEY, mergeById(getLocalDieselGrns(), updatedGrns));
       }
     }
   } catch {}
@@ -1218,11 +1249,11 @@ export function buildDieselExcelWorkbook(
 
   const filteredIssues = requests
     .filter((r) => (!fromDate || (r.date || '') >= fromDate) && (!toDate || (r.date || '') <= toDate))
-    .sort((a, b) => (a.date + a.requestedAt).localeCompare(b.date + b.requestedAt));
+    .sort((a, b) => `${a.date || ''}${a.requestedAt || ''}`.localeCompare(`${b.date || ''}${b.requestedAt || ''}`));
 
   const filteredGrns = grns
     .filter((g) => (!fromDate || (g.date || '') >= fromDate) && (!toDate || (g.date || '') <= toDate))
-    .sort((a, b) => (a.date + a.createdAt).localeCompare(b.date + b.createdAt));
+    .sort((a, b) => `${a.date || ''}${a.createdAt || ''}`.localeCompare(`${b.date || ''}${b.createdAt || ''}`));
 
   // Sheet 1: Exact CSV Request Structure (Combined Adding + Removing chronologically)
   type UnifiedDieselRow = {

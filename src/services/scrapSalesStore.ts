@@ -6,12 +6,15 @@ import {
 import * as XLSX from '../utils/xlsxCompat';
 import {
   canAccessFirestorePath,
+  clearFirestorePathBlockedByRules,
   db,
   deepSanitizeForFirestore,
   ensureFirebaseAuth,
   getCollectionDocsServerFirst,
   isFirestorePathBlockedByRules,
+  isNonRetryableFirestoreError,
   isPermissionDeniedError,
+  isValidFirestoreDocId,
   markFirestorePathBlockedByRules,
   notifyCloudSyncBus,
   setDocWithTimeout,
@@ -281,11 +284,17 @@ export async function saveScrapSalesInvoiceToFirebase(
   addPendingId(updated.id);
   notifyCloudSyncBus('scrap_sales');
 
+  if (!isValidFirestoreDocId(updated.id)) {
+    removePendingId(updated.id);
+    return { ok: false, error: 'Invalid scrap invoice document ID' };
+  }
+
   try {
     await ensureFirebaseAuth();
     const syncTs = Math.max(Date.now(), updated.upd || 0);
     const payload = deepSanitizeForFirestore({ ...updated, sy: syncTs });
     await setDocWithTimeout(doc(db, SCRAP_SALES_COLLECTION, updated.id), payload, { merge: true });
+    clearFirestorePathBlockedByRules(SCRAP_SALES_COLLECTION);
     removePendingId(updated.id);
     const latest = readLocalInvoices().map((inv) =>
       inv.id === updated.id ? ({ ...inv, sy: syncTs } as ScrapSalesInvoice) : inv
@@ -296,8 +305,12 @@ export async function saveScrapSalesInvoiceToFirebase(
   } catch (err: any) {
     if (isPermissionDeniedError(err)) {
       markFirestorePathBlockedByRules(SCRAP_SALES_COLLECTION);
+      addPendingId(updated.id);
+    } else if (isNonRetryableFirestoreError(err)) {
+      removePendingId(updated.id);
+    } else {
+      addPendingId(updated.id);
     }
-    addPendingId(updated.id);
     return { ok: false, error: err?.message || 'Saved locally (offline)' };
   }
 }
@@ -336,6 +349,7 @@ export async function pollScrapSalesInvoices(): Promise<ScrapSalesInvoice[]> {
       return readLocalInvoices();
     }
     const snap = await getCollectionDocsServerFirst(collection(db, SCRAP_SALES_COLLECTION));
+    clearFirestorePathBlockedByRules(SCRAP_SALES_COLLECTION);
     const remote: ScrapSalesInvoice[] = [];
     snap.forEach((d) => {
       const raw = d.data() as ScrapSalesInvoice;
@@ -390,6 +404,7 @@ export function subscribeScrapSalesInvoices(
         collection(db, SCRAP_SALES_COLLECTION),
         { includeMetadataChanges: true },
         (snap) => {
+          clearFirestorePathBlockedByRules(SCRAP_SALES_COLLECTION);
           const remote: ScrapSalesInvoice[] = [];
           snap.forEach((d) => {
             const raw = d.data() as ScrapSalesInvoice;
@@ -498,9 +513,10 @@ export function buildScrapSalesExcelWorkbook(
   ];
 
   confirmedInvoices.forEach((inv) => {
-    const col = inv.items.find((i) => i.key === 'colour_scrap');
-    const wht = inv.items.find((i) => i.key === 'white_scrap');
-    const bag = inv.items.find((i) => i.key === 'empty_bags');
+    const items = inv.items || [];
+    const col = items.find((i) => i.key === 'colour_scrap');
+    const wht = items.find((i) => i.key === 'white_scrap');
+    const bag = items.find((i) => i.key === 'empty_bags');
     summaryRows.push([
       inv.invoiceNo,
       inv.date,

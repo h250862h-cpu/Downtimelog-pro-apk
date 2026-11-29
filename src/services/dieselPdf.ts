@@ -42,7 +42,7 @@ export async function generateFuelRequestApprovalPdf(
   doc.setFontSize(7.5);
   doc.text(`Tank: ${tank.tankName}`, 13, 38.7);
   doc.text(
-    `Opening Tank Level: ${tank.currentLevelLitres.toLocaleString()} L  |  Current Bowser Meter: ${tank.currentMeterReading.toLocaleString()}`,
+    `Opening Tank Level: ${Number(tank.currentLevelLitres || 0).toLocaleString()} L  |  Current Bowser Meter: ${Number(tank.currentMeterReading || 0).toLocaleString()}`,
     pageWidth - 13,
     38.7,
     { align: 'right' }
@@ -58,10 +58,10 @@ export async function generateFuelRequestApprovalPdf(
       ['Date & Shift', `${req.date}  •  ${req.shift} Shift`],
       ['Vehicle / Forklift / Equipment', req.vehicleOrForklift],
       ['Driver / Requester Name', req.driverName],
-      ['Fuel Requested (Litres)', `${req.requestedLitres.toFixed(2)} Litres`],
+      ['Fuel Requested (Litres)', `${Number(req.requestedLitres || 0).toFixed(2)} Litres`],
       [
         'Approved Allowance (HOD)',
-        `${(req.hodApprovedLitres ?? req.requestedLitres).toFixed(2)} Litres`,
+        `${Number(req.hodApprovedLitres ?? req.requestedLitres ?? 0).toFixed(2)} Litres`,
       ],
       ['Purpose / Operational Area', req.purpose || 'Factory Forklift & Material Handling'],
       ['Production HOD Decision', req.hodApprovedBy ? `APPROVED BY ${req.hodApprovedBy}` : 'PENDING'],
@@ -208,11 +208,11 @@ export async function generateFuelGrnPdf(grn: DieselGrnRecord) {
     doc,
     'DIESEL BOWSER TANK GRN',
     'GOODS RECEIVED NOTE  •  BULK FUEL OFFLOAD & METER VERIFICATION',
-    [
-      `GRN No: ${grn.grnNo}`,
-      `Date: ${grn.date} (${grn.shift})`,
-      `Litres: +${grn.litresAdded.toFixed(2)} L`,
-    ]
+      [
+        `GRN No: ${grn.grnNo}`,
+        `Date: ${grn.date} (${grn.shift})`,
+        `Litres: +${Number(grn.litresAdded || 0).toFixed(2)} L`,
+      ]
   );
 
   autoTable(doc, {
@@ -226,11 +226,11 @@ export async function generateFuelGrnPdf(grn: DieselGrnRecord) {
       ['Supplier Delivery Note / Invoice No.', grn.deliveryNoteNo || 'N/A'],
       ['Receiving Officer (LG PLAST)', grn.receiverName],
       ['HOD / Admin Verifier', grn.hodVerifiedBy || grn.receiverName],
-      ['First Meter Reading (Before Offload)', grn.firstMeterReading.toFixed(2)],
-      ['Second Meter Reading (After Offload)', grn.secondMeterReading.toFixed(2)],
-      ['Net Litres Added into Bowser Tank', `+${grn.litresAdded.toFixed(2)} Litres`],
-      ['Tank Level Before Offload', `${grn.tankLevelBefore.toFixed(2)} Litres`],
-      ['Tank Level After Offload (Updated)', `${grn.tankLevelAfter.toFixed(2)} Litres`],
+      ['First Meter Reading (Before Offload)', Number(grn.firstMeterReading || 0).toFixed(2)],
+      ['Second Meter Reading (After Offload)', Number(grn.secondMeterReading || 0).toFixed(2)],
+      ['Net Litres Added into Bowser Tank', `+${Number(grn.litresAdded || 0).toFixed(2)} Litres`],
+      ['Tank Level Before Offload', `${Number(grn.tankLevelBefore || 0).toFixed(2)} Litres`],
+      ['Tank Level After Offload (Updated)', `${Number(grn.tankLevelAfter || 0).toFixed(2)} Litres`],
       [
         'Unit Price / Total Value',
         typeof grn.unitPrice === 'number' && grn.unitPrice > 0

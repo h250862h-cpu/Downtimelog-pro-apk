@@ -174,9 +174,7 @@ export function getStoredDispatches(): DispatchEntry[] {
 export function saveStoredDispatches(entries: DispatchEntry[]) {
   try {
     localStorage.setItem(DISPATCH_STORAGE_KEY, JSON.stringify(entries));
-  } catch (e) {
-    console.warn('Failed saving dispatches to localStorage:', e);
-  }
+  } catch {}
 }
 
 export function getPendingDispatchQueue(): string[] {
@@ -480,7 +478,6 @@ export function subscribeDispatchEntries(
           }
         },
         (err) => {
-          console.warn('Dispatch Firestore listener warning:', err.message);
           if (isPermissionDeniedError(err)) {
             markFirestorePathBlockedByRules(DISPATCH_COLLECTION);
           }

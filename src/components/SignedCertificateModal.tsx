@@ -31,8 +31,9 @@ export const SignedCertificateModal: React.FC<SignedCertificateModalProps> = ({
   };
 
   const sTime = toTimestamp(entry.start);
-  const eTime = entry.end ? toTimestamp(entry.end) : Date.now();
-  const hrs = r2((eTime - sTime) / 36e5);
+  const rawEnd = entry.end ? toTimestamp(entry.end) : Date.now();
+  const eTime = Number.isFinite(rawEnd) && rawEnd > 0 ? rawEnd : Date.now();
+  const hrs = Number.isFinite(sTime) && sTime > 0 ? Math.max(0, r2((eTime - sTime) / 36e5)) : 0;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-3 backdrop-blur-md animate-fade-in overflow-y-auto">

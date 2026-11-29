@@ -2,12 +2,15 @@ import { collection, doc, onSnapshot } from 'firebase/firestore';
 import * as XLSX from '../utils/xlsxCompat';
 import {
   canAccessFirestorePath,
+  clearFirestorePathBlockedByRules,
   db,
   deepSanitizeForFirestore,
   ensureFirebaseAuth,
   getCollectionDocsServerFirst,
   isFirestorePathBlockedByRules,
+  isNonRetryableFirestoreError,
   isPermissionDeniedError,
+  isValidFirestoreDocId,
   markFirestorePathBlockedByRules,
   notifyCloudSyncBus,
   setDocWithTimeout,
@@ -206,11 +209,17 @@ export async function saveTqmCapaToFirebase(
   addPendingId(updated.id);
   notifyCloudSyncBus('tqm_capas');
 
+  if (!isValidFirestoreDocId(updated.id)) {
+    removePendingId(updated.id);
+    return { ok: false, error: 'Invalid CAPA document ID' };
+  }
+
   try {
     await ensureFirebaseAuth();
     const syncTs = Math.max(Date.now(), updated.upd || 0);
     const payload = deepSanitizeForFirestore({ ...updated, sy: syncTs });
     await setDocWithTimeout(doc(db, TQM_CAPA_COLLECTION, updated.id), payload, { merge: true });
+    clearFirestorePathBlockedByRules(TQM_CAPA_COLLECTION);
     removePendingId(updated.id);
     const latest = readLocalCapas().map((c) =>
       c.id === updated.id ? ({ ...c, sy: syncTs } as TqmCapaRecord) : c
@@ -221,13 +230,18 @@ export async function saveTqmCapaToFirebase(
   } catch (err: any) {
     if (isPermissionDeniedError(err)) {
       markFirestorePathBlockedByRules(TQM_CAPA_COLLECTION);
+      addPendingId(updated.id);
+    } else if (isNonRetryableFirestoreError(err)) {
+      removePendingId(updated.id);
+    } else {
+      addPendingId(updated.id);
     }
-    addPendingId(updated.id);
     return { ok: false, error: err?.message || 'Saved locally (offline)' };
   }
 }
 
 export async function flushPendingTqmCapas(): Promise<number> {
+  repairPendingTqmQueues();
   if (!(await canAccessFirestorePath(TQM_CAPA_COLLECTION, false))) return 0;
   const pendingIds = getPendingIds();
   if (!pendingIds.length) return 0;
@@ -235,6 +249,7 @@ export async function flushPendingTqmCapas(): Promise<number> {
   let flushed = 0;
 
   for (const id of pendingIds) {
+    if (isFirestorePathBlockedByRules(TQM_CAPA_COLLECTION)) break;
     const item = local.find((c) => c.id === id);
     if (!item) {
       removePendingId(id);
@@ -253,6 +268,7 @@ export async function pollTqmCapas(): Promise<TqmCapaRecord[]> {
       return readLocalCapas();
     }
     const snap = await getCollectionDocsServerFirst(collection(db, TQM_CAPA_COLLECTION));
+    clearFirestorePathBlockedByRules(TQM_CAPA_COLLECTION);
     const docs: TqmCapaRecord[] = [];
     snap.forEach((d) => {
       const data = d.data() as TqmCapaRecord;
@@ -277,6 +293,16 @@ export function subscribeTqmCapas(cb: (items: TqmCapaRecord[]) => void): () => v
   cb(readLocalCapas());
   let unsubSnap: (() => void) | null = null;
   let cancelled = false;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
+
+  const scheduleRetry = () => {
+    if (cancelled || retryTimer) return;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      if (!cancelled) attach();
+    }, 3000);
+  };
 
   const unsubBus = subscribeCloudSyncBus((topic) => {
     if (!cancelled && (topic === 'tqm_capas' || topic === 'all')) cb(readLocalCapas());
@@ -285,7 +311,11 @@ export function subscribeTqmCapas(cb: (items: TqmCapaRecord[]) => void): () => v
   const attach = () => {
     canAccessFirestorePath(TQM_CAPA_COLLECTION, false)
       .then(async (canAccess) => {
-        if (!canAccess || cancelled) return;
+        if (cancelled) return;
+        if (!canAccess) {
+          scheduleRetry();
+          return;
+        }
         await ensureFirebaseAuth();
         if (cancelled) return;
         if (unsubSnap) unsubSnap();
@@ -293,6 +323,7 @@ export function subscribeTqmCapas(cb: (items: TqmCapaRecord[]) => void): () => v
           collection(db, TQM_CAPA_COLLECTION),
           { includeMetadataChanges: true },
           (snap) => {
+            clearFirestorePathBlockedByRules(TQM_CAPA_COLLECTION);
             const remote: TqmCapaRecord[] = [];
             snap.forEach((d) => {
               const data = d.data() as TqmCapaRecord;
@@ -313,10 +344,11 @@ export function subscribeTqmCapas(cb: (items: TqmCapaRecord[]) => void): () => v
               markFirestorePathBlockedByRules(TQM_CAPA_COLLECTION);
             }
             cb(readLocalCapas());
+            scheduleRetry();
           }
         );
       })
-      .catch(() => {});
+      .catch(() => scheduleRetry());
   };
 
   attach();
@@ -324,15 +356,28 @@ export function subscribeTqmCapas(cb: (items: TqmCapaRecord[]) => void): () => v
   const handleOnline = () => {
     if (cancelled) return;
     flushPendingTqmCapas().catch(() => {});
+    pollTqmCapas().then((merged) => {
+      if (!cancelled) cb(merged);
+    }).catch(() => {});
     attach();
   };
   if (typeof window !== 'undefined') {
     window.addEventListener('online', handleOnline);
   }
 
+  pollTimer = setInterval(() => {
+    if (cancelled) return;
+    flushPendingTqmCapas().catch(() => {});
+    pollTqmCapas().then((merged) => {
+      if (!cancelled) cb(merged);
+    }).catch(() => {});
+  }, 180000);
+
   return () => {
     cancelled = true;
     unsubBus();
+    if (retryTimer) clearTimeout(retryTimer);
+    if (pollTimer) clearInterval(pollTimer);
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', handleOnline);
     }
@@ -1248,7 +1293,7 @@ export function buildUnifiedTqmAnalytics(input: TqmAnalyticsInput): TqmUnifiedSn
     let presentSum = 0;
     let casualPresentSum = 0;
     sAtt.forEach((b) => {
-      const pres = b.rows.filter((r) => r.status === 'Present');
+      const pres = (b.rows || []).filter((r) => r.status === 'Present');
       presentSum += pres.reduce((s, r) => s + (Number(r.count) || 1), 0);
       casualPresentSum += pres
         .filter((r) => r.type === 'Casual')

@@ -1,17 +1,12 @@
 import React from 'react';
 import {
-  AlertCircle,
   Check,
-  CheckCircle2,
   Copy,
   Download,
   ExternalLink,
-  Info,
   QrCode,
   Share2,
-  Smartphone,
   X,
-  Zap,
 } from 'lucide-react';
 import { getCanonicalSharedAppUrl } from '../services/appUpdateChecker';
 import { LgplastLogo } from './LgplastLogo';
@@ -95,24 +90,6 @@ export const PWAInstallModal: React.FC<PWAInstallModalProps> = ({
 
         {/* Scrollable Body */}
         <div className="overflow-y-auto pr-1 py-4 space-y-4 text-xs text-slate-300 flex-1">
-          {/* Important Notice Regarding "Remix to make this app your own" */}
-          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 space-y-1.5">
-            <div className="flex items-center gap-2 text-amber-300 font-bold text-xs">
-              <AlertCircle className="h-4 w-4 shrink-0 text-amber-400" />
-              <span>Why did you see &quot;Remix to make this app your own&quot;?</span>
-            </div>
-            <p className="text-[11px] text-amber-100/90 leading-relaxed">
-              You shared the <strong>AI Studio Developer Workspace link</strong> (which opens the project editor for programmers). To open the actual usable app:
-            </p>
-            <ul className="list-disc list-inside space-y-1 text-[11px] text-amber-200 pl-1">
-              <li>
-                <strong>Option 1 (Instant):</strong> In the screen you opened, simply tap the <strong>&quot;Preview&quot;</strong> tab at the bottom right.
-              </li>
-              <li>
-                <strong>Option 2 (Best):</strong> Share the <strong>Direct Standalone App Link</strong> below. It launches directly in full screen with zero builder prompts!
-              </li>
-            </ul>
-          </div>
 
           {/* Direct Standalone App URL Card */}
           <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/30 p-4 space-y-2.5">

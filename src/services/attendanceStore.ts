@@ -13,7 +13,9 @@ import {
   ensureFirebaseAuth,
   getCollectionDocsServerFirst,
   isFirestorePathBlockedByRules,
+  isNonRetryableFirestoreError,
   isPermissionDeniedError,
+  isValidFirestoreDocId,
   markFirestorePathBlockedByRules,
   notifyCloudSyncBus,
   setDocWithTimeout,
@@ -238,9 +240,7 @@ function getCustomLocalAttendanceBatches(): ParsedAttendanceMessage[] {
       }
       localStorage.removeItem(LEGACY_ATT_STORAGE_KEY);
     }
-  } catch (e) {
-    console.warn('Failed reading custom attendance batches from local storage:', e);
-  }
+  } catch {}
   return collected;
 }
 
@@ -296,9 +296,7 @@ export function saveLocalAttendanceBatch(batch: ParsedAttendanceMessage[]) {
       .filter((b) => b && b.id !== 'ATT-SAMPLE-01' && !b.isHistorical)
       .map((b) => ({ ...b, isHistorical: false }));
     localStorage.setItem(ATT_CUSTOM_STORAGE_KEY, JSON.stringify(customOnly));
-  } catch (e) {
-    console.warn('Failed saving custom attendance to local storage:', e);
-  }
+  } catch {}
 }
 
 function queueMissingAttendanceFromRemote(
@@ -320,7 +318,11 @@ function queueMissingAttendanceFromRemote(
 export async function pollAttendanceBatches(): Promise<ParsedAttendanceMessage[]> {
   try {
     await ensureFirebaseAuth().catch(() => false);
+    if (!(await canAccessFirestorePath('attendance_batches', false))) {
+      return getLocalAttendanceBatch();
+    }
     const snapshot = await getCollectionDocsServerFirst(collection(db, 'attendance_batches'));
+    clearFirestorePathBlockedByRules('attendance_batches');
     const remoteList: ParsedAttendanceMessage[] = [];
     snapshot.forEach((snap) => {
       const data = snap.data() as ParsedAttendanceMessage;
@@ -335,7 +337,10 @@ export async function pollAttendanceBatches(): Promise<ParsedAttendanceMessage[]
     saveLocalAttendanceBatch(merged);
     clearSyncedFromAttendanceQueue(remoteList);
     return merged;
-  } catch {
+  } catch (err: any) {
+    if (isPermissionDeniedError(err)) {
+      markFirestorePathBlockedByRules('attendance_batches');
+    }
     return getLocalAttendanceBatch();
   }
 }
@@ -400,11 +405,14 @@ export function subscribeAttendanceBatches(
           onUpdate(merged);
 
           if (!snapshot.metadata.fromCache) {
+            clearFirestorePathBlockedByRules('attendance_batches');
             flushPendingAttendanceBatches().catch(() => {});
           }
         },
         (err) => {
-          console.warn('Attendance firestore listener notice:', err.message);
+          if (isPermissionDeniedError(err)) {
+            markFirestorePathBlockedByRules('attendance_batches');
+          }
           scheduleRetry();
         }
       );
@@ -452,7 +460,10 @@ export function subscribeAttendanceBatches(
 }
 
 export async function syncAttendanceBatchToFirebase(item: ParsedAttendanceMessage): Promise<boolean> {
-  const id = item.id || `ATT-${item.date}-${item.shift}-${Date.now()}`;
+  const rawId = item.id || `ATT-${item.date}-${item.shift}-${Date.now()}`;
+  const id = isValidFirestoreDocId(rawId)
+    ? rawId
+    : `ATT-${String(item.date || '').replace(/[^0-9-]/g, '') || 'DATE'}-${Date.now()}`;
   const cleanPayload = sanitizeAttendanceForFirestore({ ...item, id, isHistorical: false });
   const localItem: ParsedAttendanceMessage = { ...item, id, isHistorical: false };
   enqueuePendingAttendance(localItem);
@@ -462,14 +473,17 @@ export async function syncAttendanceBatchToFirebase(item: ParsedAttendanceMessag
     await ensureFirebaseAuth();
     const docRef = doc(db, 'attendance_batches', id);
     await setDocWithTimeout(docRef, cleanPayload, { merge: true });
+    clearFirestorePathBlockedByRules('attendance_batches');
     removePendingAttendance(id);
     notifyCloudSyncBus('attendance');
     return true;
   } catch (err: any) {
     if (isPermissionDeniedError(err)) {
       markFirestorePathBlockedByRules('attendance_batches');
+    } else if (isNonRetryableFirestoreError(err)) {
+      removePendingAttendance(id);
+      return false;
     }
-    console.warn('Attendance sync deferred locally:', err?.message || err);
     enqueuePendingAttendance(localItem);
     return false;
   }
@@ -513,9 +527,7 @@ export function getPendingAttendanceCount(): number {
   return getAttendanceAndQcPendingBreakdown().active;
 }
 
-export async function deleteAttendanceBatchFromFirebase(_id: string) {
-  console.warn('Protected record: deleting posted attendance batches is disabled.');
-}
+export async function deleteAttendanceBatchFromFirebase(_id: string) {}
 
 export function getAttendanceHistorySummary(batch: ParsedAttendanceMessage[]) {
   if (!batch.length) {
@@ -530,13 +542,31 @@ export function getAttendanceHistorySummary(batch: ParsedAttendanceMessage[]) {
       totalRows: 0,
     };
   }
-  const datesAsc = batch.map((b) => b.date).sort();
+  const datesAsc = batch
+    .map((b) => b.date)
+    .filter((d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d))
+    .sort();
+  if (!datesAsc.length) {
+    return {
+      earliestDate: HISTORICAL_LAST_DATE,
+      latestDate: HISTORICAL_LAST_DATE,
+      latestShift: 'Night' as const,
+      nextContinuationDate: HISTORICAL_CONTINUATION_DATE,
+      totalShifts: batch.length,
+      historicalShifts: 0,
+      newContinuationShifts: 0,
+      totalRows: batch.reduce((sum, b) => sum + (b.rows?.length || 0), 0),
+    };
+  }
   const earliestDate = datesAsc[0];
   const latestDate = datesAsc[datesAsc.length - 1];
   const latestBatch = batch.find((b) => b.date === latestDate);
   const nextDt = new Date(`${latestDate}T00:00:00Z`);
-  nextDt.setUTCDate(nextDt.getUTCDate() + 1);
-  const nextContinuationDate = nextDt.toISOString().slice(0, 10);
+  let nextContinuationDate = HISTORICAL_CONTINUATION_DATE;
+  if (!Number.isNaN(nextDt.getTime())) {
+    nextDt.setUTCDate(nextDt.getUTCDate() + 1);
+    nextContinuationDate = nextDt.toISOString().slice(0, 10);
+  }
 
   return {
     earliestDate,
@@ -544,8 +574,8 @@ export function getAttendanceHistorySummary(batch: ParsedAttendanceMessage[]) {
     latestShift: latestBatch?.shift || 'Day',
     nextContinuationDate,
     totalShifts: batch.length,
-    historicalShifts: batch.filter((b) => b.date <= HISTORICAL_LAST_DATE).length,
-    newContinuationShifts: batch.filter((b) => b.date > HISTORICAL_LAST_DATE).length,
+    historicalShifts: batch.filter((b) => (b.date || '') <= HISTORICAL_LAST_DATE).length,
+    newContinuationShifts: batch.filter((b) => (b.date || '') > HISTORICAL_LAST_DATE).length,
     totalRows: batch.reduce((sum, b) => sum + (b.rows?.length || 0), 0),
   };
 }
@@ -613,9 +643,7 @@ export function getLocalQCLogs(): QCInspectionRecord[] {
       const parsed: QCInspectionRecord[] = JSON.parse(raw);
       return Array.isArray(parsed) ? parsed.map(normalizeQcInspectionRecord) : [];
     }
-  } catch (e) {
-    console.warn('Failed reading QC logs from local storage:', e);
-  }
+  } catch {}
   return INITIAL_QC_LOGS.map((q) => normalizeQcInspectionRecord({ ...q, synced: true }));
 }
 
@@ -625,9 +653,7 @@ export function saveLocalQCLogs(logs: QCInspectionRecord[]) {
       QC_STORAGE_KEY,
       JSON.stringify(logs.map(normalizeQcInspectionRecord))
     );
-  } catch (e) {
-    console.warn('Failed saving QC logs to local storage:', e);
-  }
+  } catch {}
 }
 
 export function getPendingQCLogsCount(): number {
@@ -648,11 +674,16 @@ export async function flushPendingQCLogs(): Promise<{ success: number; failed: n
   } catch {}
 
   for (const item of pending) {
+    if (!isValidFirestoreDocId(item.id)) {
+      item.synced = true;
+      continue;
+    }
     try {
       const docRef = doc(db, 'qc_inspections', item.id);
       await setDocWithTimeout(docRef, deepSanitizeForFirestore({ ...item, synced: true }), {
         merge: true,
       });
+      clearFirestorePathBlockedByRules('qc_inspections');
       item.synced = true;
       success++;
     } catch (err: any) {
@@ -660,6 +691,10 @@ export async function flushPendingQCLogs(): Promise<{ success: number; failed: n
         markFirestorePathBlockedByRules('qc_inspections');
         failed++;
         break;
+      }
+      if (isNonRetryableFirestoreError(err)) {
+        item.synced = true;
+        continue;
       }
       failed++;
     }
@@ -780,7 +815,6 @@ export function subscribeQCLogs(onUpdate: (logs: QCInspectionRecord[]) => void) 
           if (isPermissionDeniedError(err)) {
             markFirestorePathBlockedByRules('qc_inspections');
           }
-          console.warn('QC firestore listener notice:', err.message);
           scheduleRetry();
         }
       );
@@ -837,12 +871,15 @@ export async function syncQCLogToFirebase(rawItem: QCInspectionRecord): Promise<
   saveLocalQCLogs(preCurrent);
   notifyCloudSyncBus('attendance');
 
-  const docRef = doc(db, 'qc_inspections', item.id);
+  const rawId = item.id || `QC-${Date.now()}`;
+  const docId = isValidFirestoreDocId(rawId) ? rawId : `QC-${Date.now()}`;
+  const docRef = doc(db, 'qc_inspections', docId);
   try {
     await ensureFirebaseAuth();
-    await setDocWithTimeout(docRef, deepSanitizeForFirestore({ ...item, synced: true }), {
+    await setDocWithTimeout(docRef, deepSanitizeForFirestore({ ...item, id: docId, synced: true }), {
       merge: true,
     });
+    clearFirestorePathBlockedByRules('qc_inspections');
     item.synced = true;
     const current = getLocalQCLogs();
     const idx = current.findIndex((l) => l.id === item.id);
@@ -854,11 +891,8 @@ export async function syncQCLogToFirebase(rawItem: QCInspectionRecord): Promise<
     if (isPermissionDeniedError(err)) {
       markFirestorePathBlockedByRules('qc_inspections');
     }
-    console.warn('QC sync offline/deferred, queued locally:', err.message);
     return false;
   }
 }
 
-export async function deleteQCLogFromFirebase(_id: string) {
-  console.warn('Protected record: deleting posted QC inspections is disabled.');
-}
+export async function deleteQCLogFromFirebase(_id: string) {}

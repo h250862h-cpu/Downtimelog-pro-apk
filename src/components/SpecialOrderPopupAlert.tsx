@@ -124,7 +124,7 @@ export const SpecialOrderPopupAlert: React.FC<SpecialOrderPopupAlertProps> = ({
               <b className="tabular-nums">
                 {latest.totalWhReceivedQty ?? latest.totalRecordedQty} units
               </b>{' '}
-              — {(latest.whReceivedItems || latest.items).map((i) => `${i.sizeLabel}: ${i.qty}`).join(' | ')}
+              — {(latest.whReceivedItems || latest.items || []).map((i) => `${i.sizeLabel}: ${i.qty}`).join(' | ')}
             </div>
             <div className="text-[11px] text-slate-500">
               Submitted by: <b>{latest.shiftInChargeName}</b>
@@ -206,7 +206,7 @@ export const SpecialOrderPopupAlert: React.FC<SpecialOrderPopupAlertProps> = ({
           <div className="text-slate-700 font-medium">{latestProd.orderTitle}</div>
           <div className="text-slate-800">
             Produced Total: <b className="tabular-nums">{latestProd.totalQty} units</b> —{' '}
-            {latestProd.items.map((i) => `${i.sizeLabel}: ${i.qty}`).join(' | ')}
+            {(latestProd.items || []).map((i) => `${i.sizeLabel}: ${i.qty}`).join(' | ')}
           </div>
           <div className="text-[11px] text-slate-500">
             Shift In Charge: <b>{latestProd.shiftInChargeName}</b> · Rack {latestProd.rackOrTrolleyNo}

@@ -61,6 +61,8 @@ import {
 import { MASTER_JOB_CARDS } from '../types/jobCards';
 import { LgplastLogo } from './LgplastLogo';
 import { SopSubTab } from './SopPopupAlert';
+import { AttendanceEfficiencyTrendChart } from './AttendanceEfficiencyTrendChart';
+import { ParsedAttendanceMessage } from '../types/attendance';
 
 const SCRAP_REASONS = [
   'Start-up scrap',
@@ -99,6 +101,7 @@ interface SopFloorApkViewProps {
   scrapPipeline: SopScrapRecord[];
   mixingReports: SopMixingReport[];
   handovers: SopShiftHandoverRecord[];
+  attendanceBatch?: ParsedAttendanceMessage[];
   permissions: UserPermissions;
   isAdmin: boolean;
   currentUserName: string;
@@ -117,6 +120,7 @@ export const SopFloorApkView: React.FC<SopFloorApkViewProps> = ({
   scrapPipeline,
   mixingReports,
   handovers,
+  attendanceBatch = [],
   permissions,
   isAdmin,
   currentUserName,
@@ -258,16 +262,16 @@ export const SopFloorApkView: React.FC<SopFloorApkViewProps> = ({
   const filteredProductionLogs = useMemo(() => {
     const q = reportSearch.trim().toLowerCase();
     return productionLogs.filter((p) => {
-      if (reportFromDate && p.date < reportFromDate) return false;
-      if (reportToDate && p.date > reportToDate) return false;
+      if (reportFromDate && (p.date || '') < reportFromDate) return false;
+      if (reportToDate && (p.date || '') > reportToDate) return false;
       if (reportShift !== 'ALL' && p.shift !== reportShift) return false;
       if (reportMachine !== 'ALL' && p.machine !== reportMachine) return false;
       if (q) {
         const hit =
-          p.machine.toLowerCase().includes(q) ||
-          p.product.toLowerCase().includes(q) ||
-          p.operator.toLowerCase().includes(q) ||
-          p.assistant.toLowerCase().includes(q) ||
+          (p.machine || '').toLowerCase().includes(q) ||
+          (p.product || '').toLowerCase().includes(q) ||
+          (p.operator || '').toLowerCase().includes(q) ||
+          (p.assistant || '').toLowerCase().includes(q) ||
           (p.dept || '').toLowerCase().includes(q) ||
           (p.scrapReason || '').toLowerCase().includes(q);
         if (!hit) return false;
@@ -409,14 +413,14 @@ export const SopFloorApkView: React.FC<SopFloorApkViewProps> = ({
   const filteredQcChecks = useMemo(() => {
     const q = reportSearch.trim().toLowerCase();
     return qcChecks.filter((item) => {
-      if (reportFromDate && item.date < reportFromDate) return false;
-      if (reportToDate && item.date > reportToDate) return false;
+      if (reportFromDate && (item.date || '') < reportFromDate) return false;
+      if (reportToDate && (item.date || '') > reportToDate) return false;
       if (reportShift !== 'ALL' && item.shift !== reportShift) return false;
       if (reportMachine !== 'ALL' && item.machine !== reportMachine) return false;
       if (q) {
         const hit =
-          item.machine.toLowerCase().includes(q) ||
-          item.product.toLowerCase().includes(q) ||
+          (item.machine || '').toLowerCase().includes(q) ||
+          (item.product || '').toLowerCase().includes(q) ||
           (item.qcNo || '').toLowerCase().includes(q) ||
           (item.reporter || '').toLowerCase().includes(q);
         if (!hit) return false;
@@ -428,18 +432,18 @@ export const SopFloorApkView: React.FC<SopFloorApkViewProps> = ({
   const filteredScrapPipeline = useMemo(() => {
     const q = reportSearch.trim().toLowerCase();
     return scrapPipeline.filter((s) => {
-      if (reportFromDate && s.date < reportFromDate) return false;
-      if (reportToDate && s.date > reportToDate) return false;
+      if (reportFromDate && (s.date || '') < reportFromDate) return false;
+      if (reportToDate && (s.date || '') > reportToDate) return false;
       if (reportShift !== 'ALL' && s.shift !== reportShift) return false;
       if (reportMachine !== 'ALL' && s.machine !== reportMachine) return false;
       if (q) {
         const hit =
-          s.machine.toLowerCase().includes(q) ||
-          s.product.toLowerCase().includes(q) ||
-          s.sentByAssistant.toLowerCase().includes(q) ||
+          (s.machine || '').toLowerCase().includes(q) ||
+          (s.product || '').toLowerCase().includes(q) ||
+          (s.sentByAssistant || '').toLowerCase().includes(q) ||
           (s.assignedRecycler || '').toLowerCase().includes(q) ||
           (s.receivedBy || '').toLowerCase().includes(q) ||
-          s.status.toLowerCase().includes(q);
+          (s.status || '').toLowerCase().includes(q);
         if (!hit) return false;
       }
       return true;
@@ -449,16 +453,16 @@ export const SopFloorApkView: React.FC<SopFloorApkViewProps> = ({
   const filteredMixingReports = useMemo(() => {
     const q = reportSearch.trim().toLowerCase();
     return mixingReports.filter((m) => {
-      if (reportFromDate && m.date < reportFromDate) return false;
-      if (reportToDate && m.date > reportToDate) return false;
+      if (reportFromDate && (m.date || '') < reportFromDate) return false;
+      if (reportToDate && (m.date || '') > reportToDate) return false;
       if (reportShift !== 'ALL' && m.shift !== reportShift) return false;
       if (reportMachine !== 'ALL' && m.machine !== reportMachine) return false;
       if (q) {
         const hit =
-          m.machine.toLowerCase().includes(q) ||
-          m.mixerName.toLowerCase().includes(q) ||
-          m.assistantName.toLowerCase().includes(q) ||
-          m.status.toLowerCase().includes(q);
+          (m.machine || '').toLowerCase().includes(q) ||
+          (m.mixerName || '').toLowerCase().includes(q) ||
+          (m.assistantName || '').toLowerCase().includes(q) ||
+          (m.status || '').toLowerCase().includes(q);
         if (!hit) return false;
       }
       return true;
@@ -468,12 +472,12 @@ export const SopFloorApkView: React.FC<SopFloorApkViewProps> = ({
   const filteredHandovers = useMemo(() => {
     const q = reportSearch.trim().toLowerCase();
     return handovers.filter((h) => {
-      if (reportFromDate && h.date < reportFromDate) return false;
-      if (reportToDate && h.date > reportToDate) return false;
+      if (reportFromDate && (h.date || '') < reportFromDate) return false;
+      if (reportToDate && (h.date || '') > reportToDate) return false;
       if (reportShift !== 'ALL' && h.shift !== reportShift) return false;
       if (q) {
         const hit =
-          h.inCharge.toLowerCase().includes(q) ||
+          (h.inCharge || '').toLowerCase().includes(q) ||
           (h.breakdownNotes || '').toLowerCase().includes(q);
         if (!hit) return false;
       }
@@ -1051,7 +1055,9 @@ export const SopFloorApkView: React.FC<SopFloorApkViewProps> = ({
     downtimeEntries
       .filter((d) => {
         if (d.del || !d.start) return false;
-        const dDate = ymd(new Date(d.start));
+        const ts = new Date(d.start).getTime();
+        if (!Number.isFinite(ts) || ts <= 0) return false;
+        const dDate = ymd(new Date(ts));
         if (reportFromDate && dDate < reportFromDate) return false;
         if (reportToDate && dDate > reportToDate) return false;
         if (reportMachine !== 'ALL' && d.m !== reportMachine) return false;
@@ -1061,7 +1067,7 @@ export const SopFloorApkView: React.FC<SopFloorApkViewProps> = ({
       .forEach((d) => {
         if (d.end) {
           const ms = new Date(d.end).getTime() - new Date(d.start).getTime();
-          if (ms > 0) {
+          if (Number.isFinite(ms) && ms > 0) {
             const mins = Math.round(ms / 60000);
             totalDowntimeMin += mins;
             const label = d.cat || 'Downtime';
@@ -1497,6 +1503,9 @@ export const SopFloorApkView: React.FC<SopFloorApkViewProps> = ({
                 </div>
               </div>
             </div>
+
+            {/* Daily Attendance Efficiency Trend (Last 30 Days — Recharts) */}
+            <AttendanceEfficiencyTrendChart attendanceBatch={attendanceBatch} />
 
             {/* Top Downtime Reasons Pareto */}
             <div className="rounded-xl border border-slate-800 bg-slate-950 p-4 space-y-2.5">

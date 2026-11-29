@@ -247,10 +247,10 @@ export const QualityTrialView: React.FC<QualityTrialViewProps> = ({
     if (!q) return trials;
     return trials.filter(
       (t) =>
-        t.trialNo.toLowerCase().includes(q) ||
-        t.product.toLowerCase().includes(q) ||
-        t.trialCategory.toLowerCase().includes(q) ||
-        t.conductedByName.toLowerCase().includes(q)
+        (t.trialNo || '').toLowerCase().includes(q) ||
+        (t.product || '').toLowerCase().includes(q) ||
+        (t.trialCategory || '').toLowerCase().includes(q) ||
+        (t.conductedByName || '').toLowerCase().includes(q)
     );
   }, [trials, searchFilter]);
 
@@ -404,7 +404,7 @@ export const QualityTrialView: React.FC<QualityTrialViewProps> = ({
                 1. Product Selection, Standards &amp; Trial Parameters
               </h3>
               <div className="flex flex-wrap gap-1.5">
-                {trial.applicableStandards.map((std) => (
+                {(trial.applicableStandards || []).map((std) => (
                   <span
                     key={std}
                     className="rounded border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-bold text-sky-900"
@@ -663,7 +663,7 @@ export const QualityTrialView: React.FC<QualityTrialViewProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
-                  {trial.formulationRows.map((row, idx) => (
+                  {(trial.formulationRows || []).map((row, idx) => (
                     <tr key={idx}>
                       <td className="p-2">
                         <input
@@ -729,7 +729,7 @@ export const QualityTrialView: React.FC<QualityTrialViewProps> = ({
                         />
                       </td>
                       <td className="p-2 text-right">
-                        {trial.formulationRows.length > 1 && (
+                        {(trial.formulationRows || []).length > 1 && (
                           <button
                             type="button"
                             onClick={() =>
@@ -787,7 +787,7 @@ export const QualityTrialView: React.FC<QualityTrialViewProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
-                  {trial.qcTests.map((t, idx) => (
+                  {(trial.qcTests || []).map((t, idx) => (
                     <tr key={t.id} className="hover:bg-slate-50">
                       <td className="px-2.5 py-2 font-bold text-slate-500 tabular-nums">{idx + 1}</td>
                       <td className="p-2 min-w-[180px]">

@@ -42,6 +42,73 @@
         "status"
       ]
     },
+    "downtime_entry": {
+      "title": "Downtime Entry Record",
+      "description": "Live plant machine/utility stoppage entry with start/end timestamps, job card metadata, and digital sign-off",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 160 },
+        "m": { "type": "string", "maxLength": 120 },
+        "cat": { "type": "string", "maxLength": 80 },
+        "start": { "type": "string", "maxLength": 50 },
+        "end": { "type": "string", "maxLength": 50 },
+        "reason": { "type": "string", "maxLength": 2000 },
+        "rep": { "type": "string", "maxLength": 120 },
+        "jcn": { "type": "string", "maxLength": 80 },
+        "jcp": { "type": "string", "maxLength": 80 },
+        "operator": { "type": "string", "maxLength": 120 },
+        "generalHand": { "type": "string", "maxLength": 120 },
+        "signature": { "type": "string", "maxLength": 200000 },
+        "upd": { "type": "number" },
+        "sy": { "type": "number" }
+      },
+      "required": ["m", "cat", "start"]
+    },
+    "app_config": {
+      "title": "System Configuration",
+      "description": "Plant-wide configuration documents such as active machines roster",
+      "type": "object",
+      "properties": {
+        "machines": { "type": "array" },
+        "updatedAt": { "type": "string", "maxLength": 50 },
+        "upd": { "type": "number" }
+      },
+      "required": []
+    },
+    "attendance_batch": {
+      "title": "Shift Attendance Batch",
+      "description": "Parsed and edited shift attendance roll call grouped by date and shift",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 160 },
+        "date": { "type": "string", "maxLength": 20 },
+        "shift": { "type": "string", "maxLength": 20 },
+        "reportedBy": { "type": "string", "maxLength": 120 },
+        "rows": { "type": "array" },
+        "createdAt": { "type": "number" },
+        "sy": { "type": "number" }
+      },
+      "required": ["date", "shift", "rows"]
+    },
+    "qc_inspection": {
+      "title": "QC Lot Inspection Record",
+      "description": "Shift quality control lot inspection with tested/passed/defect counts and verdict",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 160 },
+        "date": { "type": "string", "maxLength": 20 },
+        "shift": { "type": "string", "maxLength": 20 },
+        "machineOrLine": { "type": "string", "maxLength": 120 },
+        "product": { "type": "string", "maxLength": 200 },
+        "samplesTested": { "type": "number" },
+        "passedCount": { "type": "number" },
+        "defectsCount": { "type": "number" },
+        "status": { "type": "string", "maxLength": 30 },
+        "inspector": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["date", "machineOrLine", "product", "status"]
+    },
     "daily_summary": {
       "title": "Daily Shift Summary",
       "description": "Daily operational summary report with shift metrics and supervisor sign-off",
@@ -434,13 +501,21 @@
     }
   },
   "firestore": {
-    "/downtime_logs/{logId}": {
-      "schema": "downtime_log",
+    "/downtime_entries/{entryId}": {
+      "schema": "downtime_entry",
       "description": "Individual machine and line downtime incident reports"
     },
-    "/daily_summaries/{summaryId}": {
-      "schema": "daily_summary",
-      "description": "Daily shift downtime summaries and supervisor handovers"
+    "/app_config/{docId}": {
+      "schema": "app_config",
+      "description": "System configuration documents (machines roster)"
+    },
+    "/attendance_batches/{docId}": {
+      "schema": "attendance_batch",
+      "description": "Shift attendance batches synced across devices"
+    },
+    "/qc_inspections/{docId}": {
+      "schema": "qc_inspection",
+      "description": "Lot QC inspection records synced across devices"
     },
     "/plant_users/{userId}": {
       "schema": "plant_user",
