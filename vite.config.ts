@@ -153,6 +153,11 @@ export default defineConfig(() => {
                 priority: 30,
               },
               {
+                name: 'vendor-charts',
+                test: /[\\/]node_modules[\\/](recharts|d3-[^\\/]+|victory-vendor|react-smooth)[\\/]/,
+                priority: 28,
+              },
+              {
                 name: 'vendor-ui',
                 test: /[\\/]node_modules[\\/](lucide-react|motion|framer-motion)[\\/]/,
                 priority: 25,

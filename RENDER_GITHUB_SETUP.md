@@ -24,8 +24,8 @@ Render **Static Sites** run on a global CDN and **never sleep** (unlike free Web
 2. Click **New +** → **Blueprint** (recommended — reads `render.yaml` automatically) **or** **New +** → **Static Site**:
    - **Repository**: Select your `lgplast-apk` GitHub repo
    - **Branch**: `main`
-   - **Build Command**: `npm install && npm run build`
-   - **Publish Directory**: `dist` *(Important: type `dist` — **not** `dict`, otherwise Render fails with `Publish directory ./dict does not exist!`)*
+   - **Build Command**: `npm ci --omit=dev --no-audit --no-fund --prefer-offline && npm run build`
+   - **Publish Directory**: `dist` *(Important: type `dist` — **not** `dict`)*
    - **Redirect / Rewrite Rule** (if creating manually instead of Blueprint):
      - Source: `/*` → Destination: `/index.html` → Action: `Rewrite`
 3. Click **Create Static Site / Apply**.

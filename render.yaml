@@ -2,12 +2,14 @@ services:
   - type: web
     name: lgplast-plantops-apk
     runtime: static
-    buildCommand: npm ci --include=dev --no-audit --no-fund --prefer-offline && npm run build
+    buildCommand: npm ci --omit=dev --no-audit --no-fund --prefer-offline && npm run build
     staticPublishPath: dist
     pullRequestPreviewsEnabled: false
     envVars:
       - key: NODE_VERSION
         value: "22"
+      - key: NODE_OPTIONS
+        value: "--max-old-space-size=1536"
     headers:
       - path: /*
         name: Strict-Transport-Security
@@ -35,7 +37,7 @@ services:
         value: none
       - path: /*
         name: Content-Security-Policy
-        value: "default-src 'self'; script-src 'self' https://apis.google.com https://www.gstatic.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com https://www.gstatic.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://*.firebasestorage.app https://*.cloudfunctions.net https://www.gstatic.com https://accounts.google.com https://apis.google.com wss://*.firebaseio.com wss://*.firestore.googleapis.com; worker-src 'self' blob:; frame-src 'self' https://*.firebaseapp.com https://*.web.app https://accounts.google.com https://apis.google.com; form-action 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'self'; upgrade-insecure-requests;"
+        value: "default-src 'self'; script-src 'self' https://apis.google.com https://www.gstatic.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com https://www.gstatic.com https://api.qrserver.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://*.firebasestorage.app https://*.cloudfunctions.net https://www.gstatic.com https://accounts.google.com https://apis.google.com wss://*.firebaseio.com wss://*.firestore.googleapis.com; worker-src 'self' blob:; frame-src 'self' https://*.firebaseapp.com https://*.web.app https://accounts.google.com https://apis.google.com; form-action 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'self'; upgrade-insecure-requests;"
       - path: /index.html
         name: Cache-Control
         value: no-cache, no-store, must-revalidate
