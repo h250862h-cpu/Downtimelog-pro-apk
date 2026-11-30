@@ -424,6 +424,7 @@ export function subscribeDieselTank(onUpdate: (tank: DieselTankConfig) => void) 
   };
   start();
 
+  let lastResumeAt = 0;
   const handleOnline = () => {
     if (cancelled) return;
     flushPendingDieselData().catch(() => {});
@@ -434,8 +435,20 @@ export function subscribeDieselTank(onUpdate: (tank: DieselTankConfig) => void) 
       .catch(() => {});
     start();
   };
+  const handleResume = () => {
+    if (cancelled) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    const now = Date.now();
+    if (now - lastResumeAt < 1500) return;
+    lastResumeAt = now;
+    handleOnline();
+  };
   if (typeof window !== 'undefined') {
     window.addEventListener('online', handleOnline);
+    window.addEventListener('focus', handleResume);
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleResume);
   }
 
   const pollTimer = setInterval(() => {
@@ -455,6 +468,10 @@ export function subscribeDieselTank(onUpdate: (tank: DieselTankConfig) => void) 
     clearInterval(pollTimer);
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', handleOnline);
+      window.removeEventListener('focus', handleResume);
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', handleResume);
     }
     unsub();
   };
@@ -589,6 +606,7 @@ export function subscribeDieselRequests(onUpdate: (reqs: DieselFuelRequest[]) =>
   };
   start();
 
+  let lastResumeAt = 0;
   const handleOnline = () => {
     if (cancelled) return;
     flushPendingDieselData().catch(() => {});
@@ -599,8 +617,20 @@ export function subscribeDieselRequests(onUpdate: (reqs: DieselFuelRequest[]) =>
       .catch(() => {});
     start();
   };
+  const handleResume = () => {
+    if (cancelled) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    const now = Date.now();
+    if (now - lastResumeAt < 1500) return;
+    lastResumeAt = now;
+    handleOnline();
+  };
   if (typeof window !== 'undefined') {
     window.addEventListener('online', handleOnline);
+    window.addEventListener('focus', handleResume);
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleResume);
   }
 
   pollTimer = setInterval(() => {
@@ -619,6 +649,10 @@ export function subscribeDieselRequests(onUpdate: (reqs: DieselFuelRequest[]) =>
     if (pollTimer) clearInterval(pollTimer);
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', handleOnline);
+      window.removeEventListener('focus', handleResume);
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', handleResume);
     }
     unsub();
   };
@@ -753,6 +787,7 @@ export function subscribeDieselGrns(onUpdate: (grns: DieselGrnRecord[]) => void)
   };
   start();
 
+  let lastResumeAt = 0;
   const handleOnline = () => {
     if (cancelled) return;
     flushPendingDieselData().catch(() => {});
@@ -763,8 +798,20 @@ export function subscribeDieselGrns(onUpdate: (grns: DieselGrnRecord[]) => void)
       .catch(() => {});
     start();
   };
+  const handleResume = () => {
+    if (cancelled) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    const now = Date.now();
+    if (now - lastResumeAt < 1500) return;
+    lastResumeAt = now;
+    handleOnline();
+  };
   if (typeof window !== 'undefined') {
     window.addEventListener('online', handleOnline);
+    window.addEventListener('focus', handleResume);
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleResume);
   }
 
   pollTimer = setInterval(() => {
@@ -783,6 +830,10 @@ export function subscribeDieselGrns(onUpdate: (grns: DieselGrnRecord[]) => void)
     if (pollTimer) clearInterval(pollTimer);
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', handleOnline);
+      window.removeEventListener('focus', handleResume);
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', handleResume);
     }
     unsub();
   };

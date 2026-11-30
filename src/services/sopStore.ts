@@ -259,6 +259,87 @@ function createCollectionStore<T extends { id: string; upd?: number; sy?: number
     }
   };
 
+  const saveBatch = async (
+    items: T[],
+    options?: { preserveUpd?: boolean }
+  ): Promise<{ saved: number; cloudSynced: number }> => {
+    if (!items.length) return { saved: 0, cloudSynced: 0 };
+    const now = Date.now();
+    const prepared = items.map((item, idx) =>
+      norm({
+        ...item,
+        upd: options?.preserveUpd && item.upd ? item.upd : now + idx,
+        sy: 0,
+      })
+    );
+
+    const local = getLocal();
+    const map = new Map<string, T>();
+    local.forEach((x) => {
+      if (x && x.id) map.set(x.id, x);
+    });
+    prepared.forEach((p) => {
+      if (p && p.id) {
+        map.set(p.id, p);
+        addPendingId(pendingKey, p.id);
+      }
+    });
+    const nextLocal = Array.from(map.values()).sort((a, b) => (b.upd || 0) - (a.upd || 0));
+    writeLocalList(storageKey, nextLocal);
+    notifyCloudSyncBus('sop');
+
+    let cloudSynced = 0;
+    try {
+      await ensureFirebaseAuth();
+    } catch {}
+
+    const syncedIds = new Set<string>();
+    const syncStamp = Date.now();
+    const CHUNK = 10;
+    for (let i = 0; i < prepared.length; i += CHUNK) {
+      if (isFirestorePathBlockedByRules(collectionName)) break;
+      const chunk = prepared.slice(i, i + CHUNK);
+      await Promise.all(
+        chunk.map(async (item) => {
+          if (!isValidFirestoreDocId(item.id)) {
+            removePendingId(pendingKey, item.id);
+            return;
+          }
+          try {
+            const payload = sanitizeForFirestore({
+              ...item,
+              sy: Math.max(syncStamp, item.upd || 0),
+            });
+            await setDocWithTimeout(doc(db, collectionName, item.id), payload, { merge: true });
+            clearFirestorePathBlockedByRules(collectionName);
+            removePendingId(pendingKey, item.id);
+            syncedIds.add(item.id);
+            cloudSynced++;
+          } catch (err: any) {
+            if (isPermissionDeniedError(err)) {
+              markFirestorePathBlockedByRules(collectionName);
+              addPendingId(pendingKey, item.id);
+            } else if (isNonRetryableFirestoreError(err)) {
+              removePendingId(pendingKey, item.id);
+            } else {
+              addPendingId(pendingKey, item.id);
+            }
+          }
+        })
+      );
+    }
+
+    if (syncedIds.size > 0) {
+      const latest = getLocal().map((x) =>
+        syncedIds.has(x.id) ? { ...x, sy: Math.max(syncStamp, x.upd || 0) } : x
+      );
+      writeLocalList(storageKey, latest);
+      notifyCloudSyncBus('sop');
+    }
+
+    return { saved: prepared.length, cloudSynced };
+  };
+
   const flush = async (): Promise<number> => {
     repair();
     const pendingIds = readPendingQueue(pendingKey);
@@ -266,18 +347,15 @@ function createCollectionStore<T extends { id: string; upd?: number; sy?: number
     const allowed = await canAccessFirestorePath(collectionName, false);
     if (!allowed) return 0;
     const local = getLocal();
-    let count = 0;
+    const foundItems: T[] = [];
     for (const id of pendingIds) {
-      if (isFirestorePathBlockedByRules(collectionName)) break;
       const found = local.find((x) => x.id === id);
-      if (found) {
-        const res = await save(found, { preserveUpd: true });
-        if (res.ok) count++;
-      } else {
-        removePendingId(pendingKey, id);
-      }
+      if (found) foundItems.push(found);
+      else removePendingId(pendingKey, id);
     }
-    return count;
+    if (!foundItems.length) return 0;
+    const res = await saveBatch(foundItems, { preserveUpd: true });
+    return res.cloudSynced;
   };
 
   const poll = async (): Promise<T[]> => {
@@ -382,7 +460,7 @@ function createCollectionStore<T extends { id: string; upd?: number; sy?: number
 
     attachListener();
 
-    const handleOnline = () => {
+    const handleResumeSync = () => {
       if (cancelled) return;
       flush().catch(() => {});
       poll()
@@ -392,8 +470,15 @@ function createCollectionStore<T extends { id: string; upd?: number; sy?: number
         .catch(() => {});
       if (!listenerActive) attachListener();
     };
+    const handleVisibility = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        handleResumeSync();
+      }
+    };
     if (typeof window !== 'undefined') {
-      window.addEventListener('online', handleOnline);
+      window.addEventListener('online', handleResumeSync);
+      window.addEventListener('focus', handleResumeSync);
+      document.addEventListener('visibilitychange', handleVisibility);
     }
 
     pollTimer = setInterval(() => {
@@ -414,12 +499,14 @@ function createCollectionStore<T extends { id: string; upd?: number; sy?: number
       if (retryTimer) clearTimeout(retryTimer);
       if (pollTimer) clearInterval(pollTimer);
       if (typeof window !== 'undefined') {
-        window.removeEventListener('online', handleOnline);
+        window.removeEventListener('online', handleResumeSync);
+        window.removeEventListener('focus', handleResumeSync);
+        document.removeEventListener('visibilitychange', handleVisibility);
       }
     };
   };
 
-  return { getLocal, save, flush, poll, subscribe, repair };
+  return { getLocal, save, saveBatch, flush, poll, subscribe, repair };
 }
 
 const prodStore = createCollectionStore<SopProductionRecord>(PROD_KEY, PROD_PENDING_KEY, PROD_COLLECTION, (r) => ({
@@ -462,6 +549,7 @@ function ensureQcCsvSeeded() {
 
 export const getLocalSopProductionLogs = prodStore.getLocal;
 export const saveSopProductionToFirebase = prodStore.save;
+export const saveSopProductionBatchToFirebase = prodStore.saveBatch;
 export const flushPendingSopProduction = prodStore.flush;
 export const pollSopProduction = prodStore.poll;
 export const subscribeSopProduction = prodStore.subscribe;
@@ -471,6 +559,7 @@ export function getLocalSopQcChecks(): SopQcRecord[] {
   return qcStore.getLocal();
 }
 export const saveSopQcToFirebase = qcStore.save;
+export const saveSopQcBatchToFirebase = qcStore.saveBatch;
 export const flushPendingSopQc = qcStore.flush;
 export const pollSopQc = async (): Promise<SopQcRecord[]> => {
   ensureQcCsvSeeded();
@@ -540,6 +629,103 @@ export async function flushAllPendingSopData(): Promise<number> {
     flushPendingSopHandovers().catch(() => 0),
   ]);
   return counts.reduce((a, b) => a + b, 0);
+}
+
+function addOneUtcDay(isoDate: string): string {
+  const dt = new Date(`${isoDate}T00:00:00Z`);
+  if (Number.isNaN(dt.getTime())) return ymd(new Date());
+  dt.setUTCDate(dt.getUTCDate() + 1);
+  return dt.toISOString().slice(0, 10);
+}
+
+export function getSopProductionHistorySummary(records: SopProductionRecord[]) {
+  const todayIso = ymd(new Date());
+  if (!records || records.length === 0) {
+    return {
+      earliestDate: '',
+      latestDate: '',
+      latestShift: 'Day' as const,
+      latestMachine: '',
+      nextContinuationDate: todayIso,
+      totalRecords: 0,
+    };
+  }
+  const withDates = records
+    .map((r) => ({ r, iso: normalizeToIsoDate(r.date) }))
+    .filter((x) => /^\d{4}-\d{2}-\d{2}$/.test(x.iso));
+  if (!withDates.length) {
+    return {
+      earliestDate: '',
+      latestDate: '',
+      latestShift: 'Day' as const,
+      latestMachine: '',
+      nextContinuationDate: todayIso,
+      totalRecords: records.length,
+    };
+  }
+  const datesAsc = withDates.map((x) => x.iso).sort();
+  const earliestDate = datesAsc[0];
+  const latestDate = datesAsc[datesAsc.length - 1];
+  const latestCandidates = withDates
+    .filter((x) => x.iso === latestDate)
+    .sort((a, b) => {
+      const sRank = (s: string) => (s === 'Night' ? 1 : 0);
+      return sRank(b.r.shift) - sRank(a.r.shift) || (b.r.upd || 0) - (a.r.upd || 0);
+    });
+  const latestRec = latestCandidates[0]?.r;
+  return {
+    earliestDate,
+    latestDate,
+    latestShift: (latestRec?.shift || 'Day') as 'Day' | 'Night',
+    latestMachine: latestRec?.machine || '',
+    nextContinuationDate: addOneUtcDay(latestDate),
+    totalRecords: records.length,
+  };
+}
+
+export function getSopQcHistorySummary(records: SopQcRecord[]) {
+  const todayIso = ymd(new Date());
+  if (!records || records.length === 0) {
+    return {
+      earliestDate: '',
+      latestDate: '',
+      latestShift: 'Day' as const,
+      latestMachine: '',
+      nextContinuationDate: todayIso,
+      totalRecords: 0,
+    };
+  }
+  const withDates = records
+    .map((r) => ({ r, iso: normalizeToIsoDate(r.date) }))
+    .filter((x) => /^\d{4}-\d{2}-\d{2}$/.test(x.iso));
+  if (!withDates.length) {
+    return {
+      earliestDate: '',
+      latestDate: '',
+      latestShift: 'Day' as const,
+      latestMachine: '',
+      nextContinuationDate: todayIso,
+      totalRecords: records.length,
+    };
+  }
+  const datesAsc = withDates.map((x) => x.iso).sort();
+  const earliestDate = datesAsc[0];
+  const latestDate = datesAsc[datesAsc.length - 1];
+  const latestCandidates = withDates
+    .filter((x) => x.iso === latestDate)
+    .sort((a, b) => {
+      const sRank = (s: string) => (s === 'Night' ? 1 : 0);
+      return sRank(b.r.shift) - sRank(a.r.shift) || (b.r.upd || 0) - (a.r.upd || 0);
+    });
+  const latestRec = latestCandidates[0]?.r;
+  return {
+    earliestDate,
+    latestDate,
+    latestShift: (latestRec?.shift || 'Day') as 'Day' | 'Night',
+    latestMachine: latestRec?.machine || '',
+    nextContinuationDate: addOneUtcDay(latestDate),
+    totalRecords: records.length,
+  };
 }
 
 // ======================================================

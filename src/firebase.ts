@@ -324,7 +324,7 @@ export async function setDocWithTimeout(
   docRef: DocumentReference<DocumentData>,
   data: Record<string, any>,
   options: { merge?: boolean } = { merge: true },
-  timeoutMs: number = 12000
+  timeoutMs: number = 20000
 ): Promise<void> {
   await withTimeout(
     setDoc(docRef, data, options),
@@ -647,7 +647,12 @@ async function tryClaimPlantUserInviteDoc(
 
     const invite = inviteSnap.data() as PlantUserAccount;
     if (!invite || invite.status === 'suspended' || invite.revoked) return null;
-    if (!emailVerified && invite.authMethod === 'google_only') return null;
+    const isInternalPlantDomain =
+      normEmail.endsWith('@plant.co.zw') || normEmail.endsWith('@plant.com');
+    const passwordClaimAllowed =
+      signInProvider === 'password' &&
+      (invite.authMethod === 'password' || (!invite.authMethod && isInternalPlantDomain));
+    if (!emailVerified && !passwordClaimAllowed) return null;
 
     const nowMs = Date.now();
     // Preserve exact invite department & permissions keys so firestore.rules equality check passes verbatim
@@ -656,9 +661,6 @@ async function tryClaimPlantUserInviteDoc(
       email: normEmail,
       displayName: (invite.displayName || '').trim() || normEmail.split('@')[0].toUpperCase(),
       role: invite.role || 'Machine Operator',
-      department: invite.department ?? 'Extrusion & Production',
-      permissions:
-        invite.permissions ?? getDefaultPermissionsForRole(invite.role || 'Machine Operator'),
       createdBy: invite.createdBy || PRIMARY_ADMIN_EMAIL,
       createdAt: invite.createdAt || new Date(nowMs).toISOString(),
       status: 'active',
@@ -666,14 +668,22 @@ async function tryClaimPlantUserInviteDoc(
       upd: nowMs,
       sy: nowMs,
     };
+    if (invite.department !== undefined) {
+      claimedForWrite.department = invite.department;
+    }
+    if (invite.permissions !== undefined) {
+      claimedForWrite.permissions = invite.permissions;
+    }
 
     await setDocWithTimeout(doc(db, 'plant_users', uid), deepSanitizeForFirestore(claimedForWrite), {
       merge: true,
     });
     clearFirestorePathBlockedByRules('plant_users');
+    resetFirestorePathAccessCache();
 
     const normalizedClaimed: PlantUserAccount = {
       ...(claimedForWrite as PlantUserAccount),
+      department: invite.department ?? 'Extrusion & Production',
       permissions: invite.permissions
         ? { ...ZERO_PERMISSIONS, ...invite.permissions }
         : getDefaultPermissionsForRole(invite.role || 'Machine Operator'),
@@ -795,6 +805,7 @@ async function finalizeAuthenticatedPlantSession(
     permissions: resolveUserPermissions(email, resolvedRole, latestUsers, resolvedDisplayName),
   };
   setActiveSessionUser(session);
+  notifyCloudSyncBus('all');
   return session;
 }
 
@@ -1057,6 +1068,13 @@ export async function verifyAdminCredentialsOnly(
 export async function logoutUser() {
   setActiveSessionUser(null);
   resetFirestorePathAccessCache();
+  plantUsersServerLoaded = false;
+  // Clear cached directory PII, role hints, and last operator name so shared factory devices isolate accounts cleanly
+  try {
+    localStorage.removeItem('dt_plant_users');
+    localStorage.removeItem('dt_plant_users_pending_v1');
+    localStorage.removeItem('dtuser');
+  } catch {}
   try {
     await signOut(auth);
   } catch (err) {
@@ -1629,6 +1647,7 @@ export function subscribePlantUsers(
 
   start();
 
+  let lastResumeAt = 0;
   const handleOnline = () => {
     if (cancelled) return;
     flushPendingPlantUsers().catch(() => {});
@@ -1639,8 +1658,20 @@ export function subscribePlantUsers(
       .catch(() => {});
     start();
   };
+  const handleResume = () => {
+    if (cancelled) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    const now = Date.now();
+    if (now - lastResumeAt < 1500) return;
+    lastResumeAt = now;
+    handleOnline();
+  };
   if (typeof window !== 'undefined') {
     window.addEventListener('online', handleOnline);
+    window.addEventListener('focus', handleResume);
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleResume);
   }
 
   pollInterval = setInterval(() => {
@@ -1660,6 +1691,10 @@ export function subscribePlantUsers(
     if (pollInterval) clearInterval(pollInterval);
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', handleOnline);
+      window.removeEventListener('focus', handleResume);
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', handleResume);
     }
     if (unsub) unsub();
   };

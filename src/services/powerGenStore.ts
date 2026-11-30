@@ -357,6 +357,7 @@ export function subscribePowerCutLogs(onUpdate: (logs: PowerCutLog[]) => void) {
   };
   start();
 
+  let lastResumeAt = 0;
   const handleOnline = () => {
     if (cancelled) return;
     flushPendingPowerGenData().catch(() => {});
@@ -367,8 +368,20 @@ export function subscribePowerCutLogs(onUpdate: (logs: PowerCutLog[]) => void) {
       .catch(() => {});
     start();
   };
+  const handleResume = () => {
+    if (cancelled) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    const now = Date.now();
+    if (now - lastResumeAt < 1500) return;
+    lastResumeAt = now;
+    handleOnline();
+  };
   if (typeof window !== 'undefined') {
     window.addEventListener('online', handleOnline);
+    window.addEventListener('focus', handleResume);
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleResume);
   }
 
   pollTimer = setInterval(() => {
@@ -388,6 +401,10 @@ export function subscribePowerCutLogs(onUpdate: (logs: PowerCutLog[]) => void) {
     if (pollTimer) clearInterval(pollTimer);
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', handleOnline);
+      window.removeEventListener('focus', handleResume);
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', handleResume);
     }
     unsub();
   };
@@ -750,6 +767,7 @@ export function subscribeGeneratorLogs(onUpdate: (logs: GeneratorLog[]) => void)
   };
   start();
 
+  let lastResumeAt = 0;
   const handleOnline = () => {
     if (cancelled) return;
     flushPendingPowerGenData().catch(() => {});
@@ -760,8 +778,20 @@ export function subscribeGeneratorLogs(onUpdate: (logs: GeneratorLog[]) => void)
       .catch(() => {});
     start();
   };
+  const handleResume = () => {
+    if (cancelled) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    const now = Date.now();
+    if (now - lastResumeAt < 1500) return;
+    lastResumeAt = now;
+    handleOnline();
+  };
   if (typeof window !== 'undefined') {
     window.addEventListener('online', handleOnline);
+    window.addEventListener('focus', handleResume);
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleResume);
   }
 
   pollTimer = setInterval(() => {
@@ -781,6 +811,10 @@ export function subscribeGeneratorLogs(onUpdate: (logs: GeneratorLog[]) => void)
     if (pollTimer) clearInterval(pollTimer);
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', handleOnline);
+      window.removeEventListener('focus', handleResume);
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', handleResume);
     }
     unsub();
   };

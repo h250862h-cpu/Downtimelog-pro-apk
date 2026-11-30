@@ -3,10 +3,12 @@ import {
   flushPendingPlantUsers,
   getPendingPlantUsersCount,
   isFirestorePathBlockedByRules,
+  logoutUser,
   probeFirestoreCloudHealth,
   reconnectFirestoreNetwork,
   repairPendingPlantUsersQueue,
   resetFirestorePathAccessCache,
+  withTimeout,
 } from '../firebase';
 import {
   DieselFuelRequest,
@@ -490,4 +492,19 @@ export async function runFullCloudSyncNow(
       plantUsers,
     },
   };
+}
+
+/**
+ * Flushes any queued offline/pending entries to Firestore while the user's Auth token
+ * is still valid, then signs out and clears sensitive account/session caches.
+ */
+export async function flushOutboxesAndLogout(): Promise<void> {
+  try {
+    if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+      await withTimeout(flushAllPendingOutboxesFast(), 4500, 'Pre-logout sync flush timed out');
+    }
+  } catch {
+    // Non-blocking fallback so offline sign-out still completes promptly
+  }
+  await logoutUser();
 }

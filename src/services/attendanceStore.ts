@@ -423,7 +423,7 @@ export function subscribeAttendanceBatches(
 
   start();
 
-  const handleOnline = () => {
+  const handleResumeSync = () => {
     if (cancelled) return;
     flushPendingAttendanceBatches().catch(() => {});
     pollAttendanceBatches()
@@ -433,8 +433,15 @@ export function subscribeAttendanceBatches(
       .catch(() => {});
     start();
   };
+  const handleVisibility = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      handleResumeSync();
+    }
+  };
   if (typeof window !== 'undefined') {
-    window.addEventListener('online', handleOnline);
+    window.addEventListener('online', handleResumeSync);
+    window.addEventListener('focus', handleResumeSync);
+    document.addEventListener('visibilitychange', handleVisibility);
   }
 
   const pollTimer = setInterval(() => {
@@ -453,7 +460,9 @@ export function subscribeAttendanceBatches(
     if (retryTimer) clearTimeout(retryTimer);
     clearInterval(pollTimer);
     if (typeof window !== 'undefined') {
-      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('online', handleResumeSync);
+      window.removeEventListener('focus', handleResumeSync);
+      document.removeEventListener('visibilitychange', handleVisibility);
     }
     if (unsub) unsub();
   };
@@ -825,7 +834,7 @@ export function subscribeQCLogs(onUpdate: (logs: QCInspectionRecord[]) => void) 
 
   start();
 
-  const handleOnline = () => {
+  const handleResumeSync = () => {
     if (cancelled) return;
     flushPendingQCLogs().catch(() => {});
     pollQCLogs()
@@ -835,8 +844,15 @@ export function subscribeQCLogs(onUpdate: (logs: QCInspectionRecord[]) => void) 
       .catch(() => {});
     start();
   };
+  const handleVisibility = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      handleResumeSync();
+    }
+  };
   if (typeof window !== 'undefined') {
-    window.addEventListener('online', handleOnline);
+    window.addEventListener('online', handleResumeSync);
+    window.addEventListener('focus', handleResumeSync);
+    document.addEventListener('visibilitychange', handleVisibility);
   }
 
   const pollTimer = setInterval(() => {
@@ -855,9 +871,57 @@ export function subscribeQCLogs(onUpdate: (logs: QCInspectionRecord[]) => void) 
     if (retryTimer) clearTimeout(retryTimer);
     clearInterval(pollTimer);
     if (typeof window !== 'undefined') {
-      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('online', handleResumeSync);
+      window.removeEventListener('focus', handleResumeSync);
+      document.removeEventListener('visibilitychange', handleVisibility);
     }
     if (unsub) unsub();
+  };
+}
+
+export function getQcInspectionHistorySummary(logs: QCInspectionRecord[]) {
+  const todayIso = new Date().toISOString().slice(0, 10);
+  if (!logs || logs.length === 0) {
+    return {
+      earliestDate: '',
+      latestDate: '',
+      latestShift: 'Day' as const,
+      nextContinuationDate: todayIso,
+      totalLogs: 0,
+    };
+  }
+  const validLogs = logs.filter((l) => typeof l.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(l.date));
+  if (!validLogs.length) {
+    return {
+      earliestDate: '',
+      latestDate: '',
+      latestShift: 'Day' as const,
+      nextContinuationDate: todayIso,
+      totalLogs: logs.length,
+    };
+  }
+  const datesAsc = validLogs.map((l) => l.date).sort();
+  const earliestDate = datesAsc[0];
+  const latestDate = datesAsc[datesAsc.length - 1];
+  const latestCandidates = validLogs
+    .filter((l) => l.date === latestDate)
+    .sort((a, b) => {
+      const rank = (s: string) => (s === 'Night' ? 1 : 0);
+      return rank(b.shift) - rank(a.shift) || (b.createdAt || 0) - (a.createdAt || 0);
+    });
+  const latestLog = latestCandidates[0];
+  let nextContinuationDate = todayIso;
+  const dt = new Date(`${latestDate}T00:00:00Z`);
+  if (!Number.isNaN(dt.getTime())) {
+    dt.setUTCDate(dt.getUTCDate() + 1);
+    nextContinuationDate = dt.toISOString().slice(0, 10);
+  }
+  return {
+    earliestDate,
+    latestDate,
+    latestShift: latestLog?.shift || 'Day',
+    nextContinuationDate,
+    totalLogs: logs.length,
   };
 }
 
@@ -893,6 +957,66 @@ export async function syncQCLogToFirebase(rawItem: QCInspectionRecord): Promise<
     }
     return false;
   }
+}
+
+export async function syncQCLogsBatchToFirebase(
+  rawItems: QCInspectionRecord[]
+): Promise<{ saved: number; cloudSynced: number }> {
+  if (!rawItems.length) return { saved: 0, cloudSynced: 0 };
+  const prepared = rawItems.map((raw, idx) => {
+    const norm = normalizeQcInspectionRecord(raw);
+    const rawId = norm.id || `QC-${Date.now()}-${idx}`;
+    const docId = isValidFirestoreDocId(rawId) ? rawId : `QC-${Date.now()}-${idx}`;
+    return { ...norm, id: docId, synced: false };
+  });
+
+  const existing = getLocalQCLogs();
+  const byId = new Map<string, QCInspectionRecord>();
+  existing.forEach((l) => byId.set(l.id, l));
+  prepared.forEach((p) => byId.set(p.id, p));
+  const mergedLocal = Array.from(byId.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  saveLocalQCLogs(mergedLocal);
+  notifyCloudSyncBus('attendance');
+
+  try {
+    await ensureFirebaseAuth();
+  } catch {}
+
+  let cloudSynced = 0;
+  const syncedIds = new Set<string>();
+  const CHUNK = 10;
+  for (let i = 0; i < prepared.length; i += CHUNK) {
+    if (isFirestorePathBlockedByRules('qc_inspections')) break;
+    const chunk = prepared.slice(i, i + CHUNK);
+    await Promise.all(
+      chunk.map(async (item) => {
+        try {
+          await setDocWithTimeout(
+            doc(db, 'qc_inspections', item.id),
+            deepSanitizeForFirestore({ ...item, synced: true }),
+            { merge: true }
+          );
+          clearFirestorePathBlockedByRules('qc_inspections');
+          syncedIds.add(item.id);
+          cloudSynced++;
+        } catch (err: any) {
+          if (isPermissionDeniedError(err)) {
+            markFirestorePathBlockedByRules('qc_inspections');
+          }
+        }
+      })
+    );
+  }
+
+  if (syncedIds.size > 0) {
+    const current = getLocalQCLogs().map((l) =>
+      syncedIds.has(l.id) ? { ...l, synced: true } : l
+    );
+    saveLocalQCLogs(current);
+    notifyCloudSyncBus('attendance');
+  }
+
+  return { saved: prepared.length, cloudSynced };
 }
 
 export async function deleteQCLogFromFirebase(_id: string) {}

@@ -311,13 +311,16 @@ export async function pollMachineryConfig(): Promise<string[]> {
  * Listen for real-time machinery config updates from Firestore
  */
 export function subscribeMachineryConfig(onUpdate: (machines: string[]) => void) {
+  onUpdate(getActiveMachines());
   let unsub: (() => void) | null = null;
   let cancelled = false;
+  let lastResumeAt = 0;
 
-  (async () => {
+  const start = async () => {
     await ensureFirebaseAuth().catch(() => false);
     if (cancelled) return;
     try {
+      if (unsub) unsub();
       const configDoc = doc(db, 'app_config', 'machinery');
       unsub = onSnapshot(
         configDoc,
@@ -337,10 +340,40 @@ export function subscribeMachineryConfig(onUpdate: (machines: string[]) => void)
         () => {}
       );
     } catch {}
-  })();
+  };
+
+  start();
+
+  const handleResume = () => {
+    if (cancelled) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    const now = Date.now();
+    if (now - lastResumeAt < 2000) return;
+    lastResumeAt = now;
+    pollMachineryConfig()
+      .then((machines) => {
+        if (!cancelled) onUpdate(machines);
+      })
+      .catch(() => {});
+  };
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', handleResume);
+    window.addEventListener('focus', handleResume);
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleResume);
+  }
 
   return () => {
     cancelled = true;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', handleResume);
+      window.removeEventListener('focus', handleResume);
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', handleResume);
+    }
     if (unsub) unsub();
   };
 }
@@ -894,6 +927,7 @@ export function subscribeFirebaseEntries(
       .catch(() => {});
   }, 180000);
 
+  let lastResumeAt = 0;
   const handleOnline = () => {
     onSyncStatus('syncing', 'Network reconnected. Reconnecting to Firestore server...');
     reconnectFirestoreNetwork().catch(() => {});
@@ -903,7 +937,25 @@ export function subscribeFirebaseEntries(
       startLiveSync();
     }
   };
-  window.addEventListener('online', handleOnline);
+  const handleResume = () => {
+    if (cancelled) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    const now = Date.now();
+    if (now - lastResumeAt < 1500) return;
+    lastResumeAt = now;
+    flushPendingSyncQueue().catch(() => {});
+    pollFirebaseEntries(onUpdate).catch(() => {});
+    if (!listenerActive) {
+      startLiveSync();
+    }
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('focus', handleResume);
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleResume);
+  }
 
   return () => {
     cancelled = true;
@@ -913,7 +965,13 @@ export function subscribeFirebaseEntries(
     if (bc) bc.close();
     clearInterval(flushInterval);
     clearInterval(pollInterval);
-    window.removeEventListener('online', handleOnline);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('focus', handleResume);
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', handleResume);
+    }
   };
 }
 

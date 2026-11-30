@@ -294,7 +294,7 @@ export function getLocalSpecialOrderWhDispatches(): SpecialOrderWhDispatch[] {
 // CLOUD SAVE + FLUSH + POLL + SUBSCRIBE
 // ======================================================
 
-const FIRESTORE_WRITE_TIMEOUT_MS = 12000;
+const FIRESTORE_WRITE_TIMEOUT_MS = 20000;
 
 async function commitDocWithUiTimeout(
   colName: string,
@@ -718,12 +718,19 @@ export function subscribeSpecialOrders(onUpdate: (rows: SpecialOrder[]) => void)
       .catch(() => {});
     attach();
   };
+  const handleFocusOrVisibility = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    handleOnline();
+  };
   if (typeof window !== 'undefined') {
     window.addEventListener('online', handleOnline);
+    window.addEventListener('focus', handleFocusOrVisibility);
+    document.addEventListener('visibilitychange', handleFocusOrVisibility);
   }
 
   pollTimer = setInterval(() => {
     if (cancelled) return;
+    flushPendingSpecialOrderData().catch(() => {});
     pollSpecialOrders()
       .then((merged) => {
         if (!cancelled) onUpdate(merged);
@@ -738,6 +745,8 @@ export function subscribeSpecialOrders(onUpdate: (rows: SpecialOrder[]) => void)
     if (pollTimer) clearInterval(pollTimer);
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', handleOnline);
+      window.removeEventListener('focus', handleFocusOrVisibility);
+      document.removeEventListener('visibilitychange', handleFocusOrVisibility);
     }
     unsub();
   };
@@ -821,12 +830,19 @@ export function subscribeSpecialOrderProductions(
       .catch(() => {});
     attach();
   };
+  const handleFocusOrVisibility = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    handleOnline();
+  };
   if (typeof window !== 'undefined') {
     window.addEventListener('online', handleOnline);
+    window.addEventListener('focus', handleFocusOrVisibility);
+    document.addEventListener('visibilitychange', handleFocusOrVisibility);
   }
 
   pollTimer = setInterval(() => {
     if (cancelled) return;
+    flushPendingSpecialOrderData().catch(() => {});
     pollSpecialOrderProductions()
       .then((merged) => {
         if (!cancelled) onUpdate(merged);
@@ -841,6 +857,8 @@ export function subscribeSpecialOrderProductions(
     if (pollTimer) clearInterval(pollTimer);
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', handleOnline);
+      window.removeEventListener('focus', handleFocusOrVisibility);
+      document.removeEventListener('visibilitychange', handleFocusOrVisibility);
     }
     unsub();
   };
@@ -924,12 +942,19 @@ export function subscribeSpecialOrderWhDispatches(
       .catch(() => {});
     attach();
   };
+  const handleFocusOrVisibility = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    handleOnline();
+  };
   if (typeof window !== 'undefined') {
     window.addEventListener('online', handleOnline);
+    window.addEventListener('focus', handleFocusOrVisibility);
+    document.addEventListener('visibilitychange', handleFocusOrVisibility);
   }
 
   pollTimer = setInterval(() => {
     if (cancelled) return;
+    flushPendingSpecialOrderData().catch(() => {});
     pollSpecialOrderWhDispatches()
       .then((merged) => {
         if (!cancelled) onUpdate(merged);
@@ -944,6 +969,8 @@ export function subscribeSpecialOrderWhDispatches(
     if (pollTimer) clearInterval(pollTimer);
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', handleOnline);
+      window.removeEventListener('focus', handleFocusOrVisibility);
+      document.removeEventListener('visibilitychange', handleFocusOrVisibility);
     }
     unsub();
   };

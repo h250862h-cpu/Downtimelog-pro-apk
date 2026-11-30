@@ -36,7 +36,6 @@ import {
   deletePlantUserAccount,
   getActiveSessionUser,
   getLocalPlantUsers,
-  logoutUser,
   PRIMARY_ADMIN_EMAIL,
   refreshPrimaryAdminVerificationStatus,
   sendPrimaryAdminVerificationLink,
@@ -58,6 +57,7 @@ import {
 import { saveFileBlob, ymd } from '../services/downtimeCalc';
 import {
   CloudSyncDiagnosticsResult,
+  flushOutboxesAndLogout,
   getUnifiedPendingQueueBreakdown,
   PendingSyncBreakdown,
   runFullCloudSyncNow,
@@ -788,7 +788,9 @@ export const SyncAndMachinesView: React.FC<SyncAndMachinesViewProps> = ({
 
           <div className="flex items-center gap-2">
             <button
-              onClick={logoutUser}
+              onClick={() => {
+                void flushOutboxesAndLogout();
+              }}
               className="flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:text-rose-400 hover:border-rose-500/50 transition"
             >
               <LogOut className="h-3.5 w-3.5" />
@@ -2092,7 +2094,7 @@ git push -u origin main`}
             <div className="mt-2">
               <button
                 onClick={async () => {
-                  await logoutUser();
+                  await flushOutboxesAndLogout();
                   window.location.reload();
                 }}
                 className="flex items-center gap-1 text-xs text-rose-400 hover:underline"

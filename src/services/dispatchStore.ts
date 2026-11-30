@@ -493,6 +493,7 @@ export function subscribeDispatchEntries(
 
   attachSnapshot();
 
+  let lastResumeAt = 0;
   const handleOnline = () => {
     if (cancelled) return;
     flushPendingDispatches().catch(() => {});
@@ -503,8 +504,20 @@ export function subscribeDispatchEntries(
       .catch(() => {});
     attachSnapshot().catch(() => {});
   };
+  const handleResume = () => {
+    if (cancelled) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    const now = Date.now();
+    if (now - lastResumeAt < 1500) return;
+    lastResumeAt = now;
+    handleOnline();
+  };
   if (typeof window !== 'undefined') {
     window.addEventListener('online', handleOnline);
+    window.addEventListener('focus', handleResume);
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleResume);
   }
 
   pollTimer = setInterval(() => {
@@ -524,6 +537,10 @@ export function subscribeDispatchEntries(
     if (retryTimer) clearTimeout(retryTimer);
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', handleOnline);
+      window.removeEventListener('focus', handleResume);
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', handleResume);
     }
   };
 }

@@ -4,10 +4,13 @@ import { saveFileBlob } from './downtimeCalc';
 import { drawLgplastPdfHeader, ensureLgplastLogoLoaded } from './reportPdf';
 
 /**
- * Generates the official LG PLAST Recycling Scrap Sales Invoice PDF (Portrait A4)
- * structured like the Diesel Fuel Issue Voucher: NO tables, clean card/voucher layout,
- * LG PLAST Logo header with formal heading, showing ONLY Total KG, Total Cost, and
- * Invoice Amount Due, plus the formatted 3-signature authorization block.
+ * Generates the official LG PLAST Recycling Scrap Sales Receipt PDF (Portrait A4):
+ * - Auto-generated Receipt Number (REC-SCR-YYYYMMDD-XXX)
+ * - Shows ONLY Net Sale (kg) & Total Cost ($) per category and overall
+ * - Renders 3 physical/digital signatory blocks on the printed PDF:
+ *   1. Person Buying (Buyer)
+ *   2. Production HOD (Digitally signed in APK to confirm & log payment)
+ *   3. Accounts Person Receiving Payment
  */
 export async function generateScrapSalesInvoicePdf(invoice: ScrapSalesInvoice) {
   await ensureLgplastLogoLoaded();
@@ -20,20 +23,21 @@ export async function generateScrapSalesInvoicePdf(invoice: ScrapSalesInvoice) {
 
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
+  const receiptNo = invoice.receiptNo || invoice.invoiceNo;
 
-  // 1. Official LG PLAST Header Banner with LG Logo + Proper Invoice Heading
+  // 1. Official LG PLAST Header Banner
   drawLgplastPdfHeader(
     doc,
-    'RECYCLING SCRAP SALES INVOICE',
-    'LG PLAST (PVT) LTD  •  OFFICIAL RECYCLING SCRAP SALES INVOICE',
+    'RECYCLING SCRAP SALES RECEIPT',
+    'LG PLAST (PVT) LTD  •  OFFICIAL RECYCLING SCRAP SALES RECEIPT',
     [
-      `Invoice: ${invoice.invoiceNo}`,
+      `Receipt: ${receiptNo}`,
       `Date: ${invoice.date}`,
       `Status: ${invoice.status}`,
     ]
   );
 
-  // 2. Sub-header Reference Strip (matching Diesel Request Voucher header strip)
+  // 2. Sub-header Reference Strip
   doc.setFillColor(241, 245, 249);
   doc.rect(10, 33, pageWidth - 20, 9, 'F');
   doc.setDrawColor(203, 213, 225);
@@ -41,7 +45,7 @@ export async function generateScrapSalesInvoicePdf(invoice: ScrapSalesInvoice) {
   doc.setTextColor(30, 41, 59);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7.5);
-  doc.text(`Invoice No: ${invoice.invoiceNo}  •  Status: ${invoice.status}`, 13, 38.7);
+  doc.text(`Receipt No: ${receiptNo}  •  Status: ${invoice.status}`, 13, 38.7);
   doc.text(
     `Date: ${invoice.date}  |  Currency: USD ($)`,
     pageWidth - 13,
@@ -49,7 +53,7 @@ export async function generateScrapSalesInvoicePdf(invoice: ScrapSalesInvoice) {
     { align: 'right' }
   );
 
-  // 3. Clean Invoice & Customer Particulars Card (NO table)
+  // 3. Clean Receipt & Customer Particulars Card
   const detailsY = 47;
   const detailsH = 64;
   doc.setDrawColor(203, 213, 225);
@@ -61,17 +65,17 @@ export async function generateScrapSalesInvoicePdf(invoice: ScrapSalesInvoice) {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.2);
   doc.setTextColor(255, 255, 255);
-  doc.text('INVOICE & CUSTOMER PARTICULARS', 14, detailsY + 5.1);
+  doc.text('RECEIPT & BUYER PARTICULARS', 14, detailsY + 5.1);
 
   const detailFields: Array<[string, string]> = [
-    ['Invoice Number', invoice.invoiceNo],
-    ['Invoice Date', invoice.date],
-    ['Buyer / Customer Name', invoice.buyerName || 'Walk-in / Cash Buyer'],
+    ['Receipt Number', receiptNo],
+    ['Receipt Date', invoice.date],
+    ['Person Buying / Customer', invoice.buyerName || 'Walk-in / Cash Buyer'],
     ['Buyer Contact / Phone', invoice.buyerPhone || 'N/A'],
     ['Vehicle / Collection Reg', invoice.vehicleReg || 'N/A'],
-    ['Prepared / Issued By', invoice.preparedByName || 'Plant Operator'],
-    ['Payment Status', invoice.status === 'PAID' ? 'PAID (SETTLED)' : 'ISSUED (AMOUNT DUE)'],
-    ['Remarks / Scale Ref', invoice.notes || 'Recycling scrap sale & dispatch'],
+    ['Production HOD Confirm', invoice.signatures?.approvedBy?.name || invoice.paidConfirmedBy || 'Pending HOD'],
+    ['Payment Status', invoice.status === 'PAID' ? 'PAID (HOD CONFIRMED)' : 'ISSUED (AWAITING PAYMENT / HOD)'],
+    ['Remarks / Scale Ref', invoice.notes || 'Recycling scrap sale'],
   ];
 
   let rowY = detailsY + 13.5;
@@ -91,7 +95,7 @@ export async function generateScrapSalesInvoicePdf(invoice: ScrapSalesInvoice) {
     rowY += 6.3;
   });
 
-  // 4. Clean Invoice Summary Card (NO tables — Category KG & Cost + Total KG, Total Cost, and Invoice Amount Due)
+  // 4. Clean Receipt Summary Card (ONLY Net Sale kg & Total Cost)
   const summaryY = detailsY + detailsH + 7;
   const summaryH = 72;
   doc.setDrawColor(148, 163, 184);
@@ -103,7 +107,7 @@ export async function generateScrapSalesInvoicePdf(invoice: ScrapSalesInvoice) {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
   doc.setTextColor(255, 255, 255);
-  doc.text('INVOICE SUMMARY (CATEGORY SCRAP KG & COST)', 14, summaryY + 5.4);
+  doc.text('RECEIPT SUMMARY (NET SALE & TOTAL COST PER CATEGORY)', 14, summaryY + 5.4);
 
   const items = invoice.items || [];
   let catY = summaryY + 14.5;
@@ -115,8 +119,8 @@ export async function generateScrapSalesInvoicePdf(invoice: ScrapSalesInvoice) {
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(30, 41, 59);
     doc.text(
-      `Qnty: ${Number(it.qntyKg || 0).toFixed(2)} kg  |  Net (50%): ${Number(it.totalKg || 0).toFixed(2)} kg`,
-      62,
+      `Net Sale: ${Number(it.totalKg || 0).toFixed(2)} kg`,
+      74,
       catY
     );
     doc.setFont('helvetica', 'bold');
@@ -128,15 +132,15 @@ export async function generateScrapSalesInvoicePdf(invoice: ScrapSalesInvoice) {
   doc.setDrawColor(203, 213, 225);
   doc.line(15, summaryY + 33.5, pageWidth - 15, summaryY + 33.5);
 
-  // Row 1: TOTAL KG
+  // Row 1: TOTAL NET SALE (KG)
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9.5);
   doc.setTextColor(51, 65, 85);
-  doc.text('TOTAL SCRAP KG (GROSS / NET 50%)', 15, summaryY + 41);
+  doc.text('TOTAL NET SALE (KG)', 15, summaryY + 41);
   doc.setFontSize(10.5);
   doc.setTextColor(15, 23, 42);
   doc.text(
-    `${Number(invoice.totalScrapQntyKg || 0).toFixed(2)} kg / ${Number(invoice.totalNetKg || 0).toFixed(2)} kg`,
+    `${Number(invoice.totalNetKg || 0).toFixed(2)} kg`,
     pageWidth - 15,
     summaryY + 41,
     { align: 'right' }
@@ -154,18 +158,21 @@ export async function generateScrapSalesInvoicePdf(invoice: ScrapSalesInvoice) {
   doc.setTextColor(15, 23, 42);
   doc.text(`$${Number(invoice.totalCost || 0).toFixed(2)}`, pageWidth - 15, summaryY + 52, { align: 'right' });
 
-  // Highlighted Bar: INVOICE AMOUNT DUE
+  // Highlighted Bar: RECEIPT AMOUNT DUE
   doc.setFillColor(15, 47, 102);
   doc.roundedRect(12, summaryY + 57, pageWidth - 24, 11, 1.5, 1.5, 'F');
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10.5);
   doc.setTextColor(255, 255, 255);
-  doc.text('INVOICE AMOUNT DUE', 16, summaryY + 64.2);
+  doc.text('TOTAL RECEIPT AMOUNT', 16, summaryY + 64.2);
   doc.setFontSize(12);
   doc.setTextColor(167, 243, 208);
   doc.text(`$${Number(invoice.totalCost || 0).toFixed(2)}`, pageWidth - 16, summaryY + 64.2, { align: 'right' });
 
-  // 5. Three Signatures Block (Formatted for 3 Signatures — Digital or Manual Ink Sign-Off)
+  // 5. Three Signatures Block on PDF:
+  //    1. Person Buying
+  //    2. Production HOD (Digitally signed in APK)
+  //    3. Accounts Person Receiving Payment
   let sigY = summaryY + summaryH + 10;
   const sigBoxH = 52;
   if (sigY + sigBoxH + 16 > pageHeight) {
@@ -176,28 +183,28 @@ export async function generateScrapSalesInvoicePdf(invoice: ScrapSalesInvoice) {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9);
   doc.setTextColor(15, 47, 102);
-  doc.text('AUTHORIZATION & RECEIPT SIGNATURES (3 SIGNATORIES)', 10, sigY - 2.5);
+  doc.text('AUTHORIZATION & PAYMENT RECEIPT SIGNATURES (3 SIGNATORIES)', 10, sigY - 2.5);
 
   const colWidth = 61;
   const colGap = 3.5;
   const sigConfigs = [
     {
-      title: '1. PREPARED / ISSUED BY',
-      subtitle: 'Recycling / Dispatch Officer',
-      slot: invoice.signatures?.preparedBy,
-      defaultName: invoice.preparedByName || '',
-    },
-    {
-      title: '2. APPROVED BY',
-      subtitle: 'Plant HOD / Management',
-      slot: invoice.signatures?.approvedBy,
-      defaultName: '',
-    },
-    {
-      title: '3. RECEIVED BY (BUYER)',
+      title: '1. PERSON BUYING',
       subtitle: 'Customer / Collector Sign',
-      slot: invoice.signatures?.buyer,
+      slot: undefined as typeof invoice.signatures.buyer | undefined,
       defaultName: invoice.buyerName || '',
+    },
+    {
+      title: '2. PRODUCTION HOD',
+      subtitle: 'HOD Confirmation Sign',
+      slot: invoice.signatures?.approvedBy,
+      defaultName: invoice.signatures?.approvedBy?.name || invoice.paidConfirmedBy || '',
+    },
+    {
+      title: '3. ACCOUNTS PERSON',
+      subtitle: 'Receiving Payment Sign',
+      slot: undefined as typeof invoice.signatures.preparedBy | undefined,
+      defaultName: '',
     },
   ];
 
@@ -269,11 +276,11 @@ export async function generateScrapSalesInvoicePdf(invoice: ScrapSalesInvoice) {
   doc.setFontSize(7.5);
   doc.setTextColor(100, 116, 139);
   doc.text(
-    `LG PLAST — Affordable / Durable / Complete  •  Recycling Scrap Sales Invoice (${invoice.invoiceNo})  •  Generated ${new Date().toLocaleString()}`,
+    `LG PLAST — Affordable / Durable / Complete  •  Recycling Scrap Sales Receipt (${receiptNo})  •  Generated ${new Date().toLocaleString()}`,
     pageWidth / 2,
     pageHeight - 9,
     { align: 'center' }
   );
 
-  saveFileBlob(`LGPLAST_Scrap_Sales_Invoice_${invoice.invoiceNo}_${invoice.date}.pdf`, doc.output('blob'));
+  saveFileBlob(`LGPLAST_Scrap_Sales_Receipt_${receiptNo}_${invoice.date}.pdf`, doc.output('blob'));
 }

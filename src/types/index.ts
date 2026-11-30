@@ -1385,6 +1385,7 @@ export interface ScrapSalesSignatureSlot {
 
 export interface ScrapSalesInvoice {
   id: string;
+  receiptNo?: string;
   invoiceNo: string;
   date: string; // YYYY-MM-DD
   buyerName: string;

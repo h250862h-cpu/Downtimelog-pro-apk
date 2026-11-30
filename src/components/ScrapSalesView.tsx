@@ -27,10 +27,11 @@ import { generateScrapSalesInvoicePdf } from '../services/scrapSalesPdf';
 import {
   calculateScrapSalesInvoiceValues,
   exportScrapSalesExcelWorkbook,
-  generateNextScrapInvoiceNo,
-  getScrapSalesSignatureCount,
-  hasAllScrapSalesSignatures,
+  generateNextScrapReceiptNo,
+  hasHodScrapSalesSignature,
   isScrapSaleConfirmedForExcel,
+  pollScrapSalesInvoices,
+  flushPendingScrapSalesInvoices,
   saveScrapSalesInvoiceToFirebase,
 } from '../services/scrapSalesStore';
 import { DigitalSignaturePad } from './DigitalSignaturePad';
@@ -66,7 +67,7 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
   const [status, setStatus] = useState<'ISSUED' | 'PAID'>('ISSUED');
   const [notes, setNotes] = useState<string>('');
 
-  // User ONLY enters QNTY/KG for the three fixed scrap categories
+  // User enters weight input for the three fixed scrap categories (50% Net Sale & Total Cost computed live)
   const [quantities, setQuantities] = useState<
     Record<ScrapSalesCategoryKey, string>
   >({
@@ -75,34 +76,23 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
     empty_bags: '',
   });
 
-  // 3-Signature capture on creation (or sign & confirm on saved invoice later)
-  const [showSigPads, setShowSigPads] = useState<boolean>(false);
-  const [sig1Name, setSig1Name] = useState<string>(currentUserName || '');
-  const [sig1Data, setSig1Data] = useState<string>('');
-  const [sig1At, setSig1At] = useState<string>('');
-  const [sig2Name, setSig2Name] = useState<string>('');
-  const [sig2Data, setSig2Data] = useState<string>('');
-  const [sig2At, setSig2At] = useState<string>('');
-  const [sig3Name, setSig3Name] = useState<string>('');
-  const [sig3Data, setSig3Data] = useState<string>('');
-  const [sig3At, setSig3At] = useState<string>('');
-  const [activeSigSlot, setActiveSigSlot] = useState<1 | 2 | 3 | null>(null);
+  // Single Digital Signature in APK: Production HOD confirms & logs payment
+  const [showHodSigPad, setShowHodSigPad] = useState<boolean>(false);
+  const [hodSigName, setHodSigName] = useState<string>(currentUserName || '');
+  const [hodSigData, setHodSigData] = useState<string>('');
+  const [hodSigAt, setHodSigAt] = useState<string>('');
+  const [capturingFormHodSig, setCapturingFormHodSig] = useState<boolean>(false);
 
-  // Saved Invoice "Sign & Confirm Payment" modal state
+  // Saved Receipt "HOD Sign & Confirm Payment" modal state
   const [confirmModalInv, setConfirmModalInv] = useState<ScrapSalesInvoice | null>(null);
-  const [modalSig1Name, setModalSig1Name] = useState<string>('');
-  const [modalSig1Data, setModalSig1Data] = useState<string>('');
-  const [modalSig1At, setModalSig1At] = useState<string>('');
-  const [modalSig2Name, setModalSig2Name] = useState<string>('');
-  const [modalSig2Data, setModalSig2Data] = useState<string>('');
-  const [modalSig2At, setModalSig2At] = useState<string>('');
-  const [modalSig3Name, setModalSig3Name] = useState<string>('');
-  const [modalSig3Data, setModalSig3Data] = useState<string>('');
-  const [modalSig3At, setModalSig3At] = useState<string>('');
-  const [modalSigSlot, setModalSigSlot] = useState<1 | 2 | 3 | null>(null);
+  const [modalHodName, setModalHodName] = useState<string>('');
+  const [modalHodData, setModalHodData] = useState<string>('');
+  const [modalHodAt, setModalHodAt] = useState<string>('');
+  const [capturingModalHodSig, setCapturingModalHodSig] = useState<boolean>(false);
   const [savingConfirmModal, setSavingConfirmModal] = useState<boolean>(false);
 
   const [saving, setSaving] = useState<boolean>(false);
+  const [refreshingCloud, setRefreshingCloud] = useState<boolean>(false);
   const [exportingExcel, setExportingExcel] = useState<boolean>(false);
   const [banner, setBanner] = useState<{
     text: string;
@@ -110,12 +100,12 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
   } | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
 
-  const nextInvoiceNo = useMemo(
-    () => generateNextScrapInvoiceNo(invoices, date),
+  const nextReceiptNo = useMemo(
+    () => generateNextScrapReceiptNo(invoices, date),
     [invoices, date]
   );
 
-  // Auto-calculate all columns strictly using CSV calculation rules
+  // Auto-calculate Net Sale (50%) and Total Cost strictly using pricing table
   const calculation = useMemo(
     () =>
       calculateScrapSalesInvoiceValues({
@@ -126,27 +116,17 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
     [quantities]
   );
 
-  const formSigCount = useMemo(
-    () =>
-      [sig1Data, sig2Data, sig3Data].filter((s) => hasSig(s)).length,
-    [sig1Data, sig2Data, sig3Data]
-  );
-  const allFormSignaturesCaptured = formSigCount === 3;
-
-  const modalSigCount = useMemo(
-    () =>
-      [modalSig1Data, modalSig2Data, modalSig3Data].filter((s) => hasSig(s)).length,
-    [modalSig1Data, modalSig2Data, modalSig3Data]
-  );
-  const allModalSignaturesCaptured = modalSigCount === 3;
+  const formHodSigned = hasSig(hodSigData);
+  const modalHodSigned = hasSig(modalHodData);
 
   const filteredInvoices = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return [...invoices]
       .filter((inv) => {
         if (!q) return true;
+        const ref = (inv.receiptNo || inv.invoiceNo || '').toLowerCase();
         return (
-          inv.invoiceNo.toLowerCase().includes(q) ||
+          ref.includes(q) ||
           inv.buyerName.toLowerCase().includes(q) ||
           (inv.vehicleReg || '').toLowerCase().includes(q) ||
           inv.date.includes(q)
@@ -179,24 +159,19 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
 
   const categoryTotals = useMemo(() => {
     return SCRAP_SALES_CATEGORIES.map((cfg) => {
-      let confirmedQntyKg = 0;
       let confirmedNetKg = 0;
       let confirmedCostUsd = 0;
-      let totalQntyKg = 0;
       let totalNetKg = 0;
       let totalCostUsd = 0;
 
       invoices.forEach((inv) => {
         const line = (inv.items || []).find((i) => i.key === cfg.key);
         if (!line) return;
-        const qKg = Number(line.qntyKg) || 0;
         const nKg = Number(line.totalKg) || 0;
         const cUsd = Number(line.totalCost) || 0;
-        totalQntyKg += qKg;
         totalNetKg += nKg;
         totalCostUsd += cUsd;
         if (isScrapSaleConfirmedForExcel(inv)) {
-          confirmedQntyKg += qKg;
           confirmedNetKg += nKg;
           confirmedCostUsd += cUsd;
         }
@@ -206,10 +181,8 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
         key: cfg.key,
         name: cfg.name,
         costPerKg: cfg.costPerKg,
-        confirmedQntyKg,
         confirmedNetKg,
         confirmedCostUsd,
-        totalQntyKg,
         totalNetKg,
         totalCostUsd,
       };
@@ -222,17 +195,9 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
     }
   };
 
-  const clearFormSigSlot = (slot: 1 | 2 | 3) => {
-    if (slot === 1) {
-      setSig1Data('');
-      setSig1At('');
-    } else if (slot === 2) {
-      setSig2Data('');
-      setSig2At('');
-    } else {
-      setSig3Data('');
-      setSig3At('');
-    }
+  const clearFormHodSig = () => {
+    setHodSigData('');
+    setHodSigAt('');
     if (status === 'PAID') {
       setStatus('ISSUED');
     }
@@ -245,32 +210,46 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
     setNotes('');
     setStatus('ISSUED');
     setQuantities({ colour_scrap: '', white_scrap: '', empty_bags: '' });
-    setSig1Data('');
-    setSig1At('');
-    setSig2Data('');
-    setSig2At('');
-    setSig3Data('');
-    setSig3At('');
+    setHodSigData('');
+    setHodSigAt('');
+  };
+
+  const handleRefreshCloud = async () => {
+    setRefreshingCloud(true);
+    try {
+      await flushPendingScrapSalesInvoices().catch(() => 0);
+      const list = await pollScrapSalesInvoices();
+      setBanner({
+        text: `Online Sync Complete: ${list.length} recycling sale receipt(s) loaded from Cloud Firestore.`,
+      });
+    } catch (err: any) {
+      setBanner({
+        text: err?.message || 'Could not refresh receipts from cloud.',
+        isError: true,
+      });
+    } finally {
+      setRefreshingCloud(false);
+    }
   };
 
   const handleSaveAndPdf = async (e: React.FormEvent) => {
     e.preventDefault();
     setBanner(null);
 
-    if (calculation.totalScrapQntyKg <= 0) {
+    if (calculation.totalNetKg <= 0) {
       setBanner({
-        text: 'Please enter QNTY/KG for at least one scrap category (Colour Scrap, White Scrap, or Empty Bags).',
+        text: 'Please enter scrap weight for at least one category (Colour Scrap, White Scrap, or Empty Bags).',
         isError: true,
       });
       return;
     }
 
-    if (status === 'PAID' && !allFormSignaturesCaptured) {
+    if (status === 'PAID' && !formHodSigned) {
       setBanner({
-        text: 'Payment confirmation (PAID) requires all 3 digital signatures (Prepared By, Approved By, and Buyer) before this record can enter Excel. Capture all 3 signatures or save as ISSUED first.',
+        text: 'Production HOD signature is required inside the APK to confirm and log payment (PAID) before saving into Excel.',
         isError: true,
       });
-      setShowSigPads(true);
+      setShowHodSigPad(true);
       return;
     }
 
@@ -279,11 +258,13 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
       const nowIso = new Date().toISOString();
       const nowMs = Date.now();
       const finalStatus: 'ISSUED' | 'PAID' =
-        status === 'PAID' && allFormSignaturesCaptured ? 'PAID' : 'ISSUED';
+        status === 'PAID' && formHodSigned ? 'PAID' : 'ISSUED';
+      const generatedReceiptNo = generateNextScrapReceiptNo(invoices, date || ymd(new Date()));
 
       const invoice: ScrapSalesInvoice = {
         id: `scrap_${nowMs}_${Math.random().toString(36).slice(2, 7)}`,
-        invoiceNo: nextInvoiceNo,
+        receiptNo: generatedReceiptNo,
+        invoiceNo: generatedReceiptNo,
         date: date || ymd(new Date()),
         buyerName: buyerName.trim() || 'CASH / WALK-IN BUYER',
         buyerPhone: buyerPhone.trim() || undefined,
@@ -296,30 +277,23 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
         preparedByName: currentUserName || 'Plant Operator',
         preparedByEmail: currentUserEmail || '',
         signatures: {
-          preparedBy: {
-            ...EMPTY_SLOT(),
-            name: sig1Name.trim() || currentUserName || 'Plant Operator',
-            signature: sig1Data || undefined,
-            signedAt: sig1Data ? sig1At || nowIso : '',
-          },
+          preparedBy: EMPTY_SLOT(),
           approvedBy: {
             ...EMPTY_SLOT(),
-            name: sig2Name.trim(),
-            signature: sig2Data || undefined,
-            signedAt: sig2Data ? sig2At || nowIso : '',
+            name: hodSigData ? hodSigName.trim() || currentUserName || 'Production HOD' : '',
+            signature: hodSigData || undefined,
+            signedAt: hodSigData ? hodSigAt || nowIso : '',
           },
           buyer: {
             ...EMPTY_SLOT(),
-            name: sig3Name.trim() || buyerName.trim(),
-            signature: sig3Data || undefined,
-            signedAt: sig3Data ? sig3At || nowIso : '',
+            name: buyerName.trim() || 'Buyer',
           },
         },
         status: finalStatus,
         paidConfirmedAt: finalStatus === 'PAID' ? nowIso : undefined,
         paidConfirmedBy:
           finalStatus === 'PAID'
-            ? currentUserName || currentUserEmail || 'Authorized Officer'
+            ? hodSigName.trim() || currentUserName || currentUserEmail || 'Production HOD'
             : undefined,
         createdAt: nowIso,
         upd: nowMs,
@@ -332,15 +306,15 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
       const enteredExcel = isScrapSaleConfirmedForExcel(invoice);
       setBanner({
         text: res.ok
-          ? `${invoice.invoiceNo} saved (${enteredExcel ? 'PAID + 3/3 Signed — Entered into Excel' : 'Saved as ISSUED — Held from Excel until Payment & 3 Signatures confirmed'}) and PDF generated.`
-          : `Saved ${invoice.invoiceNo} offline (${enteredExcel ? 'PAID + 3/3 Signed' : 'ISSUED — Held from Excel'}) & generated PDF. Cloud sync queued.`,
+          ? `Receipt ${generatedReceiptNo} saved online to Cloud Firestore (${enteredExcel ? 'PAID + HOD Signed — Entered into Excel' : 'Saved as ISSUED — Awaiting Production HOD Sign & Payment Confirmation'}) and PDF Receipt generated.`
+          : `Saved Receipt ${generatedReceiptNo} (${enteredExcel ? 'PAID + HOD Signed' : 'ISSUED'}) & generated PDF. Online cloud sync retry queued (${res.error || 'offline'}).`,
       });
     } catch (err) {
       setBanner({
         text:
           err instanceof Error
             ? err.message
-            : 'Failed to save scrap sales invoice.',
+            : 'Failed to save scrap sales receipt.',
         isError: true,
       });
     } finally {
@@ -350,25 +324,17 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
 
   const openSignAndConfirmModal = (inv: ScrapSalesInvoice) => {
     setConfirmModalInv(inv);
-    setModalSig1Name(inv.signatures?.preparedBy?.name || inv.preparedByName || currentUserName || '');
-    setModalSig1Data(inv.signatures?.preparedBy?.signature || '');
-    setModalSig1At(inv.signatures?.preparedBy?.signedAt || '');
-
-    setModalSig2Name(inv.signatures?.approvedBy?.name || '');
-    setModalSig2Data(inv.signatures?.approvedBy?.signature || '');
-    setModalSig2At(inv.signatures?.approvedBy?.signedAt || '');
-
-    setModalSig3Name(inv.signatures?.buyer?.name || inv.buyerName || '');
-    setModalSig3Data(inv.signatures?.buyer?.signature || '');
-    setModalSig3At(inv.signatures?.buyer?.signedAt || '');
+    setModalHodName(inv.signatures?.approvedBy?.name || currentUserName || '');
+    setModalHodData(inv.signatures?.approvedBy?.signature || '');
+    setModalHodAt(inv.signatures?.approvedBy?.signedAt || '');
   };
 
   const handleSaveModalUpdates = async (targetStatus: 'ISSUED' | 'PAID') => {
     if (!confirmModalInv) return;
 
-    if (targetStatus === 'PAID' && !allModalSignaturesCaptured) {
+    if (targetStatus === 'PAID' && !modalHodSigned) {
       setBanner({
-        text: 'All 3 digital signatures (Prepared By, Approved By, and Buyer) are required before confirming payment into Excel.',
+        text: 'Production HOD signature is required inside the APK to confirm & log payment into Excel.',
         isError: true,
       });
       return;
@@ -377,36 +343,32 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
     setSavingConfirmModal(true);
     try {
       const nowIso = new Date().toISOString();
+      const refNo = confirmModalInv.receiptNo || confirmModalInv.invoiceNo;
       const updated: ScrapSalesInvoice = {
         ...confirmModalInv,
+        receiptNo: refNo,
+        invoiceNo: refNo,
         signatures: {
-          preparedBy: {
-            ...EMPTY_SLOT(),
-            name: modalSig1Name.trim() || confirmModalInv.preparedByName || 'Plant Operator',
-            signature: modalSig1Data || undefined,
-            signedAt: modalSig1Data ? modalSig1At || nowIso : '',
-          },
+          preparedBy: confirmModalInv.signatures?.preparedBy || EMPTY_SLOT(),
           approvedBy: {
             ...EMPTY_SLOT(),
-            name: modalSig2Name.trim(),
-            signature: modalSig2Data || undefined,
-            signedAt: modalSig2Data ? modalSig2At || nowIso : '',
+            name: modalHodData ? modalHodName.trim() || currentUserName || 'Production HOD' : '',
+            signature: modalHodData || undefined,
+            signedAt: modalHodData ? modalHodAt || nowIso : '',
           },
-          buyer: {
+          buyer: confirmModalInv.signatures?.buyer || {
             ...EMPTY_SLOT(),
-            name: modalSig3Name.trim() || confirmModalInv.buyerName || '',
-            signature: modalSig3Data || undefined,
-            signedAt: modalSig3Data ? modalSig3At || nowIso : '',
+            name: confirmModalInv.buyerName || '',
           },
         },
-        status: targetStatus === 'PAID' && allModalSignaturesCaptured ? 'PAID' : 'ISSUED',
+        status: targetStatus === 'PAID' && modalHodSigned ? 'PAID' : 'ISSUED',
         paidConfirmedAt:
-          targetStatus === 'PAID' && allModalSignaturesCaptured
+          targetStatus === 'PAID' && modalHodSigned
             ? confirmModalInv.paidConfirmedAt || nowIso
             : undefined,
         paidConfirmedBy:
-          targetStatus === 'PAID' && allModalSignaturesCaptured
-            ? currentUserName || currentUserEmail || 'Authorized Officer'
+          targetStatus === 'PAID' && modalHodSigned
+            ? modalHodName.trim() || currentUserName || currentUserEmail || 'Production HOD'
             : undefined,
         upd: Date.now(),
       };
@@ -416,12 +378,12 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
       const enteredExcel = isScrapSaleConfirmedForExcel(updated);
       setBanner({
         text: enteredExcel
-          ? `${updated.invoiceNo} confirmed PAID with 3/3 signatures — now unlocked in Admin Excel & TQM reports${res.ok ? '' : ' (queued offline)'}.`
-          : `${updated.invoiceNo} signatures updated (${getScrapSalesSignatureCount(updated)}/3 signed, Status: ${updated.status}) — remains held from Excel until PAID with 3/3 signatures.`,
+          ? `Receipt ${refNo} confirmed PAID with Production HOD signature — now unlocked online in Admin Excel & TQM reports${res.ok ? '' : ' (cloud retry queued)'}.`
+          : `Receipt ${refNo} updated (Status: ${updated.status}) — remains held from Excel until Production HOD signs & confirms PAID.`,
       });
     } catch (err) {
       setBanner({
-        text: err instanceof Error ? err.message : 'Failed to update signatures & payment status.',
+        text: err instanceof Error ? err.message : 'Failed to update Production HOD confirmation.',
         isError: true,
       });
     } finally {
@@ -439,7 +401,7 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
     }
     if (confirmedFilteredInvoices.length === 0) {
       setBanner({
-        text: 'No scrap sales records eligible for Excel yet. Only invoices with BOTH confirmed payment (PAID) and all 3 signatures enter Excel.',
+        text: 'No scrap sales receipts eligible for Excel yet. Only receipts with PAID confirmation and Production HOD signature enter Excel.',
         isError: true,
       });
       return;
@@ -453,7 +415,7 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
       );
       if (fileName) {
         setBanner({
-          text: `Background Excel (.xlsx) generated for ${confirmedFilteredInvoices.length} confirmed Paid + 3-Signed invoice(s): ${fileName}`,
+          text: `Background Excel (.xlsx) generated for ${confirmedFilteredInvoices.length} confirmed Paid + HOD-Signed receipt(s): ${fileName}`,
         });
       }
     } finally {
@@ -473,25 +435,34 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
             </span>
             <div>
               <h2 className="text-base sm:text-lg font-black text-white">
-                Recycling Scrap Sales &amp; Invoice System
+                Recycling Scrap Sales &amp; Receipt System
               </h2>
               <p className="text-xs text-slate-400">
-                Enter QNTY/KG for Colour Scrap, White Scrap, and Empty Bags. Records only enter Excel after Payment Confirmation (PAID) &amp; all 3 Signatures.
+                Displays Net Sale (kg) &amp; Total Cost ($) per category. Auto-generates Receipt Numbers &amp; syncs online across all authorized devices.
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <span className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-bold text-emerald-300 tabular-nums">
-              Next Invoice: {nextInvoiceNo}
+              Next Receipt: {nextReceiptNo}
             </span>
+            <button
+              type="button"
+              onClick={handleRefreshCloud}
+              disabled={refreshingCloud}
+              className="flex items-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 px-3 py-2 text-xs font-bold text-sky-300 transition disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshingCloud ? 'animate-spin' : ''}`} />
+              <span>{refreshingCloud ? 'Syncing...' : 'Sync Online'}</span>
+            </button>
             {isAdmin ? (
               <button
                 type="button"
                 onClick={handleExportExcel}
                 disabled={exportingExcel || confirmedFilteredInvoices.length === 0}
                 className="flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-3.5 py-2 text-xs font-black text-white shadow transition"
-                title="Exports ONLY invoices confirmed PAID with all 3 digital signatures"
+                title="Exports ONLY receipts confirmed PAID with Production HOD signature"
               >
                 {exportingExcel ? (
                   <RefreshCw className="h-3.5 w-3.5 animate-spin" />
@@ -513,23 +484,23 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
           </div>
         </div>
 
-        {/* Summary KPI Cards */}
+        {/* Summary KPI Cards — ONLY Net Sale & Total Cost */}
         <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-3 tabular-nums">
           <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3.5">
             <div className="text-[11px] font-bold uppercase text-slate-400">
-              Excel-Confirmed vs Pending Invoices
+              Confirmed vs Pending Receipts
             </div>
             <div className="text-2xl font-black text-white mt-0.5">
               {confirmedAllInvoices.length}{' '}
-              <span className="text-xs font-semibold text-emerald-300">in Excel</span>
+              <span className="text-xs font-semibold text-emerald-300">confirmed in Excel</span>
             </div>
             <div className="text-[11px] text-amber-300/90">
-              {heldAllInvoices.length} held pending payment &amp; 3/3 signatures
+              {heldAllInvoices.length} awaiting HOD payment confirmation
             </div>
           </div>
           <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3.5">
             <div className="text-[11px] font-bold uppercase text-slate-400">
-              Confirmed Scrap Sold (Net Billable 50%)
+              Confirmed Net Sale (KG)
             </div>
             <div className="text-2xl font-black text-sky-300 mt-0.5">
               {confirmedAllInvoices
@@ -538,27 +509,27 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
               <span className="text-xs font-semibold text-slate-400">kg</span>
             </div>
             <div className="text-[11px] text-slate-400">
-              All Invoices Gross:{' '}
+              All Receipts Net Sale:{' '}
               {invoices
-                .reduce((acc, inv) => acc + inv.totalScrapQntyKg, 0)
+                .reduce((acc, inv) => acc + inv.totalNetKg, 0)
                 .toFixed(2)}{' '}
               kg
             </div>
           </div>
           <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/30 p-3.5">
             <div className="text-[11px] font-bold uppercase text-emerald-300">
-              Confirmed Paid + Signed Revenue (In Excel)
+              Confirmed Paid Total Cost (In Excel)
             </div>
             <div className="text-2xl font-black text-emerald-300 mt-0.5">
               ${confirmedRevenueUsd.toFixed(2)}
             </div>
             <div className="text-[11px] text-emerald-400/80">
-              Total Issued (incl. unconfirmed): ${totalBilledRevenueUsd.toFixed(2)}
+              All Receipts Total Cost: ${totalBilledRevenueUsd.toFixed(2)}
             </div>
           </div>
         </div>
 
-        {/* Per-Category Totals: Total Scrap KG & Total Cost per Category */}
+        {/* Per-Category Totals: ONLY Net Sale KG & Total Cost per Category */}
         <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-3 tabular-nums">
           {categoryTotals.map((cat) => (
             <div
@@ -570,17 +541,17 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
                   {cat.name}
                 </span>
                 <span className="text-[10px] font-semibold text-slate-400">
-                  ${cat.costPerKg.toFixed(cat.key === 'empty_bags' ? 4 : 2)}/kg (50%)
+                  ${cat.costPerKg.toFixed(cat.key === 'empty_bags' ? 4 : 2)}/kg
                 </span>
               </div>
               <div className="flex items-baseline justify-between gap-2 pt-0.5">
                 <div>
-                  <div className="text-[10px] uppercase text-slate-400">Total Scrap KG</div>
+                  <div className="text-[10px] uppercase text-slate-400">Net Sale (KG)</div>
                   <div className="text-base font-black text-white">
-                    {cat.totalQntyKg.toFixed(2)} kg
+                    {cat.totalNetKg.toFixed(2)} kg
                   </div>
                   <div className="text-[10px] text-sky-300/90">
-                    Net 50%: {cat.totalNetKg.toFixed(2)} kg (Paid: {cat.confirmedNetKg.toFixed(2)} kg)
+                    Confirmed Paid: {cat.confirmedNetKg.toFixed(2)} kg
                   </div>
                 </div>
                 <div className="text-right">
@@ -615,7 +586,7 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
         </div>
       )}
 
-      {/* Invoice Builder Form */}
+      {/* Receipt Builder Form */}
       <form
         onSubmit={handleSaveAndPdf}
         className="rounded-2xl border border-slate-800 bg-slate-900/95 p-4 sm:p-6 shadow-lg space-y-5"
@@ -624,28 +595,28 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
           <div>
             <h3 className="text-sm sm:text-base font-black text-white flex items-center gap-2">
               <Plus className="h-4 w-4 text-emerald-400" />
-              <span>Create Recycling Scrap Sales Invoice ({nextInvoiceNo})</span>
+              <span>Create Recycling Scrap Sales Receipt ({nextReceiptNo})</span>
             </h3>
             <p className="text-xs text-slate-400">
-              Input weights in QNTY/KG only. Records enter Excel only after PAID confirmation and all 3 signatures.
+              Receipt Number is auto-generated. APK displays Net Sale &amp; Total Cost only, with 1 Production HOD signature to confirm payment.
             </p>
           </div>
           <span
             className={`rounded-full border px-3 py-1 text-[11px] font-bold ${
-              allFormSignaturesCaptured
+              formHodSigned
                 ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
                 : 'border-amber-500/40 bg-amber-500/15 text-amber-300'
             }`}
           >
-            Signatures: {formSigCount}/3 Signed
+            {formHodSigned ? 'Production HOD Signed' : 'HOD Signature Pending'}
           </span>
         </div>
 
-        {/* Invoice Metadata Fields */}
+        {/* Receipt Metadata Fields */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
           <div>
             <label className="block text-[11px] font-bold uppercase text-slate-400 mb-1">
-              Invoice Date
+              Receipt Date
             </label>
             <input
               type="date"
@@ -656,7 +627,7 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
           </div>
           <div className="lg:col-span-2">
             <label className="block text-[11px] font-bold uppercase text-slate-400 mb-1">
-              Buyer / Customer Name
+              Person Buying / Customer Name
             </label>
             <input
               type="text"
@@ -686,10 +657,10 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
               value={status}
               onChange={(e) => {
                 const next = e.target.value === 'PAID' ? 'PAID' : 'ISSUED';
-                if (next === 'PAID' && !allFormSignaturesCaptured) {
-                  setShowSigPads(true);
+                if (next === 'PAID' && !formHodSigned) {
+                  setShowHodSigPad(true);
                   setBanner({
-                    text: 'Capture all 3 digital signatures below before marking payment as PAID for Excel.',
+                    text: 'Capture Production HOD digital signature below to confirm and log payment (PAID).',
                     isError: true,
                   });
                   return;
@@ -698,17 +669,17 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
               }}
               className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-bold text-white focus:border-emerald-500 focus:outline-none"
             >
-              <option value="ISSUED">ISSUED (Held until Paid + 3 Signed)</option>
-              <option value="PAID" disabled={!allFormSignaturesCaptured}>
-                {allFormSignaturesCaptured
-                  ? 'PAID (Confirmed + 3/3 Signed -> Enter Excel)'
-                  : 'PAID (Locked — Needs 3/3 Signatures First)'}
+              <option value="ISSUED">ISSUED (Awaiting HOD Payment Confirm)</option>
+              <option value="PAID" disabled={!formHodSigned}>
+                {formHodSigned
+                  ? 'PAID (HOD Signed -> Log & Enter Excel)'
+                  : 'PAID (Locked — Needs HOD Signature)'}
               </option>
             </select>
           </div>
         </div>
 
-        {/* Diesel-Request-Style Card Inputs (No Tables) */}
+        {/* Category Input Cards — Outputs Show ONLY Net Sale (kg) & Total Cost ($) */}
         <div className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             {SCRAP_SALES_CATEGORIES.map((cfg) => {
@@ -720,7 +691,7 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <label className="block text-xs font-black uppercase tracking-wide text-emerald-300">
-                      {cfg.name} (QNTY / KG)
+                      {cfg.name}
                     </label>
                     <span className="text-[10px] font-semibold text-slate-400 tabular-nums">
                       ${cfg.costPerKg.toFixed(cfg.key === 'empty_bags' ? 4 : 2)}/kg
@@ -735,22 +706,19 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
                       inputMode="decimal"
                       value={quantities[cfg.key]}
                       onChange={(e) => handleQtyChange(cfg.key, e.target.value)}
-                      placeholder="Enter Qnty (kg)"
+                      placeholder="Enter scale reading (kg)"
                       className="w-full rounded-xl border border-emerald-500/40 bg-slate-900 pl-9 pr-3 py-2 text-sm font-black text-white tabular-nums focus:border-emerald-400 focus:outline-none"
                     />
                   </div>
                   <div className="grid grid-cols-2 gap-2 rounded-lg border border-slate-800 bg-slate-900/75 px-2.5 py-2 text-[11px] tabular-nums">
                     <div>
-                      <div className="text-[10px] uppercase text-slate-400">Scrap KG (Net 50%)</div>
-                      <div className="font-black text-white">
-                        {(lineItem?.qntyKg || 0).toFixed(2)} kg{' '}
-                        <span className="text-[10px] font-semibold text-sky-300">
-                          ({(lineItem?.totalKg || 0).toFixed(2)})
-                        </span>
+                      <div className="text-[10px] uppercase text-slate-400">Net Sale (kg)</div>
+                      <div className="font-black text-sky-300">
+                        {(lineItem?.totalKg || 0).toFixed(2)} kg
                       </div>
                     </div>
                     <div className="text-right">
-                      <div className="text-[10px] uppercase text-slate-400">Category Cost</div>
+                      <div className="text-[10px] uppercase text-slate-400">Total Cost</div>
                       <div className="font-black text-emerald-300">
                         ${(lineItem?.totalCost || 0).toFixed(2)}
                       </div>
@@ -761,23 +729,23 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
             })}
           </div>
 
-          {/* Clean Summary Strip (No Tables — ONLY Total KG, Total Cost & Invoice Amount Due) */}
+          {/* Clean Summary Strip — ONLY Net Sale (kg), Total Cost & Receipt Amount */}
           <div className="rounded-xl border border-emerald-500/35 bg-slate-950 p-4 grid grid-cols-1 sm:grid-cols-3 gap-3 tabular-nums">
             <div className="rounded-lg border border-slate-800 bg-slate-900/80 px-3.5 py-2.5 flex items-center justify-between">
-              <span className="text-xs font-bold uppercase text-slate-400">TOTAL KG</span>
-              <span className="text-base font-black text-white">
+              <span className="text-xs font-bold uppercase text-slate-400">NET SALE (KG)</span>
+              <span className="text-base font-black text-sky-300">
                 {calculation.totalNetKg.toFixed(2)} kg
               </span>
             </div>
             <div className="rounded-lg border border-slate-800 bg-slate-900/80 px-3.5 py-2.5 flex items-center justify-between">
               <span className="text-xs font-bold uppercase text-slate-400">TOTAL COST</span>
-              <span className="text-base font-black text-sky-300">
+              <span className="text-base font-black text-white">
                 ${calculation.totalCost.toFixed(2)}
               </span>
             </div>
             <div className="rounded-lg border border-emerald-500/50 bg-[#0F1E36] px-3.5 py-2.5 flex items-center justify-between">
               <span className="text-xs font-black uppercase text-emerald-300">
-                INVOICE AMOUNT DUE
+                TOTAL RECEIPT AMOUNT
               </span>
               <span className="text-lg font-black text-emerald-300">
                 ${calculation.totalCost.toFixed(2)}
@@ -802,7 +770,7 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
           </div>
           <div>
             <label className="block text-[11px] font-bold uppercase text-slate-400 mb-1">
-              Invoice Remarks / Scale Ticket Ref (Optional)
+              Receipt Remarks / Scale Ref (Optional)
             </label>
             <input
               type="text"
@@ -814,125 +782,65 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
           </div>
         </div>
 
-        {/* 3-Signature Pads (Required alongside PAID confirmation for Excel entry) */}
+        {/* Single Production HOD Digital Signature inside APK */}
         <div className="rounded-xl border border-slate-800 bg-slate-950/75 p-3.5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs font-bold text-slate-200">
-              <PenTool className="h-4 w-4 text-emerald-400" />
-              <span>
-                3-Signature Authorization (Required with Payment Confirmation to enter Excel)
-              </span>
+            <div>
+              <div className="flex items-center gap-2 text-xs font-bold text-slate-200">
+                <PenTool className="h-4 w-4 text-emerald-400" />
+                <span>
+                  Production HOD Signature (Single APK Sign-Off to Confirm &amp; Log Payment)
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                PDF Receipt automatically prints all 3 signature boxes (Person Buying, Production HOD, and Accounts Person Receiving Payment).
+              </p>
             </div>
             <button
               type="button"
-              onClick={() => setShowSigPads((prev) => !prev)}
+              onClick={() => setShowHodSigPad((prev) => !prev)}
               className="rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 px-3 py-1.5 text-[11px] font-bold text-emerald-300 transition"
             >
-              {showSigPads
-                ? 'Collapse Signature Pads'
-                : `Open 3 Digital Signature Pads (${formSigCount}/3 Signed)`}
+              {showHodSigPad
+                ? 'Collapse HOD Signature'
+                : formHodSigned
+                ? 'View / Change HOD Signature'
+                : 'Capture Production HOD Signature'}
             </button>
           </div>
 
-          {showSigPads && (
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 pt-2 border-t border-slate-800">
-              <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-900/60 p-3">
-                <label className="block text-[11px] font-bold text-slate-300">
-                  1. Prepared / Issued By Name
-                </label>
-                <input
-                  type="text"
-                  value={sig1Name}
-                  onChange={(e) => setSig1Name(e.target.value)}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
-                />
-                {sig1Data ? (
-                  <div className="rounded-lg border border-emerald-500/40 bg-white p-2 flex items-center justify-between gap-2">
-                    <img src={sig1Data} alt="Prepared signature" className="h-10 object-contain" />
-                    <button
-                      type="button"
-                      onClick={() => clearFormSigSlot(1)}
-                      className="text-[10px] font-bold text-rose-600 hover:underline"
-                    >
-                      Clear
-                    </button>
-                  </div>
-                ) : (
+          {showHodSigPad && (
+            <div className="pt-2 border-t border-slate-800 max-w-md space-y-2 rounded-lg border bg-slate-900/60 p-3">
+              <label className="block text-[11px] font-bold text-slate-300">
+                Production HOD Name
+              </label>
+              <input
+                type="text"
+                value={hodSigName}
+                onChange={(e) => setHodSigName(e.target.value)}
+                placeholder="Production HOD Name"
+                className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+              />
+              {hodSigData ? (
+                <div className="rounded-lg border border-emerald-500/40 bg-white p-2 flex items-center justify-between gap-2">
+                  <img src={hodSigData} alt="Production HOD signature" className="h-12 object-contain" />
                   <button
                     type="button"
-                    onClick={() => setActiveSigSlot(1)}
-                    className="w-full rounded-lg border border-dashed border-emerald-500/50 bg-emerald-500/10 hover:bg-emerald-500/20 py-2 text-xs font-bold text-emerald-300 transition"
+                    onClick={clearFormHodSig}
+                    className="text-[10px] font-bold text-rose-600 hover:underline"
                   >
-                    + Capture Signature 1
+                    Clear
                   </button>
-                )}
-              </div>
-
-              <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-900/60 p-3">
-                <label className="block text-[11px] font-bold text-slate-300">
-                  2. Approved By Name
-                </label>
-                <input
-                  type="text"
-                  value={sig2Name}
-                  onChange={(e) => setSig2Name(e.target.value)}
-                  placeholder="Manager / Supervisor"
-                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
-                />
-                {sig2Data ? (
-                  <div className="rounded-lg border border-emerald-500/40 bg-white p-2 flex items-center justify-between gap-2">
-                    <img src={sig2Data} alt="Approved signature" className="h-10 object-contain" />
-                    <button
-                      type="button"
-                      onClick={() => clearFormSigSlot(2)}
-                      className="text-[10px] font-bold text-rose-600 hover:underline"
-                    >
-                      Clear
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setActiveSigSlot(2)}
-                    className="w-full rounded-lg border border-dashed border-emerald-500/50 bg-emerald-500/10 hover:bg-emerald-500/20 py-2 text-xs font-bold text-emerald-300 transition"
-                  >
-                    + Capture Signature 2
-                  </button>
-                )}
-              </div>
-
-              <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-900/60 p-3">
-                <label className="block text-[11px] font-bold text-slate-300">
-                  3. Received By (Buyer) Name
-                </label>
-                <input
-                  type="text"
-                  value={sig3Name}
-                  onChange={(e) => setSig3Name(e.target.value)}
-                  placeholder="Driver / Buyer Name"
-                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
-                />
-                {sig3Data ? (
-                  <div className="rounded-lg border border-emerald-500/40 bg-white p-2 flex items-center justify-between gap-2">
-                    <img src={sig3Data} alt="Buyer signature" className="h-10 object-contain" />
-                    <button
-                      type="button"
-                      onClick={() => clearFormSigSlot(3)}
-                      className="text-[10px] font-bold text-rose-600 hover:underline"
-                    >
-                      Clear
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setActiveSigSlot(3)}
-                    className="w-full rounded-lg border border-dashed border-emerald-500/50 bg-emerald-500/10 hover:bg-emerald-500/20 py-2 text-xs font-bold text-emerald-300 transition"
-                  >
-                    + Capture Signature 3
-                  </button>
-                )}
-              </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setCapturingFormHodSig(true)}
+                  className="w-full rounded-lg border border-dashed border-emerald-500/50 bg-emerald-500/10 hover:bg-emerald-500/20 py-2.5 text-xs font-bold text-emerald-300 transition"
+                >
+                  + Capture Production HOD Signature
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -940,13 +848,13 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
         {/* Submit Actions */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="text-[11px] text-slate-400">
-            {allFormSignaturesCaptured && status === 'PAID' ? (
+            {formHodSigned && status === 'PAID' ? (
               <span className="text-emerald-300 font-bold">
-                Ready: 3/3 signed &amp; PAID — will enter Excel upon saving.
+                Ready: Production HOD signed &amp; PAID — saves online and enters Excel ledger.
               </span>
             ) : (
               <span>
-                Will save as <b className="text-slate-200">{status}</b> — you can complete any remaining signatures &amp; confirm payment in the register below.
+                Will save online as <b className="text-slate-200">{status}</b> — Production HOD can sign &amp; confirm payment anytime below.
               </span>
             )}
           </div>
@@ -960,30 +868,30 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
             </button>
             <button
               type="submit"
-              disabled={saving || calculation.totalScrapQntyKg <= 0}
+              disabled={saving || calculation.totalNetKg <= 0}
               className="flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-5 py-2.5 text-xs font-black text-white shadow-lg transition"
             >
               <FileText className="h-4 w-4" />
               <span>
                 {saving
-                  ? 'Saving & Generating Invoice...'
-                  : 'Save Invoice & Generate 3-Signature PDF'}
+                  ? 'Saving & Generating Receipt...'
+                  : 'Save Online & Generate 3-Signature PDF Receipt'}
               </span>
             </button>
           </div>
         </div>
       </form>
 
-      {/* Saved Scrap Sales Invoice Ledger */}
+      {/* Saved Scrap Sales Receipt Ledger */}
       <div className="rounded-2xl border border-slate-800 bg-slate-900/95 p-4 sm:p-5 shadow-lg space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
           <div>
             <h3 className="text-sm sm:text-base font-black text-white flex items-center gap-2">
               <UserCheck className="h-4 w-4 text-emerald-400" />
-              <span>Recycling Scrap Sales Invoice Register</span>
+              <span>Online Recycling Scrap Sales Receipt Register</span>
             </h3>
             <p className="text-xs text-slate-400">
-              Complete all 3 digital signatures and Confirm Payment (PAID) on any invoice to unlock it into Excel reports &amp; TQM revenue.
+              All records sync live across devices. Production HOD signature confirms payment (PAID) to unlock into Admin Excel &amp; TQM revenue.
             </p>
           </div>
           <div className="relative">
@@ -992,7 +900,7 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search invoice no., buyer, reg..."
+              placeholder="Search receipt no., buyer, reg..."
               className="w-full sm:w-64 rounded-xl border border-slate-700 bg-slate-950 pl-8 pr-3 py-1.5 text-xs text-white focus:border-emerald-500 focus:outline-none"
             />
           </div>
@@ -1001,13 +909,13 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 tabular-nums">
           {filteredInvoices.length === 0 ? (
             <div className="md:col-span-2 rounded-xl border border-slate-800 bg-slate-950/60 py-8 text-center text-slate-500 text-xs">
-              No recycling scrap sales invoices recorded yet.
+              No recycling scrap sales receipts recorded yet.
             </div>
           ) : (
             filteredInvoices.map((inv) => {
-              const sigCount = getScrapSalesSignatureCount(inv);
-              const allSigned = hasAllScrapSalesSignatures(inv);
+              const hodSigned = hasHodScrapSalesSignature(inv);
               const inExcel = isScrapSaleConfirmedForExcel(inv);
+              const displayRef = inv.receiptNo || inv.invoiceNo;
 
               return (
                 <div
@@ -1021,7 +929,7 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-2">
                     <div>
                       <span className="font-mono text-xs font-black text-emerald-300">
-                        {inv.invoiceNo}
+                        {displayRef}
                       </span>
                       <span className="ml-2 text-[11px] font-mono text-slate-400">
                         {inv.date}
@@ -1030,12 +938,12 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span
                         className={`rounded-full px-2 py-0.5 text-[10px] font-bold border ${
-                          allSigned
+                          hodSigned
                             ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
                             : 'border-amber-500/40 bg-amber-500/15 text-amber-300'
                         }`}
                       >
-                        {sigCount}/3 Signed
+                        {hodSigned ? 'HOD Signed' : 'HOD Pending'}
                       </span>
                       <span
                         className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold border ${
@@ -1060,22 +968,21 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
                     </div>
                     <div className="text-right">
                       <div className="text-[11px] text-slate-400">
-                        TOTAL KG:{' '}
-                        <strong className="text-white">
+                        NET SALE:{' '}
+                        <strong className="text-sky-300">
                           {inv.totalNetKg.toFixed(2)} kg
                         </strong>
                       </div>
                       <div className="text-xs font-black text-emerald-300">
-                        INVOICE AMOUNT DUE: ${inv.totalCost.toFixed(2)}
+                        TOTAL COST: ${inv.totalCost.toFixed(2)}
                       </div>
                     </div>
                   </div>
 
-                  {/* Per-Category Scrap KG & Total Cost */}
+                  {/* Per-Category Net Sale KG & Total Cost ONLY */}
                   <div className="grid grid-cols-3 gap-1.5 pt-1 text-[10px] tabular-nums">
                     {SCRAP_SALES_CATEGORIES.map((cfg) => {
                       const line = (inv.items || []).find((it) => it.key === cfg.key);
-                      const qty = Number(line?.qntyKg || 0);
                       const net = Number(line?.totalKg || 0);
                       const cost = Number(line?.totalCost || 0);
                       return (
@@ -1086,9 +993,8 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
                           <div className="font-bold uppercase text-slate-400 truncate">
                             {cfg.name}
                           </div>
-                          <div className="font-black text-white">
-                            {qty.toFixed(1)} kg{' '}
-                            <span className="font-normal text-sky-300">({net.toFixed(1)})</span>
+                          <div className="font-black text-sky-300">
+                            Net: {net.toFixed(2)} kg
                           </div>
                           <div className="font-black text-emerald-300">${cost.toFixed(2)}</div>
                         </div>
@@ -1098,7 +1004,7 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-800/60">
                     <span className="text-[10px] text-slate-400">
-                      GROSS SCRAP: {inv.totalScrapQntyKg.toFixed(2)} kg · TOTAL COST: ${inv.totalCost.toFixed(2)}
+                      NET SALE: {inv.totalNetKg.toFixed(2)} kg · TOTAL COST: ${inv.totalCost.toFixed(2)}
                     </span>
                     <div className="flex items-center gap-2">
                       <button
@@ -1111,7 +1017,7 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
                         }`}
                       >
                         <ShieldCheck className="h-3.5 w-3.5" />
-                        <span>{inExcel ? 'Signatures / Status' : 'Sign & Confirm Payment'}</span>
+                        <span>{inExcel ? 'HOD Sign / Status' : 'HOD Confirm Payment'}</span>
                       </button>
                       <button
                         type="button"
@@ -1119,7 +1025,7 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
                         className="inline-flex items-center gap-1 rounded-lg bg-[#0F1E36] hover:bg-[#1b345c] border border-slate-700 px-3 py-1.5 text-[11px] font-bold text-white transition"
                       >
                         <Download className="h-3 w-3" />
-                        <span>PDF Invoice</span>
+                        <span>PDF Receipt</span>
                       </button>
                     </div>
                   </div>
@@ -1130,20 +1036,20 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
         </div>
       </div>
 
-      {/* Saved Invoice: Sign & Confirm Payment Modal */}
+      {/* Saved Receipt: Single Production HOD Signature & Confirm Payment Modal */}
       {confirmModalInv && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm overflow-y-auto">
-          <div className="w-full max-w-3xl rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl overflow-hidden my-6">
+          <div className="w-full max-w-xl rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl overflow-hidden my-6">
             <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4 bg-slate-950">
               <div>
                 <h3 className="text-sm sm:text-base font-black text-white flex items-center gap-2">
                   <ShieldCheck className="h-4 w-4 text-emerald-400" />
                   <span>
-                    Sign &amp; Confirm Payment — {confirmModalInv.invoiceNo}
+                    Production HOD Payment Confirmation — {confirmModalInv.receiptNo || confirmModalInv.invoiceNo}
                   </span>
                 </h3>
                 <p className="text-xs text-slate-400">
-                  All 3 signatures + Payment Confirmation (PAID) are required before this record enters Excel reports.
+                  Only the Production HOD signature is required inside the APK to confirm payment (PAID) and unlock into Excel.
                 </p>
               </div>
               <button
@@ -1156,22 +1062,17 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
             </div>
 
             <div className="p-5 space-y-4">
-              {/* Diesel-style clean summary */}
-              <div className="rounded-xl border border-slate-800 bg-slate-950 p-3.5 grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs tabular-nums">
+              <div className="rounded-xl border border-slate-800 bg-slate-950 p-3.5 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs tabular-nums">
                 <div>
-                  <div className="text-[10px] font-bold uppercase text-slate-400">Buyer</div>
+                  <div className="text-[10px] font-bold uppercase text-slate-400">Person Buying</div>
                   <div className="font-bold text-white truncate">{confirmModalInv.buyerName}</div>
                 </div>
                 <div>
-                  <div className="text-[10px] font-bold uppercase text-slate-400">TOTAL KG</div>
-                  <div className="font-black text-white">{Number(confirmModalInv.totalNetKg || 0).toFixed(2)} kg</div>
+                  <div className="text-[10px] font-bold uppercase text-slate-400">NET SALE (KG)</div>
+                  <div className="font-black text-sky-300">{Number(confirmModalInv.totalNetKg || 0).toFixed(2)} kg</div>
                 </div>
                 <div>
-                  <div className="text-[10px] font-bold uppercase text-slate-400">TOTAL COST</div>
-                  <div className="font-black text-sky-300">${Number(confirmModalInv.totalCost || 0).toFixed(2)}</div>
-                </div>
-                <div>
-                  <div className="text-[10px] font-bold uppercase text-emerald-300">INVOICE AMOUNT DUE</div>
+                  <div className="text-[10px] font-bold uppercase text-emerald-300">TOTAL COST</div>
                   <div className="font-black text-emerald-300">${Number(confirmModalInv.totalCost || 0).toFixed(2)}</div>
                 </div>
               </div>
@@ -1186,11 +1087,8 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
                     >
                       <div>
                         <div className="text-[10px] font-bold uppercase text-slate-400">{cfg.name}</div>
-                        <div className="font-black text-white">
-                          {Number(line?.qntyKg || 0).toFixed(2)} kg{' '}
-                          <span className="text-[10px] font-normal text-sky-300">
-                            (Net {Number(line?.totalKg || 0).toFixed(2)})
-                          </span>
+                        <div className="font-black text-sky-300">
+                          {Number(line?.totalKg || 0).toFixed(2)} kg
                         </div>
                       </div>
                       <div className="font-black text-emerald-300">
@@ -1201,118 +1099,49 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
                 })}
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                {/* Slot 1 */}
-                <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/80 p-3">
-                  <label className="block text-[11px] font-bold text-slate-200">
-                    1. Prepared / Issued By
-                  </label>
-                  <input
-                    type="text"
-                    value={modalSig1Name}
-                    onChange={(e) => setModalSig1Name(e.target.value)}
-                    placeholder="Officer Name"
-                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
-                  />
-                  {hasSig(modalSig1Data) ? (
-                    <div className="rounded-lg border border-emerald-500/40 bg-white p-2 flex items-center justify-between gap-2">
-                      <img src={modalSig1Data} alt="Prepared signature" className="h-12 object-contain" />
-                      <button
-                        type="button"
-                        onClick={() => { setModalSig1Data(''); setModalSig1At(''); }}
-                        className="text-[10px] font-bold text-rose-600 hover:underline"
-                      >
-                        Clear
-                      </button>
-                    </div>
-                  ) : (
+              {/* Single Production HOD Digital Signature Block */}
+              <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/80 p-3.5">
+                <label className="block text-[11px] font-bold text-slate-200">
+                  Production HOD Name &amp; Digital Signature
+                </label>
+                <input
+                  type="text"
+                  value={modalHodName}
+                  onChange={(e) => setModalHodName(e.target.value)}
+                  placeholder="Production HOD Name"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                />
+                {hasSig(modalHodData) ? (
+                  <div className="rounded-lg border border-emerald-500/40 bg-white p-2 flex items-center justify-between gap-2">
+                    <img src={modalHodData} alt="Production HOD signature" className="h-12 object-contain" />
                     <button
                       type="button"
-                      onClick={() => setModalSigSlot(1)}
-                      className="w-full rounded-lg border border-dashed border-emerald-500/50 bg-emerald-500/10 hover:bg-emerald-500/20 py-2.5 text-xs font-bold text-emerald-300 transition"
+                      onClick={() => { setModalHodData(''); setModalHodAt(''); }}
+                      className="text-[10px] font-bold text-rose-600 hover:underline"
                     >
-                      + Capture Signature 1
+                      Clear
                     </button>
-                  )}
-                </div>
-
-                {/* Slot 2 */}
-                <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/80 p-3">
-                  <label className="block text-[11px] font-bold text-slate-200">
-                    2. Approved By (HOD / Admin)
-                  </label>
-                  <input
-                    type="text"
-                    value={modalSig2Name}
-                    onChange={(e) => setModalSig2Name(e.target.value)}
-                    placeholder="Approver Name"
-                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
-                  />
-                  {hasSig(modalSig2Data) ? (
-                    <div className="rounded-lg border border-emerald-500/40 bg-white p-2 flex items-center justify-between gap-2">
-                      <img src={modalSig2Data} alt="Approved signature" className="h-12 object-contain" />
-                      <button
-                        type="button"
-                        onClick={() => { setModalSig2Data(''); setModalSig2At(''); }}
-                        className="text-[10px] font-bold text-rose-600 hover:underline"
-                      >
-                        Clear
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setModalSigSlot(2)}
-                      className="w-full rounded-lg border border-dashed border-emerald-500/50 bg-emerald-500/10 hover:bg-emerald-500/20 py-2.5 text-xs font-bold text-emerald-300 transition"
-                    >
-                      + Capture Signature 2
-                    </button>
-                  )}
-                </div>
-
-                {/* Slot 3 */}
-                <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/80 p-3">
-                  <label className="block text-[11px] font-bold text-slate-200">
-                    3. Received By (Buyer)
-                  </label>
-                  <input
-                    type="text"
-                    value={modalSig3Name}
-                    onChange={(e) => setModalSig3Name(e.target.value)}
-                    placeholder="Buyer / Collector Name"
-                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
-                  />
-                  {hasSig(modalSig3Data) ? (
-                    <div className="rounded-lg border border-emerald-500/40 bg-white p-2 flex items-center justify-between gap-2">
-                      <img src={modalSig3Data} alt="Buyer signature" className="h-12 object-contain" />
-                      <button
-                        type="button"
-                        onClick={() => { setModalSig3Data(''); setModalSig3At(''); }}
-                        className="text-[10px] font-bold text-rose-600 hover:underline"
-                      >
-                        Clear
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setModalSigSlot(3)}
-                      className="w-full rounded-lg border border-dashed border-emerald-500/50 bg-emerald-500/10 hover:bg-emerald-500/20 py-2.5 text-xs font-bold text-emerald-300 transition"
-                    >
-                      + Capture Signature 3
-                    </button>
-                  )}
-                </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setCapturingModalHodSig(true)}
+                    className="w-full rounded-lg border border-dashed border-emerald-500/50 bg-emerald-500/10 hover:bg-emerald-500/20 py-2.5 text-xs font-bold text-emerald-300 transition"
+                  >
+                    + Capture Production HOD Signature
+                  </button>
+                )}
               </div>
 
               <div className="rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
                 <span className="font-bold text-slate-300">
-                  Signature Gate: <span className={allModalSignaturesCaptured ? 'text-emerald-300' : 'text-amber-300'}>{modalSigCount}/3 Signed</span>
+                  HOD Gate:{' '}
+                  <span className={modalHodSigned ? 'text-emerald-300' : 'text-amber-300'}>
+                    {modalHodSigned ? 'Signed' : 'Pending'}
+                  </span>
                 </span>
                 <span className="text-[11px] text-slate-400">
-                  {allModalSignaturesCaptured
-                    ? 'All 3 signatures complete — click Confirm Payment (PAID) to enter this invoice into Excel.'
-                    : 'Capture all 3 signatures to enable Payment Confirmation (PAID -> Enter Excel).'}
+                  PDF includes 3 lines (Buyer, Production HOD, Accounts).
                 </span>
               </div>
 
@@ -1330,11 +1159,11 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
                   onClick={() => handleSaveModalUpdates('ISSUED')}
                   className="rounded-xl border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 px-4 py-2 text-xs font-bold text-amber-200 transition disabled:opacity-50"
                 >
-                  {confirmModalInv.status === 'PAID' ? 'Save & Hold as ISSUED' : 'Save Signatures (Keep ISSUED)'}
+                  {confirmModalInv.status === 'PAID' ? 'Save & Hold as ISSUED' : 'Save Draft (Keep ISSUED)'}
                 </button>
                 <button
                   type="button"
-                  disabled={savingConfirmModal || !allModalSignaturesCaptured}
+                  disabled={savingConfirmModal || !modalHodSigned}
                   onClick={() => handleSaveModalUpdates('PAID')}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 px-4 py-2 text-xs font-black text-white shadow transition"
                 >
@@ -1342,7 +1171,7 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
                   <span>
                     {savingConfirmModal
                       ? 'Confirming...'
-                      : 'Confirm Payment (PAID) & Unlock for Excel'}
+                      : 'HOD Confirm Payment (PAID)'}
                   </span>
                 </button>
               </div>
@@ -1351,75 +1180,34 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
         </div>
       )}
 
-      {/* Signature Capture Pad (Form or Saved Invoice Modal) */}
+      {/* Single Production HOD Signature Capture Pad (Form or Saved Receipt Modal) */}
       <DigitalSignaturePad
-        isOpen={activeSigSlot !== null || modalSigSlot !== null}
+        isOpen={capturingFormHodSig || capturingModalHodSig}
         onClose={() => {
-          setActiveSigSlot(null);
-          setModalSigSlot(null);
+          setCapturingFormHodSig(false);
+          setCapturingModalHodSig(false);
         }}
-        initialRole={(activeSigSlot ?? modalSigSlot) === 2 ? 'supervisor' : 'technician'}
-        initialName={
-          modalSigSlot !== null
-            ? modalSigSlot === 1
-              ? modalSig1Name
-              : modalSigSlot === 2
-              ? modalSig2Name
-              : modalSig3Name || confirmModalInv?.buyerName || ''
-            : activeSigSlot === 1
-            ? sig1Name
-            : activeSigSlot === 2
-            ? sig2Name
-            : sig3Name || buyerName
-        }
+        initialRole="supervisor"
+        initialName={capturingModalHodSig ? modalHodName : hodSigName}
         logTitle={
-          modalSigSlot !== null && confirmModalInv
-            ? modalSigSlot === 1
-              ? `Scrap Sales Invoice ${confirmModalInv.invoiceNo} — 1. Prepared / Issued By`
-              : modalSigSlot === 2
-              ? `Scrap Sales Invoice ${confirmModalInv.invoiceNo} — 2. Approved By`
-              : `Scrap Sales Invoice ${confirmModalInv.invoiceNo} — 3. Received By (Buyer)`
-            : activeSigSlot === 1
-            ? `Scrap Sales Invoice ${nextInvoiceNo} — 1. Prepared / Issued By`
-            : activeSigSlot === 2
-            ? `Scrap Sales Invoice ${nextInvoiceNo} — 2. Approved By`
-            : `Scrap Sales Invoice ${nextInvoiceNo} — 3. Received By (Buyer)`
+          capturingModalHodSig && confirmModalInv
+            ? `Scrap Sales Receipt ${confirmModalInv.receiptNo || confirmModalInv.invoiceNo} — Production HOD`
+            : `Scrap Sales Receipt ${nextReceiptNo} — Production HOD`
         }
         equipmentId="Recycling Scrap Sales"
         onSaveSignature={(data) => {
           const ts = new Date().toISOString();
-          if (modalSigSlot !== null) {
-            if (modalSigSlot === 1) {
-              setModalSig1Name(data.name);
-              setModalSig1Data(data.signature);
-              setModalSig1At(ts);
-            } else if (modalSigSlot === 2) {
-              setModalSig2Name(data.name);
-              setModalSig2Data(data.signature);
-              setModalSig2At(ts);
-            } else if (modalSigSlot === 3) {
-              setModalSig3Name(data.name);
-              setModalSig3Data(data.signature);
-              setModalSig3At(ts);
-            }
-            setModalSigSlot(null);
+          if (capturingModalHodSig) {
+            setModalHodName(data.name);
+            setModalHodData(data.signature);
+            setModalHodAt(ts);
+            setCapturingModalHodSig(false);
             return;
           }
-
-          if (activeSigSlot === 1) {
-            setSig1Name(data.name);
-            setSig1Data(data.signature);
-            setSig1At(ts);
-          } else if (activeSigSlot === 2) {
-            setSig2Name(data.name);
-            setSig2Data(data.signature);
-            setSig2At(ts);
-          } else if (activeSigSlot === 3) {
-            setSig3Name(data.name);
-            setSig3Data(data.signature);
-            setSig3At(ts);
-          }
-          setActiveSigSlot(null);
+          setHodSigName(data.name);
+          setHodSigData(data.signature);
+          setHodSigAt(ts);
+          setCapturingFormHodSig(false);
         }}
       />
     </div>

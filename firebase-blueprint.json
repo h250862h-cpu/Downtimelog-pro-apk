@@ -135,13 +135,17 @@
       "description": "Plant staff and operator credentials provisioned exclusively by Administrator",
       "type": "object",
       "properties": {
-        "email": { "type": "string", "maxLength": 150 },
-        "displayName": { "type": "string", "maxLength": 150 },
-        "role": { "type": "string", "maxLength": 50 },
-        "department": { "type": "string", "maxLength": 100 },
-        "createdBy": { "type": "string", "maxLength": 150 },
+        "uid": { "type": "string", "maxLength": 160, "pattern": "^[a-zA-Z0-9_.\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 160 },
+        "role": { "type": "string", "maxLength": 80 },
+        "department": { "type": "string", "maxLength": 120 },
+        "permissions": { "type": "object" },
+        "authMethod": { "type": "string", "enum": ["password", "google_only"] },
+        "revoked": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 160 },
         "createdAt": { "type": "string", "maxLength": 50 },
-        "status": { "type": "string", "maxLength": 30 }
+        "status": { "type": "string", "enum": ["active", "suspended"], "maxLength": 30 }
       },
       "required": ["email", "displayName", "role"]
     },
@@ -155,7 +159,8 @@
         "role": { "type": "string", "maxLength": 80 },
         "department": { "type": "string", "maxLength": 120 },
         "permissions": { "type": "object" },
-        "status": { "type": "string", "maxLength": 30 },
+        "authMethod": { "type": "string", "enum": ["password", "google_only"] },
+        "status": { "type": "string", "enum": ["active", "suspended"], "maxLength": 30 },
         "revoked": { "type": "boolean" },
         "createdBy": { "type": "string", "maxLength": 160 },
         "createdAt": { "type": "string", "maxLength": 50 },
@@ -466,16 +471,18 @@
     },
     "scrap_sales_invoice": {
       "title": "Recycling Scrap Sales Invoice",
-      "description": "3-category recycling scrap sales invoice (Colour Scrap, White Scrap, Empty Bags) with 50% net charge calculation and 3 signature slots",
+      "description": "3-category recycling scrap sales invoice (Colour Scrap, White Scrap, Empty Bags) with auto-generated receipt number, 50% net cost calculation, and Production HOD payment confirmation signature",
       "type": "object",
       "properties": {
         "invoiceNo": { "type": "string", "maxLength": 60 },
+        "receiptNo": { "type": "string", "maxLength": 60 },
         "date": { "type": "string", "maxLength": 20 },
         "buyerName": { "type": "string", "maxLength": 150 },
         "totalScrapQntyKg": { "type": "number" },
         "totalNetKg": { "type": "number" },
         "totalCost": { "type": "number" },
-        "status": { "type": "string", "maxLength": 20 },
+        "hodConfirmedByName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["ISSUED", "PAID"], "maxLength": 20 },
         "upd": { "type": "number" }
       },
       "required": ["invoiceNo", "date", "buyerName", "totalScrapQntyKg", "totalCost", "status"]
@@ -595,7 +602,7 @@
     },
     "/scrap_sales_invoices/{id}": {
       "schema": "scrap_sales_invoice",
-      "description": "Recycling scrap sales invoices with 3 signature blocks"
+      "description": "Recycling scrap sales invoices with auto-generated receipt numbers and Production HOD signature/payment confirmation"
     },
     "/tqm_capa_records/{id}": {
       "schema": "tqm_capa_record",

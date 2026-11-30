@@ -11,6 +11,7 @@ import {
   Lock,
   PenTool,
   Plus,
+  RefreshCw,
   Search,
   ShieldCheck,
   Upload,
@@ -18,8 +19,11 @@ import {
 import { r2, ymd } from '../services/downtimeCalc';
 import {
   computeMonthlyPlanProgress,
+  flushPendingProductionPlans,
   getBuiltInHistoricalDispatches,
   parseDispatchAndPlanningWorkbook,
+  pollProductionPlans,
+  pollUploadedBackgroundDispatches,
   replaceProductionPlanWithSignature,
   saveProductionPlanItem,
   saveUploadedBackgroundDispatchesBatch,
@@ -181,12 +185,32 @@ export const ProductionPlanningView: React.FC<ProductionPlanningViewProps> = ({
 }) => {
   const defaultMonth = useMemo(() => {
     const curMonth = ymd(new Date()).slice(0, 7);
-    if (monthlyPlans.some((p) => p.month === curMonth)) return curMonth;
-    if (monthlyPlans.length > 0) return monthlyPlans[0].month;
-    return '2026-11';
+    const active = monthlyPlans.filter((p) => !p.superseded);
+    if (active.some((p) => p.month === curMonth)) return curMonth;
+    if (active.length > 0) {
+      const sortedMonths = Array.from(new Set(active.map((p) => p.month).filter(Boolean)))
+        .sort()
+        .reverse();
+      if (sortedMonths.length > 0) return sortedMonths[0];
+    }
+    return curMonth || '2026-11';
   }, [monthlyPlans]);
 
   const [selectedMonth, setSelectedMonth] = useState<string>(defaultMonth);
+  const hasManualMonthSelectRef = useRef(false);
+  const [refreshingCloud, setRefreshingCloud] = useState(false);
+
+  // When Firestore pushes plans after mount on a secondary device, auto-switch to the active synced month if current selection is empty
+  useEffect(() => {
+    if (hasManualMonthSelectRef.current) return;
+    const hasPlansForSelected = monthlyPlans.some(
+      (p) => p.month === selectedMonth && !p.superseded
+    );
+    if (!hasPlansForSelected && defaultMonth && defaultMonth !== selectedMonth) {
+      setSelectedMonth(defaultMonth);
+    }
+  }, [monthlyPlans, defaultMonth, selectedMonth]);
+
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'OPEN' | 'CLOSED'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [uploadBanner, setUploadBanner] = useState<{ text: string; isError?: boolean } | null>(null);
@@ -213,13 +237,45 @@ export const ProductionPlanningView: React.FC<ProductionPlanningViewProps> = ({
 
   const builtInArchiveCount = useMemo(() => getBuiltInHistoricalDispatches().length, []);
 
+  const monthCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    monthlyPlans.forEach((p) => {
+      if (p.month && !p.superseded) {
+        counts[p.month] = (counts[p.month] || 0) + 1;
+      }
+    });
+    return counts;
+  }, [monthlyPlans]);
+
   const availableMonths = useMemo(() => {
     const set = new Set<string>(['2026-11', ymd(new Date()).slice(0, 7)]);
     monthlyPlans.forEach((p) => {
-      if (p.month) set.add(p.month);
+      if (p.month && !p.superseded) set.add(p.month);
     });
     return Array.from(set).sort().reverse();
   }, [monthlyPlans]);
+
+  const handleRefreshOnlinePlans = async () => {
+    setRefreshingCloud(true);
+    try {
+      await flushPendingProductionPlans().catch(() => 0);
+      const [plans, hist] = await Promise.all([
+        pollProductionPlans(),
+        pollUploadedBackgroundDispatches(),
+      ]);
+      setUploadBanner({
+        text: `Synced online from cloud: ${plans.length} active plan item(s) and ${hist.length} attached dispatch history row(s).`,
+        isError: false,
+      });
+    } catch (err: any) {
+      setUploadBanner({
+        text: err?.message || 'Could not refresh plans from cloud.',
+        isError: true,
+      });
+    } finally {
+      setRefreshingCloud(false);
+    }
+  };
 
   // Month-strict planning progress (tracks ONLY dispatches dated in selectedMonth YYYY-MM)
   const planRows = useMemo(
@@ -235,7 +291,7 @@ export const ProductionPlanningView: React.FC<ProductionPlanningViewProps> = ({
       signedAt: signedRow.signedAt || signedRow.updatedAt,
       batchId: signedRow.batchId || 'LOCKED',
       sourceFile: signedRow.sourceFile,
-      hasSignature: Boolean(signedRow.adminSignature),
+      hasSignature: planRows.some((r) => Boolean(r.adminSignature || r.signedBy)),
     };
   }, [planRows]);
 
@@ -464,10 +520,23 @@ export const ProductionPlanningView: React.FC<ProductionPlanningViewProps> = ({
               <input
                 type="month"
                 value={selectedMonth}
-                onChange={(e) => setSelectedMonth(e.target.value)}
+                onChange={(e) => {
+                  hasManualMonthSelectRef.current = true;
+                  setSelectedMonth(e.target.value);
+                }}
                 className="bg-transparent text-xs font-black text-white focus:outline-none"
               />
             </div>
+
+            <button
+              type="button"
+              disabled={refreshingCloud}
+              onClick={handleRefreshOnlinePlans}
+              className="flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 hover:bg-emerald-500/25 px-3 py-2 text-xs font-bold text-emerald-300 transition disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshingCloud ? 'animate-spin' : ''}`} />
+              <span>{refreshingCloud ? 'Syncing...' : 'Refresh Online Plans'}</span>
+            </button>
 
             {isAdmin && (
               <button
@@ -490,14 +559,17 @@ export const ProductionPlanningView: React.FC<ProductionPlanningViewProps> = ({
               <button
                 key={m}
                 type="button"
-                onClick={() => setSelectedMonth(m)}
+                onClick={() => {
+                  hasManualMonthSelectRef.current = true;
+                  setSelectedMonth(m);
+                }}
                 className={`rounded-lg border px-2.5 py-1 font-bold transition ${
                   selectedMonth === m
                     ? 'border-sky-400 bg-sky-500/20 text-sky-200'
                     : 'border-slate-700 bg-slate-950 text-slate-300 hover:bg-slate-800'
                 }`}
               >
-                {m}
+                {m}{monthCounts[m] ? ` (${monthCounts[m]})` : ''}
               </button>
             ))}
           </div>

@@ -333,6 +333,7 @@ export function subscribeQualityTrials(
 
   attach();
 
+  let lastResumeAt = 0;
   const handleOnline = () => {
     if (cancelled) return;
     flushPendingQualityTrials().catch(() => {});
@@ -343,8 +344,20 @@ export function subscribeQualityTrials(
       .catch(() => {});
     attach();
   };
+  const handleResume = () => {
+    if (cancelled) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    const now = Date.now();
+    if (now - lastResumeAt < 1500) return;
+    lastResumeAt = now;
+    handleOnline();
+  };
   if (typeof window !== 'undefined') {
     window.addEventListener('online', handleOnline);
+    window.addEventListener('focus', handleResume);
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleResume);
   }
 
   pollTimer = setInterval(() => {
@@ -364,6 +377,10 @@ export function subscribeQualityTrials(
     if (pollTimer) clearInterval(pollTimer);
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', handleOnline);
+      window.removeEventListener('focus', handleResume);
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', handleResume);
     }
     unsub();
   };

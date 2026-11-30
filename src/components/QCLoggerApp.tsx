@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -7,6 +7,7 @@ import {
   ClipboardCheck,
   Cloud,
   CloudOff,
+  Database,
   Download,
   FileSpreadsheet,
   Filter,
@@ -21,7 +22,10 @@ import {
 } from 'lucide-react';
 import {
   flushPendingQCLogs,
+  getQcInspectionHistorySummary,
+  pollQCLogs,
   saveLocalQCLogs,
+  syncQCLogsBatchToFirebase,
   syncQCLogToFirebase,
 } from '../services/attendanceStore';
 import { generateQcLogsExcelWorkbook } from '../services/attendanceParser';
@@ -55,20 +59,36 @@ export const QCLoggerApp: React.FC<QCLoggerAppProps> = ({
   const [isFlushingSync, setIsFlushingSync] = useState(false);
 
   const pendingCount = logs.filter((l) => l.synced === false).length;
+  const qcHistoryMeta = useMemo(() => getQcInspectionHistorySummary(logs), [logs]);
 
   const handleFlushSync = async () => {
     setIsFlushingSync(true);
-    const res = await flushPendingQCLogs();
-    setIsFlushingSync(false);
-    if (res.failed === 0) {
-      showToast(`All ${res.success} pending records synced to Firebase!`);
-    } else {
-      showToast(`Synced ${res.success} records. ${res.failed} waiting for connection.`);
+    try {
+      const res = await flushPendingQCLogs();
+      const fresh = await pollQCLogs();
+      onUpdateLogs(fresh);
+      if (res.failed === 0) {
+        showToast(
+          res.success > 0
+            ? `Synced ${res.success} pending records & refreshed ${fresh.length} cloud logs!`
+            : `Synced online — ${fresh.length} QC logs up to date.`
+        );
+      } else {
+        showToast(`Synced ${res.success} records. ${res.failed} waiting for connection.`);
+      }
+    } finally {
+      setIsFlushingSync(false);
     }
   };
 
   // Manual Form State
-  const [date, setDate] = useState<string>(ymd(new Date()));
+  const dateTouchedRef = useRef(false);
+  const [date, setDate] = useState<string>(() => qcHistoryMeta.nextContinuationDate || ymd(new Date()));
+  useEffect(() => {
+    if (!dateTouchedRef.current && qcHistoryMeta.nextContinuationDate) {
+      setDate(qcHistoryMeta.nextContinuationDate);
+    }
+  }, [qcHistoryMeta.nextContinuationDate]);
   const [shift, setShift] = useState<'Day' | 'Night' | 'Unknown'>('Day');
   const [machineOrLine, setMachineOrLine] = useState<string>(machines[0] || 'Extrusion Machine 1');
   const [product, setProduct] = useState<string>('');
@@ -214,17 +234,15 @@ Status: Hold`;
     saveLocalQCLogs(updated);
     onUpdateLogs(updated);
 
-    let syncedOk = 0;
-    for (const r of parsedRecords) {
-      const ok = await syncQCLogToFirebase(r);
-      if (ok) syncedOk++;
-    }
+    const batchRes = await syncQCLogsBatchToFirebase(parsedRecords);
 
     setInputText('');
-    if (syncedOk === parsedRecords.length) {
-      showToast(`Parsed and synced ${parsedRecords.length} QC inspections to Firebase!`);
+    if (batchRes.cloudSynced === parsedRecords.length) {
+      showToast(`Parsed and synced ${parsedRecords.length} QC inspections online!`);
     } else {
-      showToast(`Logged ${parsedRecords.length} records. ${parsedRecords.length - syncedOk} queued in Pending Sync.`);
+      showToast(
+        `Logged ${parsedRecords.length} records (${batchRes.cloudSynced} synced, ${parsedRecords.length - batchRes.cloudSynced} queued).`
+      );
     }
     setActiveTab('history');
   };
@@ -340,7 +358,12 @@ Status: Hold`;
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Pending Sync Queue Badge */}
+          <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-3 py-1 text-xs font-semibold text-emerald-300 flex items-center gap-1.5">
+            <Database className="h-3.5 w-3.5" />
+            <span>{qcHistoryMeta.totalLogs.toLocaleString()} QC Logs in Background</span>
+          </span>
+
+          {/* Pending Sync Queue Badge or Sync Online */}
           {pendingCount > 0 ? (
             <button
               onClick={handleFlushSync}
@@ -353,10 +376,14 @@ Status: Hold`;
               <span className="text-[10px] underline ml-0.5 font-bold">Upload</span>
             </button>
           ) : (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 px-3 py-1 text-xs font-semibold text-emerald-400">
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              <span>Synced with Firebase</span>
-            </span>
+            <button
+              onClick={handleFlushSync}
+              disabled={isFlushingSync}
+              className="inline-flex items-center gap-1.5 rounded-full bg-sky-500/10 border border-sky-500/30 hover:bg-sky-500/20 px-3 py-1 text-xs font-semibold text-sky-300 transition"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${isFlushingSync ? 'animate-spin' : ''}`} />
+              <span>{isFlushingSync ? 'Syncing...' : 'Sync Online'}</span>
+            </button>
           )}
 
           <div className="flex items-center gap-1 rounded-xl bg-slate-900 border border-slate-800 p-1 text-xs font-semibold">
@@ -368,24 +395,56 @@ Status: Hold`;
             >
               WhatsApp Paste
             </button>
-          <button
-            onClick={() => setActiveTab('manual')}
-            className={`px-3 py-1 rounded-lg transition ${
-              activeTab === 'manual' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            Manual Inspection
-          </button>
-          <button
-            onClick={() => setActiveTab('history')}
-            className={`px-3 py-1 rounded-lg transition ${
-              activeTab === 'history' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            History ({logs.length})
-          </button>
+            <button
+              onClick={() => setActiveTab('manual')}
+              className={`px-3 py-1 rounded-lg transition ${
+                activeTab === 'manual' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Manual Inspection
+            </button>
+            <button
+              onClick={() => setActiveTab('history')}
+              className={`px-3 py-1 rounded-lg transition ${
+                activeTab === 'history' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              History ({logs.length})
+            </button>
           </div>
         </div>
+      </div>
+
+      {/* Last Logged & Continuation Status Strip (Attendance-Logger Parity) */}
+      <div className="rounded-2xl border border-emerald-500/30 bg-slate-900/90 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+        <div className="flex items-start sm:items-center gap-2.5 text-slate-200">
+          <Calendar className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5 sm:mt-0" />
+          <div>
+            <span className="font-bold text-white">Last Logged Date:</span>{' '}
+            <span className="text-emerald-300 font-semibold">
+              {qcHistoryMeta.latestDate
+                ? `${qcHistoryMeta.latestDate} (${qcHistoryMeta.latestShift} Shift)`
+                : 'No QC inspections yet'}
+            </span>
+            {qcHistoryMeta.earliestDate && (
+              <span className="text-slate-400">
+                {' '}• Range: {qcHistoryMeta.earliestDate} – {qcHistoryMeta.latestDate}
+              </span>
+            )}
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            dateTouchedRef.current = false;
+            setDate(qcHistoryMeta.nextContinuationDate);
+            setActiveTab('manual');
+            showToast(`Start date set to ${qcHistoryMeta.nextContinuationDate}`);
+          }}
+          className="rounded-xl bg-emerald-500/15 border border-emerald-500/30 hover:bg-emerald-500/25 px-3 py-1 text-[11px] font-bold text-emerald-300 shrink-0 transition"
+        >
+          When to Start: {qcHistoryMeta.nextContinuationDate}
+        </button>
       </div>
 
       {/* Toast Notification */}
@@ -460,12 +519,27 @@ Status: Hold`;
 
           <form onSubmit={handleManualSave} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
             <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">Date</label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-semibold text-slate-300">Date</label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    dateTouchedRef.current = false;
+                    setDate(qcHistoryMeta.nextContinuationDate);
+                  }}
+                  className="text-[10px] font-bold text-emerald-400 hover:underline"
+                >
+                  Continue ({qcHistoryMeta.nextContinuationDate})
+                </button>
+              </div>
               <input
                 type="date"
                 required
                 value={date}
-                onChange={(e) => setDate(e.target.value)}
+                onChange={(e) => {
+                  dateTouchedRef.current = true;
+                  setDate(e.target.value);
+                }}
                 className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs sm:text-sm text-slate-100 focus:border-emerald-500 focus:outline-none"
               />
             </div>

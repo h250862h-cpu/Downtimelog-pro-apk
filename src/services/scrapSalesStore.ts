@@ -86,33 +86,36 @@ function hasValidSignatureData(sig?: string): boolean {
   return typeof sig === 'string' && sig.trim().length > 10;
 }
 
+export function hasHodScrapSalesSignature(
+  inv?: Pick<ScrapSalesInvoice, 'signatures'> | null
+): boolean {
+  if (!inv?.signatures) return false;
+  return hasValidSignatureData(inv.signatures.approvedBy?.signature);
+}
+
 export function getScrapSalesSignatureCount(
   inv?: Pick<ScrapSalesInvoice, 'signatures'> | null
 ): number {
   if (!inv?.signatures) return 0;
-  let count = 0;
-  if (hasValidSignatureData(inv.signatures.preparedBy?.signature)) count += 1;
-  if (hasValidSignatureData(inv.signatures.approvedBy?.signature)) count += 1;
-  if (hasValidSignatureData(inv.signatures.buyer?.signature)) count += 1;
-  return count;
+  return hasHodScrapSalesSignature(inv) ? 1 : 0;
 }
 
 export function hasAllScrapSalesSignatures(
   inv?: Pick<ScrapSalesInvoice, 'signatures'> | null
 ): boolean {
-  return getScrapSalesSignatureCount(inv) === 3;
+  return hasHodScrapSalesSignature(inv);
 }
 
 /**
- * Only invoices that have BOTH confirmed payment (status === 'PAID')
- * AND all 3 verified digital signatures (Prepared By, Approved By, Buyer)
+ * Only receipts that have BOTH confirmed payment (status === 'PAID')
+ * AND the verified Production HOD digital signature
  * are allowed to enter Excel ledgers & TQM revenue/COPQ calculations.
  */
 export function isScrapSaleConfirmedForExcel(
   inv?: ScrapSalesInvoice | null
 ): boolean {
   if (!inv) return false;
-  return inv.status === 'PAID' && hasAllScrapSalesSignatures(inv);
+  return inv.status === 'PAID' && hasHodScrapSalesSignature(inv);
 }
 
 function readLocalInvoices(): ScrapSalesInvoice[] {
@@ -244,27 +247,49 @@ export function getLocalScrapSalesInvoices(): ScrapSalesInvoice[] {
   return readLocalInvoices();
 }
 
-export function generateNextScrapInvoiceNo(existing: ScrapSalesInvoice[], dateStr: string): string {
+export function generateNextScrapReceiptNo(existing: ScrapSalesInvoice[], dateStr: string): string {
   const compactDate = (dateStr || ymd(new Date())).replace(/-/g, '');
-  const prefix = `INV-SCR-${compactDate}-`;
-  const countForDay = existing.filter((i) => (i.invoiceNo || '').startsWith(prefix)).length;
-  return `${prefix}${String(countForDay + 1).padStart(3, '0')}`;
+  const prefix = `REC-SCR-${compactDate}-`;
+  let maxSeq = 0;
+  existing.forEach((i) => {
+    const ref = (i.receiptNo || i.invoiceNo || '').trim();
+    if (ref.startsWith(prefix)) {
+      const seq = Number(ref.slice(prefix.length));
+      if (Number.isFinite(seq) && seq > maxSeq) maxSeq = seq;
+    }
+  });
+  const legacyCount = existing.filter((i) =>
+    (i.invoiceNo || '').startsWith(`INV-SCR-${compactDate}-`)
+  ).length;
+  return `${prefix}${String(Math.max(maxSeq, legacyCount) + 1).padStart(3, '0')}`;
+}
+
+export function generateNextScrapInvoiceNo(existing: ScrapSalesInvoice[], dateStr: string): string {
+  return generateNextScrapReceiptNo(existing, dateStr);
 }
 
 export async function saveScrapSalesInvoiceToFirebase(
   invoice: ScrapSalesInvoice,
   options?: { preserveUpd?: boolean }
 ): Promise<{ ok: boolean; error?: string }> {
-  const safeInvoiceNo = (invoice.invoiceNo || `INV-SCR-${Date.now()}`).trim().slice(0, 60);
   const safeDate = (invoice.date || ymd(new Date())).trim().slice(0, 20);
+  const rawRef = (
+    invoice.receiptNo ||
+    invoice.invoiceNo ||
+    generateNextScrapReceiptNo(readLocalInvoices(), safeDate)
+  )
+    .trim()
+    .slice(0, 60);
+  const safeReceiptNo = rawRef.length >= 3 ? rawRef : `REC-SCR-${Date.now()}`;
   const safeBuyerName = (invoice.buyerName || 'CASH / WALK-IN BUYER').trim().slice(0, 150) || 'CASH / WALK-IN BUYER';
-  const allSigned = hasAllScrapSalesSignatures(invoice);
+  const hodSigned = hasHodScrapSalesSignature(invoice);
   const enforcedStatus: 'ISSUED' | 'PAID' =
-    invoice.status === 'PAID' && allSigned ? 'PAID' : 'ISSUED';
+    invoice.status === 'PAID' && hodSigned ? 'PAID' : 'ISSUED';
 
   const updated: ScrapSalesInvoice = {
     ...invoice,
-    invoiceNo: safeInvoiceNo.length >= 3 ? safeInvoiceNo : `INV-${safeInvoiceNo}`,
+    receiptNo: safeReceiptNo,
+    invoiceNo: safeReceiptNo,
     date: safeDate,
     buyerName: safeBuyerName,
     totalScrapQntyKg: Math.max(0, Number(invoice.totalScrapQntyKg) || 0),
@@ -393,7 +418,12 @@ export function subscribeScrapSalesInvoices(
   });
 
   const start = async () => {
-    if (!(await canAccessFirestorePath(SCRAP_SALES_COLLECTION, false))) return;
+    await ensureFirebaseAuth().catch(() => false);
+    if (cancelled) return;
+    if (!(await canAccessFirestorePath(SCRAP_SALES_COLLECTION, false))) {
+      scheduleRetry();
+      return;
+    }
     if (cancelled) return;
     try {
       if (unsub) {
@@ -408,7 +438,12 @@ export function subscribeScrapSalesInvoices(
           const remote: ScrapSalesInvoice[] = [];
           snap.forEach((d) => {
             const raw = d.data() as ScrapSalesInvoice;
-            remote.push({ ...raw, id: d.id, sy: raw.sy || raw.upd || 1 });
+            remote.push({
+              ...raw,
+              receiptNo: raw.receiptNo || raw.invoiceNo,
+              id: d.id,
+              sy: raw.sy || raw.upd || 1,
+            });
           });
           const local = readLocalInvoices();
           const mergedRaw = mergeInvoices(local, remote);
@@ -443,8 +478,14 @@ export function subscribeScrapSalesInvoices(
     pollScrapSalesInvoices().then((res) => !cancelled && onUpdate(res));
     start();
   };
+  const handleFocusOrVisibility = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    handleOnline();
+  };
   if (typeof window !== 'undefined') {
     window.addEventListener('online', handleOnline);
+    window.addEventListener('focus', handleFocusOrVisibility);
+    document.addEventListener('visibilitychange', handleFocusOrVisibility);
   }
 
   pollTimer = setInterval(() => {
@@ -460,6 +501,8 @@ export function subscribeScrapSalesInvoices(
     if (pollTimer) clearInterval(pollTimer);
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', handleOnline);
+      window.removeEventListener('focus', handleFocusOrVisibility);
+      document.removeEventListener('visibilitychange', handleFocusOrVisibility);
     }
     if (unsub) unsub();
   };
@@ -473,39 +516,32 @@ export function buildScrapSalesExcelWorkbook(
   const wb = XLSX.utils.book_new();
 
   const summaryRows: any[][] = [
-    ['LG PLAST — RECYCLING SCRAP SALES & INVOICE LEDGER (CONFIRMED PAID + 3 SIGNATURES ONLY)'],
+    ['LG PLAST — RECYCLING SCRAP SALES & RECEIPT LEDGER (HOD SIGNED + PAID ONLY)'],
     ['LG PLAST — Affordable / Durable / Complete'],
     [
       'Generated At:',
       new Date().toLocaleString(),
-      'Confirmed Invoices in Excel:',
+      'Confirmed Receipts in Excel:',
       confirmedInvoices.length,
       'Gate Rule:',
-      'Only PAID + All 3 Signatures Verified',
+      'Only PAID + Production HOD Digital Signature Verified',
     ],
     [],
     [
-      'Invoice No',
+      'Receipt No',
       'Date',
       'Buyer / Customer',
       'Buyer Phone',
       'Vehicle Reg',
-      'Colour Scrap Qnty/Kg',
-      'Colour Total Kg',
+      'Colour Net Sale (kg)',
       'Colour Cost ($)',
-      'White Scrap Qnty/Kg',
-      'White Total Kg',
+      'White Net Sale (kg)',
       'White Cost ($)',
-      'Empty Bags Qnty/Kg',
-      'Empty Bags Total Kg',
+      'Empty Bags Net Sale (kg)',
       'Empty Bags Cost ($)',
-      'Total Scrap Qnty/Kg',
-      'Total Net Kg (50%)',
+      'TOTAL NET SALE (kg)',
       'TOTAL COST ($)',
-      'Prepared By',
-      '1. Prepared Signed',
-      '2. Approved Signed',
-      '3. Buyer Signed',
+      'Production HOD Signed',
       'Payment Confirmed By',
       'Payment Confirmed At',
       'Status',
@@ -518,30 +554,23 @@ export function buildScrapSalesExcelWorkbook(
     const wht = items.find((i) => i.key === 'white_scrap');
     const bag = items.find((i) => i.key === 'empty_bags');
     summaryRows.push([
-      inv.invoiceNo,
+      inv.receiptNo || inv.invoiceNo,
       inv.date,
       inv.buyerName,
       inv.buyerPhone || '',
       inv.vehicleReg || '',
-      col?.qntyKg || 0,
       col?.totalKg || 0,
       col?.totalCost || 0,
-      wht?.qntyKg || 0,
       wht?.totalKg || 0,
       wht?.totalCost || 0,
-      bag?.qntyKg || 0,
       bag?.totalKg || 0,
       bag?.totalCost || 0,
-      inv.totalScrapQntyKg,
       inv.totalNetKg,
       inv.totalCost,
-      inv.preparedByName,
-      inv.signatures?.preparedBy?.name || inv.preparedByName || 'Signed',
-      inv.signatures?.approvedBy?.name || 'Signed',
-      inv.signatures?.buyer?.name || inv.buyerName || 'Signed',
-      inv.paidConfirmedBy || inv.preparedByName || 'Confirmed',
+      inv.signatures?.approvedBy?.name || inv.paidConfirmedBy || 'Production HOD',
+      inv.paidConfirmedBy || inv.signatures?.approvedBy?.name || 'Confirmed',
       inv.paidConfirmedAt ? inv.paidConfirmedAt.slice(0, 16).replace('T', ' ') : inv.date,
-      'PAID (3/3 SIGNED)',
+      'PAID (HOD SIGNED)',
     ]);
   });
 
@@ -552,27 +581,20 @@ export function buildScrapSalesExcelWorkbook(
     { wch: 24 },
     { wch: 16 },
     { wch: 14 },
-    { wch: 16 },
+    { wch: 18 },
     { wch: 14 },
-    { wch: 14 },
-    { wch: 16 },
-    { wch: 14 },
-    { wch: 14 },
-    { wch: 16 },
-    { wch: 16 },
-    { wch: 14 },
-    { wch: 16 },
-    { wch: 16 },
+    { wch: 18 },
     { wch: 14 },
     { wch: 20 },
+    { wch: 16 },
     { wch: 18 },
-    { wch: 18 },
-    { wch: 18 },
+    { wch: 14 },
+    { wch: 22 },
     { wch: 20 },
     { wch: 18 },
     { wch: 18 },
   ];
-  XLSX.utils.book_append_sheet(wb, ws, 'Scrap_Sales_Invoices');
+  XLSX.utils.book_append_sheet(wb, ws, 'Scrap_Sales_Receipts');
   return {
     wb,
     filename: `LGPLAST_Recycling_Scrap_Sales_${dateLabel || ymd(new Date())}.xlsx`,

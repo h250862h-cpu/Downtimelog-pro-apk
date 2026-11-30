@@ -108,7 +108,6 @@ import {
   getLocalPlantUsers,
   hasPlantUsersServerLoaded,
   isCreatedPlantAccountEmail,
-  logoutUser,
   PRIMARY_ADMIN_EMAIL,
   probeFirestoreCloudHealth,
   reconnectFirestoreNetwork,
@@ -118,6 +117,7 @@ import {
   subscribeCloudSyncBus,
   subscribePlantUsers,
   subscribePlantUsersServerLoaded,
+  testConnection,
   withTimeout,
 } from './firebase';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
@@ -199,6 +199,7 @@ import {
 import {
   CloudSyncDiagnosticsResult,
   flushAllPendingOutboxesFast,
+  flushOutboxesAndLogout,
   getUnifiedPendingQueueBreakdown,
   repairAllPendingSyncQueues,
   runFullCloudSyncNow,
@@ -434,7 +435,7 @@ export default function App() {
   const [pushClockTick, setPushClockTick] = useState<number>(() => Date.now());
   const [pushTestStatus, setPushTestStatus] = useState<string | null>(null);
 
-  // Formal Display Background Theme Selector (Default: Formal White; changeable via dropdown only)
+  // Formal Display Background Theme Selector (Default: Formal White; changeable via dropdown)
   const DISPLAY_THEMES = [
     {
       id: 'white',
@@ -453,8 +454,22 @@ export default function App() {
     {
       id: 'pearl',
       label: 'Executive Pearl',
-      swatchClass: 'bg-slate-100 border-slate-300',
-      bgClass: 'bg-[#F1F5F9] text-slate-900',
+      swatchClass: 'bg-slate-200 border-slate-300',
+      bgClass: 'bg-[#E2E8F0] text-slate-900',
+      isDarkCanvas: false,
+    },
+    {
+      id: 'formal_slate',
+      label: 'Formal Slate',
+      swatchClass: 'bg-[#D8E1EC] border-slate-400',
+      bgClass: 'bg-[#D8E1EC] text-slate-900',
+      isDarkCanvas: false,
+    },
+    {
+      id: 'steel_slate',
+      label: 'Steel Slate',
+      swatchClass: 'bg-[#CBD5E1] border-slate-400',
+      bgClass: 'bg-[#CBD5E1] text-slate-900',
       isDarkCanvas: false,
     },
     {
@@ -482,7 +497,9 @@ export default function App() {
 
   const [displayTheme, setDisplayTheme] = useState<string>(() => {
     try {
-      const saved = localStorage.getItem('lgplast_display_theme');
+      const saved =
+        localStorage.getItem('lgplast_display_theme') ||
+        localStorage.getItem('lgplast_display_theme_v2');
       if (saved && DISPLAY_THEMES.some((t) => t.id === saved)) return saved;
     } catch {}
     return 'white';
@@ -611,10 +628,32 @@ export default function App() {
     };
   }, []);
 
-  // 2. Real-time Firestore Subscriptions (Entries, Machinery, Plant Users RBAC, Dispatch)
+  // 2. Real-time Firestore Subscriptions (Users Clearance separated so suspension locks operational streams immediately)
   const isUserSignedIn = Boolean(user);
+  const isSuspendedNow = Boolean(
+    user?.email &&
+      user.email.trim().toLowerCase() !== PRIMARY_ADMIN_EMAIL.toLowerCase() &&
+      plantUsers.some(
+        (u) =>
+          u.email.trim().toLowerCase() === user.email!.trim().toLowerCase() &&
+          (u.status === 'suspended' || u.revoked)
+      )
+  );
+
   useEffect(() => {
     if (!isUserSignedIn || !firebaseReady) return;
+    const unsubUsers = subscribePlantUsers((usersList) => {
+      setPlantUsers(usersList);
+    });
+    return () => {
+      unsubUsers();
+    };
+  }, [isUserSignedIn, firebaseReady, user?.uid, user?.email]);
+
+  useEffect(() => {
+    if (!isUserSignedIn || !firebaseReady || isSuspendedNow) return;
+
+    testConnection().catch(() => {});
 
     const unsubEntries = subscribeFirebaseEntries(
       (newEntries) => {
@@ -630,10 +669,6 @@ export default function App() {
 
     const unsubMachinery = subscribeMachineryConfig((newMachines) => {
       setMachines(newMachines);
-    });
-
-    const unsubUsers = subscribePlantUsers((usersList) => {
-      setPlantUsers(usersList);
     });
 
     const unsubDispatch = subscribeDispatchEntries((dispatches) => {
@@ -702,8 +737,14 @@ export default function App() {
       setTqmCapas(rows);
     });
 
+    let tickCount = 0;
     const pendingTimer = setInterval(() => {
-      setPendingSyncCount(getUnifiedPendingQueueBreakdown().totalPending);
+      const pendingTotal = getUnifiedPendingQueueBreakdown().totalPending;
+      setPendingSyncCount(pendingTotal);
+      tickCount++;
+      if (pendingTotal > 0 && tickCount % 4 === 0 && typeof navigator !== 'undefined' && navigator.onLine !== false) {
+        void runLightweightHeartbeat();
+      }
       const err = getLastSyncError();
       if (!err) {
         setSyncStatus((prev) => (prev === 'error' ? 'synced' : prev));
@@ -829,8 +870,8 @@ export default function App() {
       .then((out) => setPendingSyncCount(out.pendingAfter.totalPending))
       .catch(() => {});
     const initialPullTimer = setTimeout(() => {
-      void runFullReconciliation(false);
-    }, 1500);
+      void runFullReconciliation(true);
+    }, 1000);
 
     // Refresh pending badge instantaneously when any store saves or clears items (onSnapshot handles live push)
     const unsubSyncBus = subscribeCloudSyncBus(() => {
@@ -874,7 +915,6 @@ export default function App() {
     return () => {
       unsubEntries();
       unsubMachinery();
-      unsubUsers();
       unsubDispatch();
       unsubAttendance();
       unsubQcLogs();
@@ -905,7 +945,7 @@ export default function App() {
       window.removeEventListener('focus', handleVisibilityOrFocus);
       window.removeEventListener('pagehide', handlePageHide);
     };
-  }, [isUserSignedIn, firebaseReady]);
+  }, [isUserSignedIn, firebaseReady, isSuspendedNow, user?.uid, user?.email]);
 
   // Screen Wake Lock Manager (Keeps shop-floor tablets/phones awake & live when toggled)
   useEffect(() => {
@@ -1077,6 +1117,7 @@ export default function App() {
   useEffect(() => {
     if (!user?.email) return;
     if (isSuspendedAccount) {
+      setActiveSessionUser(null);
       updateAppBadgeCount(0);
       return;
     }
@@ -1518,8 +1559,10 @@ export default function App() {
 
   const handleLogout = async () => {
     updateAppBadgeCount(0);
-    await logoutUser();
+    await flushOutboxesAndLogout();
     setUser(null);
+    setPlantUsers([]);
+    setPlantUsersServerReady(false);
   };
 
   const handleManualSyncNow = async () => {
@@ -2178,7 +2221,7 @@ export default function App() {
           title="LG PLAST Workspace Divider"
         />
 
-        {/* RIGHT WIDER DISPLAY INTERFACE (Formal White/Cream Default + Polymer Structure Watermark) */}
+        {/* RIGHT WIDER DISPLAY INTERFACE (Formal Slate Default + Polymer Structure Watermark) */}
         <main
           className={`relative flex-1 min-w-0 px-3 py-4 sm:px-6 overflow-y-auto transition-colors duration-300 ${activeDisplayTheme.bgClass}`}
         >
@@ -2194,14 +2237,14 @@ export default function App() {
               className={`h-full w-full object-cover transition-opacity duration-300 ${
                 activeDisplayTheme.isDarkCanvas
                   ? 'opacity-[0.09] invert'
-                  : 'opacity-[0.11] mix-blend-multiply'
+                  : 'opacity-[0.12] mix-blend-multiply'
               }`}
             />
           </div>
 
           <div className="relative z-10 mx-auto max-w-6xl space-y-4">
             {/* Compact Display Bar: Formal Dropdown Colour Selector Only + Screen Awake Toggle */}
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white/90 px-3.5 py-2 text-[11px] text-slate-700 shadow-2xs print:hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-300/90 bg-white/95 px-3.5 py-2 text-[11px] text-slate-700 shadow-2xs print:hidden">
               <div className="flex items-center gap-2 font-medium">
                 <span className={`inline-block h-3 w-3 rounded border ${activeDisplayTheme.swatchClass}`} />
                 <label htmlFor="lgplast-theme-select" className="text-slate-600 font-semibold">
@@ -2374,6 +2417,7 @@ export default function App() {
                       canLogDowntime={isAdmin || Boolean(effectivePermissions.logDowntime)}
                       currentUserName={user.displayName || currentReporter}
                       currentUserEmail={user.email || ''}
+                      displayTheme={activeDisplayTheme.id}
                     />
                   )}
 

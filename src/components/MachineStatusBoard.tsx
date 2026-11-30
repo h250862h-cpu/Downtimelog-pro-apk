@@ -67,6 +67,265 @@ import {
 } from '../types/factoryStaff';
 import { MASTER_JOB_CARDS } from '../types/jobCards';
 
+interface MachineBoardSurfacePalette {
+  isDark: boolean;
+  boardSurface: string;
+  cardSurface: string;
+  bannerSurface: string;
+  innerSurface: string;
+  innerBorder: string;
+  miniTileSurface: string;
+  dispatchEmptySurface: string;
+  dispatchActiveSurface: string;
+  stoppageAlertSurface: string;
+  inputClass: string;
+  filterTrackBg: string;
+  filterNeutralInactive: string;
+  filterNeutralActive: string;
+  tabActive: string;
+  tabInactive: string;
+  titleText: string;
+  bodyText: string;
+  mutedText: string;
+  sectionLabelText: string;
+  accentLinkText: string;
+  dividerBorder: string;
+  runAccentText: string;
+  stopAccentText: string;
+  warnAccentText: string;
+  planFinishAccentText: string;
+  orangeAccentText: string;
+  infoAccentText: string;
+  scrapText: string;
+  wastageText: string;
+  primaryBtnClass: string;
+  secondaryBtnClass: string;
+  stopBtnClass: string;
+  standbyBadgeClass: string;
+  runningBadgeClass: string;
+  smallActionBtnClass: string;
+}
+
+const getMachineBoardSurfacePalette = (themeId?: string): MachineBoardSurfacePalette => {
+  if (themeId === 'navy' || themeId === 'charcoal') {
+    const isCharcoal = themeId === 'charcoal';
+    return {
+      isDark: true,
+      boardSurface: isCharcoal
+        ? 'border-zinc-700 bg-[#101013] text-slate-100'
+        : 'border-[#1E3A66] bg-[#091324] text-slate-100',
+      cardSurface: isCharcoal ? 'bg-[#101013]' : 'bg-[#091324]',
+      bannerSurface: isCharcoal ? 'bg-[#101013]' : 'bg-[#091324]',
+      innerSurface: isCharcoal ? 'bg-[#09090B]' : 'bg-[#060D1A]',
+      innerBorder: isCharcoal ? 'border-zinc-700/70' : 'border-blue-400/25',
+      miniTileSurface: isCharcoal
+        ? 'bg-[#18181B] border-zinc-700'
+        : 'bg-[#102342] border-blue-400/25',
+      dispatchEmptySurface: isCharcoal
+        ? 'border-zinc-700 bg-[#151518] text-slate-300'
+        : 'border-blue-400/20 bg-[#0D2142] text-slate-300',
+      dispatchActiveSurface: isCharcoal
+        ? 'border-sky-400/45 bg-[#192338] text-white'
+        : 'border-sky-400/45 bg-[#10284D] text-white',
+      stoppageAlertSurface: isCharcoal
+        ? 'border-rose-400/50 bg-[#181216] text-slate-100'
+        : 'border-rose-400/50 bg-[#08152B] text-slate-100',
+      inputClass: isCharcoal
+        ? 'border-zinc-700 bg-[#09090B] text-white placeholder:text-slate-400 focus:border-sky-400'
+        : 'border-blue-400/35 bg-[#060D1A] text-white placeholder:text-slate-400 focus:border-sky-400',
+      filterTrackBg: isCharcoal
+        ? 'border-zinc-700 bg-[#09090B]'
+        : 'border-blue-400/30 bg-[#060D1A]',
+      filterNeutralInactive: 'text-slate-300 hover:text-white',
+      filterNeutralActive: isCharcoal ? 'bg-zinc-700 text-white shadow-xs' : 'bg-[#1B3B6F] text-white shadow-xs',
+      tabActive: isCharcoal
+        ? 'bg-[#1C1C22] text-white border-emerald-500 shadow-xs'
+        : 'bg-[#091324] text-white border-emerald-500 shadow-xs',
+      tabInactive: isCharcoal
+        ? 'border-zinc-700 bg-[#141418] text-slate-200 hover:bg-[#1C1C22]'
+        : 'border-blue-400/30 bg-[#0F264A]/90 text-slate-200 hover:bg-[#091324]',
+      titleText: 'text-white',
+      bodyText: 'text-slate-200',
+      mutedText: 'text-slate-300',
+      sectionLabelText: 'text-slate-300',
+      accentLinkText: 'text-sky-300 decoration-sky-400/50 hover:text-white',
+      dividerBorder: isCharcoal ? 'border-zinc-700/60' : 'border-blue-400/20',
+      runAccentText: 'text-emerald-300',
+      stopAccentText: 'text-rose-300',
+      warnAccentText: 'text-amber-300',
+      planFinishAccentText: 'text-amber-200',
+      orangeAccentText: 'text-orange-300',
+      infoAccentText: 'text-sky-300',
+      scrapText: 'text-amber-300',
+      wastageText: 'text-rose-300',
+      primaryBtnClass: isCharcoal
+        ? 'bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 text-white'
+        : 'bg-[#163668] hover:bg-[#1E4785] border border-blue-400/35 text-white',
+      secondaryBtnClass: isCharcoal
+        ? 'border border-zinc-700 bg-[#18181B] hover:bg-zinc-800 text-slate-100'
+        : 'border border-blue-300/35 bg-[#10284D] hover:bg-[#173668] text-slate-100',
+      stopBtnClass:
+        'border border-rose-400/60 bg-rose-950/70 hover:bg-rose-900/90 text-rose-100',
+      standbyBadgeClass: 'bg-[#152E54] text-slate-200 border border-blue-400/30',
+      runningBadgeClass: 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/40',
+      smallActionBtnClass:
+        'bg-[#1B3B6F] hover:bg-[#244D8F] border border-blue-400/40 text-white',
+    };
+  }
+
+  const shadeMap: Record<
+    string,
+    {
+      boardBg: string;
+      boardBorder: string;
+      cardBg: string;
+      innerBg: string;
+      innerBorder: string;
+      miniTileBg: string;
+      dispatchEmpty: string;
+      dispatchActive: string;
+      stoppageAlert: string;
+      inputBg: string;
+      trackBg: string;
+      tabInactive: string;
+      secondaryBtn: string;
+    }
+  > = {
+    cream: {
+      boardBg: 'bg-[#EFE5D1]',
+      boardBorder: 'border-[#D1C2A3]',
+      cardBg: 'bg-[#EFE5D1]',
+      innerBg: 'bg-[#E4D7BE]',
+      innerBorder: 'border-[#CCBA99]',
+      miniTileBg: 'bg-[#D9C9AC] border-[#C4B08D]',
+      dispatchEmpty: 'border-[#CCBA99] bg-[#DFD1B5] text-slate-800',
+      dispatchActive: 'border-sky-600/45 bg-[#D6E3EE] text-slate-900',
+      stoppageAlert: 'border-rose-500/50 bg-[#F4E1DC] text-slate-900',
+      inputBg: 'border-[#C8B898] bg-[#FAF6EE] text-slate-900 placeholder:text-slate-500 focus:border-[#0F1E36]',
+      trackBg: 'border-[#CCBA99] bg-[#E4D7BE]',
+      tabInactive: 'border-[#CCBA99] bg-[#EFE5D1] text-slate-800 hover:bg-[#E4D7BE]',
+      secondaryBtn: 'border border-[#C4B28F] bg-[#E4D7BE] hover:bg-[#D9C9AC] text-slate-900',
+    },
+    linen: {
+      boardBg: 'bg-[#E6DFCF]',
+      boardBorder: 'border-[#C9BFA9]',
+      cardBg: 'bg-[#E6DFCF]',
+      innerBg: 'bg-[#D9D0BC]',
+      innerBorder: 'border-[#C0B49B]',
+      miniTileBg: 'bg-[#CCC1AA] border-[#B6A98F]',
+      dispatchEmpty: 'border-[#C0B49B] bg-[#D4CAB4] text-slate-800',
+      dispatchActive: 'border-sky-600/45 bg-[#CFDBE6] text-slate-900',
+      stoppageAlert: 'border-rose-500/50 bg-[#ECDAD6] text-slate-900',
+      inputBg: 'border-[#C0B49B] bg-[#F5F1E8] text-slate-900 placeholder:text-slate-500 focus:border-[#0F1E36]',
+      trackBg: 'border-[#C0B49B] bg-[#D9D0BC]',
+      tabInactive: 'border-[#C0B49B] bg-[#E6DFCF] text-slate-800 hover:bg-[#D9D0BC]',
+      secondaryBtn: 'border border-[#B6A98F] bg-[#D9D0BC] hover:bg-[#CCC1AA] text-slate-900',
+    },
+    pearl: {
+      boardBg: 'bg-[#CFD9E6]',
+      boardBorder: 'border-[#B1C0D4]',
+      cardBg: 'bg-[#CFD9E6]',
+      innerBg: 'bg-[#C1CDDD]',
+      innerBorder: 'border-[#A5B6CC]',
+      miniTileBg: 'bg-[#B3C2D6] border-[#9AAEC6]',
+      dispatchEmpty: 'border-[#A5B6CC] bg-[#BBC8DA] text-slate-800',
+      dispatchActive: 'border-sky-600/45 bg-[#BFD5EA] text-slate-900',
+      stoppageAlert: 'border-rose-500/50 bg-[#EAD8DC] text-slate-900',
+      inputBg: 'border-[#A5B6CC] bg-[#E2E8F0] text-slate-900 placeholder:text-slate-500 focus:border-[#0F1E36]',
+      trackBg: 'border-[#A5B6CC] bg-[#C1CDDD]',
+      tabInactive: 'border-[#B1C0D4] bg-[#CFD9E6] text-slate-800 hover:bg-[#C1CDDD]',
+      secondaryBtn: 'border border-[#A5B6CC] bg-[#C1CDDD] hover:bg-[#B3C2D6] text-slate-900',
+    },
+    formal_slate: {
+      boardBg: 'bg-[#C5D1E1]',
+      boardBorder: 'border-[#A6B7CD]',
+      cardBg: 'bg-[#C5D1E1]',
+      innerBg: 'bg-[#B6C4D7]',
+      innerBorder: 'border-[#9BAEC6]',
+      miniTileBg: 'bg-[#A8B8CE] border-[#8FA4C0]',
+      dispatchEmpty: 'border-[#9BAEC6] bg-[#B1C0D4] text-slate-800',
+      dispatchActive: 'border-sky-700/45 bg-[#B8D0E8] text-slate-900',
+      stoppageAlert: 'border-rose-500/50 bg-[#E6D3D8] text-slate-900',
+      inputBg: 'border-[#9BAEC6] bg-[#D8E1EC] text-slate-900 placeholder:text-slate-600 focus:border-[#0F1E36]',
+      trackBg: 'border-[#9BAEC6] bg-[#B6C4D7]',
+      tabInactive: 'border-[#A6B7CD] bg-[#C5D1E1] text-slate-800 hover:bg-[#B6C4D7]',
+      secondaryBtn: 'border border-[#9BAEC6] bg-[#B6C4D7] hover:bg-[#A8B8CE] text-slate-900',
+    },
+    steel_slate: {
+      boardBg: 'bg-[#B7C4D4]',
+      boardBorder: 'border-[#97A8BE]',
+      cardBg: 'bg-[#B7C4D4]',
+      innerBg: 'bg-[#A8B7CA]',
+      innerBorder: 'border-[#8CA0B8]',
+      miniTileBg: 'bg-[#9AA9BF] border-[#8194AE]',
+      dispatchEmpty: 'border-[#8CA0B8] bg-[#A3B2C6] text-slate-900',
+      dispatchActive: 'border-sky-700/45 bg-[#AEC7E0] text-slate-900',
+      stoppageAlert: 'border-rose-500/50 bg-[#DEC9CF] text-slate-900',
+      inputBg: 'border-[#8CA0B8] bg-[#CBD5E1] text-slate-900 placeholder:text-slate-600 focus:border-[#0F1E36]',
+      trackBg: 'border-[#8CA0B8] bg-[#A8B7CA]',
+      tabInactive: 'border-[#97A8BE] bg-[#B7C4D4] text-slate-900 hover:bg-[#A8B7CA]',
+      secondaryBtn: 'border border-[#8CA0B8] bg-[#A8B7CA] hover:bg-[#9AA9BF] text-slate-900',
+    },
+    white: {
+      boardBg: 'bg-[#E6ECF3]',
+      boardBorder: 'border-[#C5D1DF]',
+      cardBg: 'bg-[#E6ECF3]',
+      innerBg: 'bg-[#D9E2ED]',
+      innerBorder: 'border-[#BCCADF]',
+      miniTileBg: 'bg-[#CCD7E6] border-[#B2C2D8]',
+      dispatchEmpty: 'border-[#BCCADF] bg-[#D4DFEB] text-slate-800',
+      dispatchActive: 'border-sky-600/45 bg-[#D1E3F4] text-slate-900',
+      stoppageAlert: 'border-rose-400/60 bg-[#F4E3E6] text-slate-900',
+      inputBg: 'border-[#BCCADF] bg-[#F8FAFC] text-slate-900 placeholder:text-slate-500 focus:border-[#0F1E36]',
+      trackBg: 'border-[#BCCADF] bg-[#D9E2ED]',
+      tabInactive: 'border-[#C5D1DF] bg-[#E6ECF3] text-slate-800 hover:bg-[#D9E2ED]',
+      secondaryBtn: 'border border-[#BCCADF] bg-[#D9E2ED] hover:bg-[#CCD7E6] text-slate-900',
+    },
+  };
+
+  const s = shadeMap[themeId || 'white'] || shadeMap.white;
+  return {
+    isDark: false,
+    boardSurface: `${s.boardBorder} ${s.boardBg} text-slate-900`,
+    cardSurface: s.cardBg,
+    bannerSurface: s.cardBg,
+    innerSurface: s.innerBg,
+    innerBorder: s.innerBorder,
+    miniTileSurface: s.miniTileBg,
+    dispatchEmptySurface: s.dispatchEmpty,
+    dispatchActiveSurface: s.dispatchActive,
+    stoppageAlertSurface: s.stoppageAlert,
+    inputClass: s.inputBg,
+    filterTrackBg: s.trackBg,
+    filterNeutralInactive: 'text-slate-700 hover:text-slate-900',
+    filterNeutralActive: 'bg-[#0F1E36] text-white shadow-xs',
+    tabActive: 'bg-[#0F1E36] text-white border-emerald-600 shadow-xs',
+    tabInactive: s.tabInactive,
+    titleText: 'text-slate-900',
+    bodyText: 'text-slate-800',
+    mutedText: 'text-slate-700',
+    sectionLabelText: 'text-slate-700',
+    accentLinkText: 'text-[#0F1E36] decoration-[#0F1E36]/40 hover:text-[#1B3B6F]',
+    dividerBorder: s.innerBorder,
+    runAccentText: 'text-emerald-800',
+    stopAccentText: 'text-rose-800',
+    warnAccentText: 'text-amber-800',
+    planFinishAccentText: 'text-amber-900',
+    orangeAccentText: 'text-orange-800',
+    infoAccentText: 'text-sky-800',
+    scrapText: 'text-amber-900',
+    wastageText: 'text-rose-800',
+    primaryBtnClass: 'bg-[#0F1E36] hover:bg-[#193054] border border-[#0F1E36] text-white',
+    secondaryBtnClass: s.secondaryBtn,
+    stopBtnClass:
+      'border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-800',
+    standbyBadgeClass: 'bg-slate-200/80 text-slate-800 border border-slate-300',
+    runningBadgeClass: 'bg-emerald-100 text-emerald-800 border border-emerald-300',
+    smallActionBtnClass:
+      'bg-[#0F1E36] hover:bg-[#193054] border border-[#0F1E36] text-white',
+  };
+};
+
 interface MachineStatusBoardProps {
   machines: string[];
   entries: DowntimeEntry[];
@@ -85,6 +344,7 @@ interface MachineStatusBoardProps {
   canLogDowntime?: boolean;
   currentUserName?: string;
   currentUserEmail?: string;
+  displayTheme?: string;
 }
 
 export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
@@ -105,7 +365,9 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
   canLogDowntime = true,
   currentUserName,
   currentUserEmail,
+  displayTheme = 'white',
 }) => {
+  const surface = getMachineBoardSurfacePalette(displayTheme);
   const [filterQuery, setFilterQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'RUNNING' | 'BREAKDOWN' | 'NOPLANNING' | 'PLANFINISH' | 'CHANGEOVER' | 'OFF'>('ALL');
   const [deptFilter, setDeptFilter] = useState<MachineDepartment | 'ALL'>('ALL');
@@ -545,20 +807,24 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Top Banner / Floor Overview (Dark Blue Executive Machines Board) */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 rounded-xl border border-[#1E3A66] bg-[#0B1E3B] p-4 text-slate-100 shadow-sm">
+      {/* Top Banner / Floor Overview (Matches Active Display Background — Slightly Darker Formal Shade) */}
+      <div className={`flex flex-col lg:flex-row lg:items-center justify-between gap-4 rounded-xl border p-4 shadow-sm transition-colors duration-200 ${surface.boardSurface}`}>
         <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-[#163668] border border-blue-400/30 text-white shrink-0">
-            <Activity className="h-5 w-5 text-emerald-300" />
+          <div className={`flex h-11 w-11 items-center justify-center rounded-lg border shrink-0 ${
+            surface.isDark
+              ? 'bg-[#163668] border-blue-400/30 text-white'
+              : 'bg-[#0F1E36] border-[#0F1E36] text-white'
+          }`}>
+            <Activity className="h-5 w-5 text-emerald-400" />
           </div>
           <div>
             <div className="flex flex-wrap items-center gap-2.5">
-              <span className="text-base sm:text-lg font-bold tracking-tight text-white tabular-nums" id="sumline">
+              <span className={`text-base sm:text-lg font-bold tracking-tight tabular-nums ${surface.titleText}`} id="sumline">
                 {runningCount} Running · {offCount} Stopped ({machines.length} Units)
               </span>
               <span
                 className={`text-xs font-semibold ${
-                  breakdownCount > 0 ? 'text-rose-300' : 'text-emerald-300'
+                  breakdownCount > 0 ? surface.stopAccentText : surface.runAccentText
                 }`}
               >
                 {breakdownCount > 0
@@ -566,13 +832,13 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
                   : 'Operational'}
               </span>
             </div>
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-300 mt-1 tabular-nums">
+            <div className={`flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs mt-1 tabular-nums ${surface.mutedText}`}>
               <span>
-                Shift: <b className="text-white">{currentShift.label}</b>
+                Shift: <b className={surface.titleText}>{currentShift.label}</b>
               </span>
               <span aria-hidden="true">·</span>
               <span>
-                Dispatch Waiting: <b className="text-sky-300">{totalWaitingDispatchQty.toLocaleString()} pcs</b>
+                Dispatch Waiting: <b className={surface.infoAccentText}>{totalWaitingDispatchQty.toLocaleString()} pcs</b>
                 {totalWaitingDispatchWeight > 0 ? ` (${totalWaitingDispatchWeight.toLocaleString()} kg)` : ''} · {totalWaitingTrollies} trollies
               </span>
               {onOpenWeightOutputSchedule && (
@@ -581,10 +847,10 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
                   <button
                     type="button"
                     onClick={onOpenWeightOutputSchedule}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-sky-300 underline decoration-sky-400/50 underline-offset-2 hover:text-white transition whitespace-nowrap"
+                    className={`inline-flex items-center gap-1 text-xs font-semibold underline underline-offset-2 transition whitespace-nowrap ${surface.accentLinkText}`}
                     title="Update Shift Running Weight & Output"
                   >
-                    <AlarmClock className="h-3 w-3 text-sky-300" />
+                    <AlarmClock className="h-3 w-3" />
                     <span>Shift Weight Update</span>
                   </button>
                 </>
@@ -596,21 +862,21 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
         {/* Quick Filter Controls */}
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
           <div className="relative sm:w-52">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+            <Search className={`absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 ${surface.mutedText}`} />
             <input
               type="text"
               placeholder="Search machine..."
               value={filterQuery}
               onChange={(e) => setFilterQuery(e.target.value)}
-              className="w-full rounded-lg border border-blue-400/35 bg-[#08152B] py-1.5 pl-8 pr-3 text-xs text-white placeholder:text-slate-400 focus:border-sky-400 focus:outline-none"
+              className={`w-full rounded-lg border py-1.5 pl-8 pr-3 text-xs focus:outline-none ${surface.inputClass}`}
             />
           </div>
 
-          <div className="flex rounded-lg border border-blue-400/30 bg-[#08152B] p-1 text-xs font-semibold overflow-x-auto gap-1 tabular-nums">
+          <div className={`flex rounded-lg border p-1 text-xs font-semibold overflow-x-auto gap-1 tabular-nums ${surface.filterTrackBg}`}>
             <button
               onClick={() => setStatusFilter('ALL')}
               className={`rounded-md px-2.5 py-1 transition whitespace-nowrap ${
-                statusFilter === 'ALL' ? 'bg-[#1B3B6F] text-white shadow-xs' : 'text-slate-300 hover:text-white'
+                statusFilter === 'ALL' ? surface.filterNeutralActive : surface.filterNeutralInactive
               }`}
             >
               All ({machines.length})
@@ -618,7 +884,11 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
             <button
               onClick={() => setStatusFilter('RUNNING')}
               className={`rounded-md px-2.5 py-1 transition whitespace-nowrap ${
-                statusFilter === 'RUNNING' ? 'bg-emerald-600 text-white shadow-xs' : 'text-emerald-300 hover:bg-emerald-950/60'
+                statusFilter === 'RUNNING'
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : surface.isDark
+                  ? 'text-emerald-300 hover:bg-emerald-950/60'
+                  : 'text-emerald-800 hover:bg-emerald-100/70'
               }`}
             >
               Run ({runningCount})
@@ -626,7 +896,11 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
             <button
               onClick={() => setStatusFilter('BREAKDOWN')}
               className={`rounded-md px-2.5 py-1 transition whitespace-nowrap ${
-                statusFilter === 'BREAKDOWN' ? 'bg-rose-600 text-white shadow-xs' : 'text-rose-300 hover:bg-rose-950/60'
+                statusFilter === 'BREAKDOWN'
+                  ? 'bg-rose-600 text-white shadow-xs'
+                  : surface.isDark
+                  ? 'text-rose-300 hover:bg-rose-950/60'
+                  : 'text-rose-800 hover:bg-rose-100/70'
               }`}
             >
               Breakdown ({breakdownCount})
@@ -634,7 +908,11 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
             <button
               onClick={() => setStatusFilter('NOPLANNING')}
               className={`rounded-md px-2.5 py-1 transition whitespace-nowrap ${
-                statusFilter === 'NOPLANNING' ? 'bg-amber-600 text-white shadow-xs' : 'text-amber-300 hover:bg-amber-950/50'
+                statusFilter === 'NOPLANNING'
+                  ? 'bg-amber-600 text-white shadow-xs'
+                  : surface.isDark
+                  ? 'text-amber-300 hover:bg-amber-950/50'
+                  : 'text-amber-800 hover:bg-amber-100/70'
               }`}
             >
               No Plan ({noPlanningCount})
@@ -642,7 +920,7 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
             <button
               onClick={() => setStatusFilter('PLANFINISH')}
               className={`rounded-md px-2.5 py-1 transition whitespace-nowrap ${
-                statusFilter === 'PLANFINISH' ? 'bg-[#1B3B6F] text-white shadow-xs' : 'text-slate-300 hover:text-white'
+                statusFilter === 'PLANFINISH' ? surface.filterNeutralActive : surface.filterNeutralInactive
               }`}
             >
               Plan Finish ({planFinishCount})
@@ -650,7 +928,11 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
             <button
               onClick={() => setStatusFilter('CHANGEOVER')}
               className={`rounded-md px-2.5 py-1 transition whitespace-nowrap ${
-                statusFilter === 'CHANGEOVER' ? 'bg-orange-600 text-white shadow-xs' : 'text-orange-300 hover:bg-orange-950/50'
+                statusFilter === 'CHANGEOVER'
+                  ? 'bg-orange-600 text-white shadow-xs'
+                  : surface.isDark
+                  ? 'text-orange-300 hover:bg-orange-950/50'
+                  : 'text-orange-800 hover:bg-orange-100/70'
               }`}
             >
               Changeover ({changeoverCount})
@@ -661,15 +943,13 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
 
       {/* Department Tabs Bar (Extrusion -> Injection -> Mixer -> Recycling -> Utility) */}
       <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs font-semibold scrollbar-thin">
-        <span className="text-[11px] text-slate-600 pr-1 shrink-0 font-semibold">
+        <span className={`text-[11px] pr-1 shrink-0 font-semibold ${surface.sectionLabelText}`}>
           Section:
         </span>
         <button
           onClick={() => setDeptFilter('ALL')}
           className={`shrink-0 rounded-lg px-3 py-1.5 transition border ${
-            deptFilter === 'ALL'
-              ? 'bg-[#0B1E3B] text-white border-emerald-500 shadow-xs'
-              : 'border-blue-400/30 bg-[#0F264A]/90 text-slate-200 hover:bg-[#0B1E3B]'
+            deptFilter === 'ALL' ? surface.tabActive : surface.tabInactive
           }`}
         >
           All ({machines.length})
@@ -677,9 +957,7 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
         <button
           onClick={() => setDeptFilter('Extrusion')}
           className={`shrink-0 rounded-lg px-3 py-1.5 transition border ${
-            deptFilter === 'Extrusion'
-              ? 'bg-[#0B1E3B] text-white border-emerald-500 shadow-xs'
-              : 'border-blue-400/30 bg-[#0F264A]/90 text-slate-200 hover:bg-[#0B1E3B]'
+            deptFilter === 'Extrusion' ? surface.tabActive : surface.tabInactive
           }`}
         >
           Extrusion ({EXTRUSION_MACHINES.length})
@@ -687,9 +965,7 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
         <button
           onClick={() => setDeptFilter('Injection')}
           className={`shrink-0 rounded-lg px-3 py-1.5 transition border ${
-            deptFilter === 'Injection'
-              ? 'bg-[#0B1E3B] text-white border-emerald-500 shadow-xs'
-              : 'border-blue-400/30 bg-[#0F264A]/90 text-slate-200 hover:bg-[#0B1E3B]'
+            deptFilter === 'Injection' ? surface.tabActive : surface.tabInactive
           }`}
         >
           Injection ({INJECTION_MACHINES.length})
@@ -697,9 +973,7 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
         <button
           onClick={() => setDeptFilter('Mixer')}
           className={`shrink-0 rounded-lg px-3 py-1.5 transition border ${
-            deptFilter === 'Mixer'
-              ? 'bg-[#0B1E3B] text-white border-emerald-500 shadow-xs'
-              : 'border-blue-400/30 bg-[#0F264A]/90 text-slate-200 hover:bg-[#0B1E3B]'
+            deptFilter === 'Mixer' ? surface.tabActive : surface.tabInactive
           }`}
         >
           Mixer ({MIXER_MACHINES.length})
@@ -707,9 +981,7 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
         <button
           onClick={() => setDeptFilter('Recycling')}
           className={`shrink-0 rounded-lg px-3 py-1.5 transition border ${
-            deptFilter === 'Recycling'
-              ? 'bg-[#0B1E3B] text-white border-emerald-500 shadow-xs'
-              : 'border-blue-400/30 bg-[#0F264A]/90 text-slate-200 hover:bg-[#0B1E3B]'
+            deptFilter === 'Recycling' ? surface.tabActive : surface.tabInactive
           }`}
         >
           Recycling ({RECYCLING_MACHINES.length})
@@ -717,9 +989,7 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
         <button
           onClick={() => setDeptFilter('Utility')}
           className={`shrink-0 rounded-lg px-3 py-1.5 transition border ${
-            deptFilter === 'Utility'
-              ? 'bg-[#0B1E3B] text-white border-emerald-500 shadow-xs'
-              : 'border-blue-400/30 bg-[#0F264A]/90 text-slate-200 hover:bg-[#0B1E3B]'
+            deptFilter === 'Utility' ? surface.tabActive : surface.tabInactive
           }`}
         >
           Utility ({UTILITY_MACHINES.length})
@@ -741,12 +1011,11 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
           const isGenerator = item.name.toLowerCase() === 'generator';
           const isUtility = item.isUtility;
 
-          // Dark Blue Machines Board Card Styling:
-          // - Running machines display bold green edges all around
-          // - Off / Stopped machines display bold red edges all around
-          let statusTextClass = 'text-emerald-300';
-          let cardSurfaceClass =
-            'border-2 border-emerald-500 ring-1 ring-emerald-500/45 bg-[#0B1E3B] shadow-[0_0_0_1px_rgba(16,185,129,0.22)]';
+          // Theme-Matched Machines Board Card Styling (slightly darker formal shade of active background):
+          // - Running machines display crisp green border edges all around
+          // - Off / Stopped machines display crisp red border edges all around
+          let statusTextClass = surface.runAccentText;
+          let cardSurfaceClass = `border-2 border-emerald-600 ring-1 ring-emerald-500/30 ${surface.cardSurface} shadow-xs`;
           let statusLabel = 'RUNNING';
 
           const isBreakdown = isOff && open?.cat === 'Breakdown';
@@ -762,34 +1031,32 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
           const isChangeover = isOff && (open?.cat || '').startsWith('Changeover');
 
           if (isBreakdown) {
-            statusTextClass = 'text-rose-300';
-            cardSurfaceClass =
-              'border-2 border-rose-500 ring-1 ring-rose-500/50 bg-[#0B1E3B] shadow-[0_0_0_1px_rgba(244,63,94,0.28)]';
+            statusTextClass = surface.stopAccentText;
+            cardSurfaceClass = `border-2 border-rose-600 ring-1 ring-rose-500/35 ${surface.cardSurface} shadow-xs`;
             statusLabel = 'BREAKDOWN';
           } else if (isOff) {
-            cardSurfaceClass =
-              'border-2 border-rose-500 ring-1 ring-rose-500/50 bg-[#0B1E3B] shadow-[0_0_0_1px_rgba(244,63,94,0.28)]';
+            cardSurfaceClass = `border-2 border-rose-600 ring-1 ring-rose-500/35 ${surface.cardSurface} shadow-xs`;
             if (isNoPlanning) {
-              statusTextClass = 'text-amber-300';
+              statusTextClass = surface.warnAccentText;
               statusLabel = 'NO PLANNING';
             } else if (isPlanFinish) {
-              statusTextClass = 'text-amber-200';
+              statusTextClass = surface.planFinishAccentText;
               statusLabel = 'PLAN FINISH';
             } else if (isChangeover) {
-              statusTextClass = 'text-orange-300';
+              statusTextClass = surface.orangeAccentText;
               statusLabel = 'CHANGEOVER';
             } else if ((open?.cat || '').startsWith('Planned')) {
-              statusTextClass = 'text-sky-300';
+              statusTextClass = surface.infoAccentText;
               statusLabel = 'MAINTENANCE';
             } else {
-              statusTextClass = 'text-rose-300';
+              statusTextClass = surface.stopAccentText;
               statusLabel = 'OFF';
             }
           } else if (isNoPlanning) {
-            statusTextClass = 'text-amber-300';
+            statusTextClass = surface.warnAccentText;
             statusLabel = 'NO PLANNING';
           } else if (isPlanFinish) {
-            statusTextClass = 'text-amber-200';
+            statusTextClass = surface.planFinishAccentText;
             statusLabel = 'PLAN FINISH';
           }
 
@@ -807,32 +1074,32 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
           return (
             <React.Fragment key={item.name}>
               {showRunningBanner && (
-                <div className="col-span-full flex items-center justify-between border-2 border-emerald-500/80 bg-[#0B1E3B] rounded-lg px-3.5 py-2 text-xs font-bold text-emerald-300 shadow-xs">
+                <div className={`col-span-full flex items-center justify-between border-2 border-emerald-600/80 rounded-lg px-3.5 py-2 text-xs font-bold shadow-xs ${surface.bannerSurface} ${surface.runAccentText}`}>
                   <span>Running Machines ({runningFilteredCount})</span>
-                  <span className="text-[11px] font-normal text-slate-300">
+                  <span className={`text-[11px] font-normal ${surface.mutedText}`}>
                     Active production units shown first
                   </span>
                 </div>
               )}
               {showOffBanner && (
-                <div className="col-span-full mt-2 flex items-center justify-between border-2 border-rose-500/80 bg-[#0B1E3B] rounded-lg px-3.5 py-2 text-xs font-bold text-rose-300 shadow-xs">
+                <div className={`col-span-full mt-2 flex items-center justify-between border-2 border-rose-600/80 rounded-lg px-3.5 py-2 text-xs font-bold shadow-xs ${surface.bannerSurface} ${surface.stopAccentText}`}>
                   <span>Off / Stopped Machines ({offFilteredCount})</span>
-                  <span className="text-[11px] font-normal text-slate-300">
+                  <span className={`text-[11px] font-normal ${surface.mutedText}`}>
                     Returns to Running section once restarted
                   </span>
                 </div>
               )}
               <div
-                className={`flex flex-col justify-between rounded-xl p-4 text-slate-100 transition-shadow duration-200 hover:shadow-md ${cardSurfaceClass}`}
+                className={`flex flex-col justify-between rounded-xl p-4 transition-all duration-200 hover:shadow-md ${cardSurfaceClass}`}
               >
               <div>
                 {/* Header Line */}
                 <div className="flex items-start justify-between gap-2 mb-3">
                   <div>
-                    <span className="text-[11px] font-medium text-slate-300 block">
+                    <span className={`text-[11px] font-medium block ${surface.mutedText}`}>
                       {item.dept}
                     </span>
-                    <h3 className="font-bold text-sm sm:text-base text-white leading-tight">
+                    <h3 className={`font-bold text-sm sm:text-base leading-tight ${surface.titleText}`}>
                       {item.name}
                     </h3>
                   </div>
@@ -846,15 +1113,15 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
 
                 {/* Stoppage Alert Banner if Stopped */}
                 {isOff && open && (
-                  <div className="rounded-lg border border-rose-400/50 bg-[#08152B] p-2.5 mb-3 text-xs text-slate-100">
+                  <div className={`rounded-lg border p-2.5 mb-3 text-xs ${surface.stoppageAlertSurface}`}>
                     <div className="font-semibold flex items-center justify-between">
-                      <span className="text-rose-300">{open.cat}</span>
-                      <span className="font-mono text-[10px] text-slate-300 tabular-nums">Since {fmtT(open.start)}</span>
+                      <span className={surface.stopAccentText}>{open.cat}</span>
+                      <span className={`font-mono text-[10px] tabular-nums ${surface.mutedText}`}>Since {fmtT(open.start)}</span>
                     </div>
-                    <p className="mt-1 text-slate-200 leading-snug line-clamp-2">{open.reason}</p>
+                    <p className={`mt-1 leading-snug line-clamp-2 ${surface.bodyText}`}>{open.reason}</p>
                     {open.mtncePerson && (
-                      <div className="mt-1.5 flex items-center gap-1 text-[11px] text-slate-200 font-medium">
-                        <Wrench className="h-3 w-3 shrink-0 text-slate-300" />
+                      <div className={`mt-1.5 flex items-center gap-1 text-[11px] font-medium ${surface.bodyText}`}>
+                        <Wrench className={`h-3 w-3 shrink-0 ${surface.mutedText}`} />
                         <span>Technician: {open.mtncePerson}</span>
                       </div>
                     )}
@@ -863,29 +1130,29 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
 
                 {/* Utility Special Interface: Chiller */}
                 {isChiller && (
-                  <div className="rounded-lg border border-blue-400/25 bg-[#08152B] p-2.5 mb-3 space-y-1.5 text-xs">
-                    <div className="flex items-center justify-between text-sky-200 font-semibold text-[11px]">
+                  <div className={`rounded-lg border p-2.5 mb-3 space-y-1.5 text-xs ${surface.innerBorder} ${surface.innerSurface}`}>
+                    <div className={`flex items-center justify-between font-semibold text-[11px] ${surface.infoAccentText}`}>
                       <span className="flex items-center gap-1">
-                        <Gauge className="h-3.5 w-3.5 text-sky-300" /> Chiller Readings
+                        <Gauge className="h-3.5 w-3.5" /> Chiller Readings
                       </span>
-                      <span className="text-[10px] text-slate-300">Loop Active</span>
+                      <span className={`text-[10px] ${surface.mutedText}`}>Loop Active</span>
                     </div>
                     <div className="grid grid-cols-3 gap-1.5 text-center pt-0.5 tabular-nums">
-                      <div className="rounded-md bg-[#10284D] p-1.5 border border-blue-400/25">
-                        <span className="text-[10px] text-slate-300 block">Temp</span>
-                        <span className="text-xs font-bold text-white">
+                      <div className={`rounded-md p-1.5 border ${surface.miniTileSurface}`}>
+                        <span className={`text-[10px] block ${surface.mutedText}`}>Temp</span>
+                        <span className={`text-xs font-bold ${surface.titleText}`}>
                           {open?.chillerTemp !== undefined ? `${open.chillerTemp} °C` : '13.5 °C'}
                         </span>
                       </div>
-                      <div className="rounded-md bg-[#10284D] p-1.5 border border-blue-400/25">
-                        <span className="text-[10px] text-slate-300 block">Pressure</span>
-                        <span className="text-xs font-bold text-white">
+                      <div className={`rounded-md p-1.5 border ${surface.miniTileSurface}`}>
+                        <span className={`text-[10px] block ${surface.mutedText}`}>Pressure</span>
+                        <span className={`text-xs font-bold ${surface.titleText}`}>
                           {open?.chillerPressure !== undefined ? `${open.chillerPressure} bar` : '4.2 bar'}
                         </span>
                       </div>
-                      <div className="rounded-md bg-[#10284D] p-1.5 border border-blue-400/25">
-                        <span className="text-[10px] text-slate-300 block">Frequency</span>
-                        <span className="text-xs font-bold text-white">
+                      <div className={`rounded-md p-1.5 border ${surface.miniTileSurface}`}>
+                        <span className={`text-[10px] block ${surface.mutedText}`}>Frequency</span>
+                        <span className={`text-xs font-bold ${surface.titleText}`}>
                           {open?.chillerFreq !== undefined ? `${open.chillerFreq} Hz` : '50.0 Hz'}
                         </span>
                       </div>
@@ -925,49 +1192,47 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
                       : undefined);
 
                   return (
-                    <div className="rounded-lg border border-blue-400/25 bg-[#08152B] p-2.5 mb-3 space-y-2 text-xs">
-                      <div className="flex items-center justify-between text-sky-200 font-semibold text-[11px]">
+                    <div className={`rounded-lg border p-2.5 mb-3 space-y-2 text-xs ${surface.innerBorder} ${surface.innerSurface}`}>
+                      <div className={`flex items-center justify-between font-semibold text-[11px] ${surface.infoAccentText}`}>
                         <span className="flex items-center gap-1">
-                          <Zap className="h-3.5 w-3.5 text-amber-300" /> Generator Fuel (Litres)
+                          <Zap className={`h-3.5 w-3.5 ${surface.warnAccentText}`} /> Generator Fuel (Litres)
                         </span>
                         <span
                           className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                            isGenRunning
-                              ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/40'
-                              : 'bg-[#152E54] text-slate-200 border border-blue-400/30'
+                            isGenRunning ? surface.runningBadgeClass : surface.standbyBadgeClass
                           }`}
                         >
                           {isGenRunning ? 'ON LOAD' : 'STANDBY'}
                         </span>
                       </div>
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-center pt-0.5 tabular-nums">
-                        <div className="rounded-md bg-[#10284D] p-1 border border-blue-400/25">
-                          <span className="text-[10px] text-slate-300 block">Start</span>
-                          <span className="text-[11px] font-bold text-white">
+                        <div className={`rounded-md p-1 border ${surface.miniTileSurface}`}>
+                          <span className={`text-[10px] block ${surface.mutedText}`}>Start</span>
+                          <span className={`text-[11px] font-bold ${surface.titleText}`}>
                             {startTimeVal}
                           </span>
                         </div>
-                        <div className="rounded-md bg-[#10284D] p-1 border border-blue-400/25">
-                          <span className="text-[10px] text-slate-300 block">Start Fuel</span>
-                          <span className="text-[11px] font-bold text-white">
+                        <div className={`rounded-md p-1 border ${surface.miniTileSurface}`}>
+                          <span className={`text-[10px] block ${surface.mutedText}`}>Start Fuel</span>
+                          <span className={`text-[11px] font-bold ${surface.titleText}`}>
                             {`${r2(startFuelVal)} L`}
                           </span>
                         </div>
-                        <div className="rounded-md bg-[#10284D] p-1 border border-blue-400/25">
-                          <span className="text-[10px] text-slate-300 block">Stop</span>
-                          <span className="text-[11px] font-bold text-white">
+                        <div className={`rounded-md p-1 border ${surface.miniTileSurface}`}>
+                          <span className={`text-[10px] block ${surface.mutedText}`}>Stop</span>
+                          <span className={`text-[11px] font-bold ${surface.titleText}`}>
                             {stopTimeVal}
                           </span>
                         </div>
-                        <div className="rounded-md bg-[#10284D] p-1 border border-blue-400/25">
-                          <span className="text-[10px] text-slate-300 block">Stop Fuel</span>
-                          <span className="text-[11px] font-bold text-white">
+                        <div className={`rounded-md p-1 border ${surface.miniTileSurface}`}>
+                          <span className={`text-[10px] block ${surface.mutedText}`}>Stop Fuel</span>
+                          <span className={`text-[11px] font-bold ${surface.titleText}`}>
                             {typeof stopFuelVal === 'number' ? `${r2(stopFuelVal)} L` : '—'}
                           </span>
                         </div>
                       </div>
                       <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px] tabular-nums">
-                        <span className="font-semibold text-amber-300">
+                        <span className={`font-semibold ${surface.warnAccentText}`}>
                           {typeof usedFuelVal === 'number'
                             ? `Fuel Used: ${usedFuelVal} L`
                             : 'Fuel Tracking Active (L)'}
@@ -977,7 +1242,7 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
                           <button
                             type="button"
                             onClick={() => onOpenPowerGenTab('generator')}
-                            className="rounded bg-[#1B3B6F] hover:bg-[#244D8F] border border-blue-400/40 px-2 py-1 text-[10px] font-semibold text-white transition whitespace-nowrap"
+                            className={`rounded px-2 py-1 text-[10px] font-semibold transition whitespace-nowrap ${surface.smallActionBtnClass}`}
                           >
                             Start / Stop Log
                           </button>
@@ -988,42 +1253,42 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
                 })()}
 
                 {/* Floor Details Summary */}
-                <div className="grid grid-cols-2 gap-2.5 rounded-lg bg-[#08152B] p-3 border border-blue-400/25 text-xs text-slate-200 mb-3 tabular-nums">
+                <div className={`grid grid-cols-2 gap-2.5 rounded-lg p-3 border text-xs mb-3 tabular-nums ${surface.innerBorder} ${surface.innerSurface} ${surface.bodyText}`}>
                   <div className="col-span-2">
-                    <span className="text-[11px] font-medium text-slate-300 block">Running Product</span>
-                    <span className="font-semibold text-white text-xs truncate block" title={runningJobCard}>
+                    <span className={`text-[11px] font-medium block ${surface.mutedText}`}>Running Product</span>
+                    <span className={`font-semibold text-xs truncate block ${surface.titleText}`} title={runningJobCard}>
                       {runningJobCard}
                     </span>
-                    <span className="text-[11px] text-slate-300">
-                      Plan: {runningPlan} · {shiftText} · Run: <b className="text-emerald-300">{r2(stats.run)}h</b>
+                    <span className={`text-[11px] ${surface.mutedText}`}>
+                      Plan: {runningPlan} · {shiftText} · Run: <b className={surface.runAccentText}>{r2(stats.run)}h</b>
                     </span>
                   </div>
 
-                  <div className="pt-1.5 border-t border-blue-400/20">
-                    <span className="text-[11px] font-medium text-slate-300 block">Running Output</span>
-                    <b className="text-emerald-300 font-mono text-xs">{runningOutput}</b>
+                  <div className={`pt-1.5 border-t ${surface.dividerBorder}`}>
+                    <span className={`text-[11px] font-medium block ${surface.mutedText}`}>Running Output</span>
+                    <b className={`font-mono text-xs ${surface.runAccentText}`}>{runningOutput}</b>
                   </div>
 
-                  <div className="pt-1.5 border-t border-blue-400/20">
-                    <span className="text-[11px] font-medium text-slate-300 block">Running Weight</span>
-                    <b className="text-white font-mono text-xs">{runningWeight}</b>
+                  <div className={`pt-1.5 border-t ${surface.dividerBorder}`}>
+                    <span className={`text-[11px] font-medium block ${surface.mutedText}`}>Running Weight</span>
+                    <b className={`font-mono text-xs ${surface.titleText}`}>{runningWeight}</b>
                   </div>
 
                   {!isUtility && (
                     <div
                       className={`col-span-2 mt-0.5 rounded-md border px-2.5 py-1.5 flex items-center justify-between gap-2 ${
                         item.waitingDispatches.length > 0
-                          ? 'border-sky-400/45 bg-[#10284D] text-white'
-                          : 'border-blue-400/20 bg-[#0D2142] text-slate-300'
+                          ? surface.dispatchActiveSurface
+                          : surface.dispatchEmptySurface
                       }`}
                     >
                       <div className="flex items-center gap-1.5 min-w-0">
-                        <Truck className={`h-3.5 w-3.5 shrink-0 ${item.waitingDispatches.length > 0 ? 'text-sky-300' : 'text-slate-400'}`} />
+                        <Truck className={`h-3.5 w-3.5 shrink-0 ${item.waitingDispatches.length > 0 ? surface.infoAccentText : surface.mutedText}`} />
                         <div className="min-w-0">
-                          <span className="text-[10px] font-medium block text-slate-300">
+                          <span className={`text-[10px] font-medium block ${surface.mutedText}`}>
                             Stock Waiting Dispatch
                           </span>
-                          <span className="text-[11px] font-semibold truncate block text-white">
+                          <span className={`text-[11px] font-semibold truncate block ${surface.titleText}`}>
                             {item.waitingDispatches.length > 0
                               ? `${item.waitingQty.toLocaleString()} pcs${item.waitingWeightKg > 0 ? ` (${item.waitingWeightKg} kg)` : ''}`
                               : '0 waiting'}
@@ -1031,46 +1296,46 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
                         </div>
                       </div>
                       {item.waitingDispatches.length > 0 && (
-                        <div className="text-right shrink-0 text-[10px] font-semibold space-y-0.5 text-slate-200">
+                        <div className={`text-right shrink-0 text-[10px] font-semibold space-y-0.5 ${surface.bodyText}`}>
                           {item.waitingWhCount > 0 && (
-                            <span className="block text-amber-300">{item.waitingWhCount} WH Wait</span>
+                            <span className={`block ${surface.warnAccentText}`}>{item.waitingWhCount} WH Wait</span>
                           )}
                           {item.waitingHodCount > 0 && (
-                            <span className="block text-sky-300">{item.waitingHodCount} HOD Wait</span>
+                            <span className={`block ${surface.infoAccentText}`}>{item.waitingHodCount} HOD Wait</span>
                           )}
                         </div>
                       )}
                     </div>
                   )}
 
-                  <div className="pt-1.5 border-t border-blue-400/20">
-                    <span className="text-[11px] font-medium text-slate-300 block">Operator</span>
-                    <span className="font-semibold text-white text-[11px] truncate block">
+                  <div className={`pt-1.5 border-t ${surface.dividerBorder}`}>
+                    <span className={`text-[11px] font-medium block ${surface.mutedText}`}>Operator</span>
+                    <span className={`font-semibold text-[11px] truncate block ${surface.titleText}`}>
                       {runningOperator}
                     </span>
                   </div>
 
-                  <div className="pt-1.5 border-t border-blue-400/20">
-                    <span className="text-[11px] font-medium text-slate-300 block">Assistant</span>
-                    <span className="font-semibold text-white text-[11px] truncate block">
+                  <div className={`pt-1.5 border-t ${surface.dividerBorder}`}>
+                    <span className={`text-[11px] font-medium block ${surface.mutedText}`}>Assistant</span>
+                    <span className={`font-semibold text-[11px] truncate block ${surface.titleText}`}>
                       {runningGeneralHand}
                     </span>
                   </div>
 
                   {!isUtility && (
-                    <div className="col-span-2 pt-1.5 border-t border-blue-400/20 flex items-center justify-between text-[11px]">
+                    <div className={`col-span-2 pt-1.5 border-t flex items-center justify-between text-[11px] ${surface.dividerBorder}`}>
                       <div className="flex items-center gap-1">
-                        <span className="text-slate-300">SOP Scrap:</span>
-                        <b className="text-amber-300 font-mono">{item.todayScrapKg} kg</b>
+                        <span className={surface.mutedText}>SOP Scrap:</span>
+                        <b className={`font-mono ${surface.scrapText}`}>{item.todayScrapKg} kg</b>
                         {item.pendingRecycleCount > 0 && (
-                          <span className="text-[10px] font-semibold text-amber-200">
+                          <span className={`text-[10px] font-semibold ${surface.warnAccentText}`}>
                             ({item.pendingRecycleCount} pending)
                           </span>
                         )}
                       </div>
                       <div className="flex items-center gap-1">
-                        <span className="text-slate-300">Wastage:</span>
-                        <b className="text-rose-300 font-mono">{item.todayWastageKg} kg</b>
+                        <span className={surface.mutedText}>Wastage:</span>
+                        <b className={`font-mono ${surface.wastageText}`}>{item.todayWastageKg} kg</b>
                       </div>
                     </div>
                   )}
@@ -1083,7 +1348,7 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
                   <button
                     type="button"
                     onClick={() => openQuickLogModal(item)}
-                    className="w-full flex items-center justify-center gap-1.5 rounded-lg bg-[#163668] hover:bg-[#1E4785] border border-blue-400/35 text-white py-2 px-3 text-xs font-semibold transition"
+                    className={`w-full flex items-center justify-center gap-1.5 rounded-lg py-2 px-3 text-xs font-semibold transition ${surface.primaryBtnClass}`}
                     title={`Update product, weight, output, scrap & wastage for ${item.name}`}
                   >
                     <Scale className="h-3.5 w-3.5" />
@@ -1095,10 +1360,10 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
                   <button
                     type="button"
                     onClick={() => setSelectedHistoryMachine(item.name)}
-                    className="flex-1 flex items-center justify-center gap-1.5 rounded-lg border border-blue-300/35 bg-[#10284D] hover:bg-[#173668] text-slate-100 py-2 px-2.5 text-xs font-semibold transition tabular-nums"
+                    className={`flex-1 flex items-center justify-center gap-1.5 rounded-lg py-2 px-2.5 text-xs font-semibold transition tabular-nums ${surface.secondaryBtnClass}`}
                     title={`View log history for ${item.name}`}
                   >
-                    <History className="h-3.5 w-3.5 text-sky-300" />
+                    <History className={`h-3.5 w-3.5 ${surface.infoAccentText}`} />
                     <span>History ({item.historyCount})</span>
                   </button>
 
@@ -1117,7 +1382,7 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
                       <button
                         type="button"
                         onClick={() => onLogStoppage(item.name)}
-                        className="flex-1 flex items-center justify-center gap-1.5 rounded-lg border border-rose-400/60 bg-rose-950/70 hover:bg-rose-900/90 text-rose-100 py-2 px-2.5 text-xs font-semibold transition"
+                        className={`flex-1 flex items-center justify-center gap-1.5 rounded-lg py-2 px-2.5 text-xs font-semibold transition ${surface.stopBtnClass}`}
                       >
                         <Plus className="h-3.5 w-3.5" />
                         <span>Log Stoppage</span>

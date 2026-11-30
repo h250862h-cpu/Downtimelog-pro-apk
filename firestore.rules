@@ -70,20 +70,26 @@ service cloud.firestore {
         && data.displayName is string
         && data.displayName.size() >= 1
         && data.displayName.size() <= 160
+        && (!('uid' in data) || isValidDocId(data.uid))
         && (!('status' in data) || (data.status is string && data.status in ['active', 'suspended']))
         && (!('revoked' in data) || data.revoked is bool)
-        && (!('department' in data) || (data.department is string && data.department.size() <= 120));
+        && (!('authMethod' in data) || (data.authMethod is string && data.authMethod in ['password', 'google_only']))
+        && (!('department' in data) || (data.department is string && data.department.size() <= 120))
+        && (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 160))
+        && (!('revokedAt' in data) || (data.revokedAt is string && data.revokedAt.size() <= 50));
     }
 
     function emailToInviteId(rawEmail) {
       return rawEmail.lower().replace('[^a-zA-Z0-9_.\\-]', '_');
     }
 
-    function hasVerifiedAuthEmail() {
-      return isSignedIn()
-        && request.auth.token.email is string
-        && request.auth.token.email.size() >= 3
-        && request.auth.token.email_verified == true;
+    function isInternalPlantEmail(email) {
+      return email is string && email.lower().matches('.*@plant\\.(co\\.zw|com)$');
+    }
+
+    function isNotSoftDeleted(data) {
+      return (!('deleted' in data) || data.deleted != true)
+        && (!('del' in data) || data.del != 1);
     }
 
     function hasEmailClaimAccess() {
@@ -96,20 +102,27 @@ service cloud.firestore {
         );
     }
 
+    function canClaimWithDocAuth(docData) {
+      return request.auth.token.email_verified == true
+        || (
+          request.auth.token.firebase.sign_in_provider == 'password'
+          && (
+            ('authMethod' in docData && docData.authMethod == 'password')
+            || (!('authMethod' in docData) && isInternalPlantEmail(request.auth.token.email))
+          )
+        );
+    }
+
     function matchesActiveInviteRecord(userId, inviteData) {
       return inviteData.email == request.auth.token.email.lower()
         && inviteData.status == 'active'
         && inviteData.revoked != true
-        && (
-          request.auth.token.email_verified == true
-          || !('authMethod' in inviteData)
-          || inviteData.authMethod != 'google_only'
-        )
+        && canClaimWithDocAuth(inviteData)
         && incoming().uid == request.auth.uid
         && incoming().email == request.auth.token.email.lower()
         && incoming().role == inviteData.role
-        && incoming().department == inviteData.department
-        && incoming().permissions == inviteData.permissions
+        && (!('department' in inviteData) || incoming().department == inviteData.department)
+        && (!('permissions' in inviteData) || incoming().permissions == inviteData.permissions)
         && incoming().status == 'active'
         && incoming().revoked == false;
     }
@@ -137,16 +150,18 @@ service cloud.firestore {
     }
 
     function isValidDowntimeEntry(data) {
-      return (!('del' in data) || data.del != 1)
+      return isNotSoftDeleted(data)
         && (!('id' in data) || (data.id is string && data.id.size() <= 160))
         && (!('mc' in data) || (data.mc is string && data.mc.size() <= 120))
         && (!('equipmentName' in data) || (data.equipmentName is string && data.equipmentName.size() <= 120));
     }
 
     function isValidScrapSalesInvoice(data) {
-      return data.invoiceNo is string
+      return isNotSoftDeleted(data)
+        && data.invoiceNo is string
         && data.invoiceNo.size() >= 3
         && data.invoiceNo.size() <= 60
+        && (!('receiptNo' in data) || (data.receiptNo is string && data.receiptNo.size() <= 60))
         && data.date is string
         && data.date.size() <= 20
         && data.buyerName is string
@@ -157,12 +172,14 @@ service cloud.firestore {
         && data.totalNetKg >= 0
         && data.totalCost is number
         && data.totalCost >= 0
+        && (!('hodConfirmedByName' in data) || (data.hodConfirmedByName is string && data.hodConfirmedByName.size() <= 120))
         && data.status is string
         && data.status in ['ISSUED', 'PAID'];
     }
 
     function isValidTqmCapa(data) {
-      return data.capaNo is string
+      return isNotSoftDeleted(data)
+        && data.capaNo is string
         && data.capaNo.size() >= 3
         && data.capaNo.size() <= 60
         && data.date is string
@@ -197,10 +214,18 @@ service cloud.firestore {
             && userId == ('invite_' + emailToInviteId(request.auth.token.email))
             && resource != null
             && existing().email == request.auth.token.email.lower()
+            && canClaimWithDocAuth(existing())
           )
         );
       allow list: if isAdmin()
-        || (isSignedIn() && request.auth.token.email is string && existing().email == request.auth.token.email.lower());
+        || (
+          hasEmailClaimAccess()
+          && existing().email == request.auth.token.email.lower()
+          && (
+            existing().uid == request.auth.uid
+            || canClaimWithDocAuth(existing())
+          )
+        );
       allow create: if isValidDocId(userId)
         && isBoundedPayload()
         && isValidPlantUser(incoming())
@@ -221,10 +246,8 @@ service cloud.firestore {
             hasEmailClaimAccess()
             && inviteId == emailToInviteId(request.auth.token.email)
             && (
-              resource == null
-              || request.auth.token.email_verified == true
-              || !('authMethod' in existing())
-              || existing().authMethod != 'google_only'
+              request.auth.token.email_verified == true
+              || (resource != null && canClaimWithDocAuth(existing()))
             )
           )
         );
@@ -240,7 +263,7 @@ service cloud.firestore {
     match /app_config/{docId} {
       allow get: if isActiveStaff() && isValidDocId(docId);
       allow list: if isActiveStaff();
-      allow create, update: if isAdmin() && isValidDocId(docId) && isBoundedPayload();
+      allow create, update: if isAdmin() && isValidDocId(docId) && isBoundedPayload() && isNotSoftDeleted(incoming());
       allow delete: if false;
     }
 
@@ -259,11 +282,10 @@ service cloud.firestore {
     match /special_order_production/{entryId} {
       allow get: if isActiveStaff() && isValidDocId(entryId);
       allow list: if isActiveStaff();
-      allow create: if isActiveStaff() && isValidDocId(entryId) && isBoundedPayload() && (!('deleted' in incoming()) || incoming().deleted != true);
-      allow update: if isActiveStaff()
+      allow create, update: if isActiveStaff()
         && isValidDocId(entryId)
         && isBoundedPayload()
-        && (!('deleted' in incoming()) || incoming().deleted != true);
+        && isNotSoftDeleted(incoming());
       allow delete: if false;
     }
 
@@ -271,130 +293,129 @@ service cloud.firestore {
     match /special_order_wh_dispatches/{entryId} {
       allow get: if isActiveStaff() && isValidDocId(entryId);
       allow list: if isActiveStaff();
-      allow create: if isActiveStaff() && isValidDocId(entryId) && isBoundedPayload() && (!('deleted' in incoming()) || incoming().deleted != true);
-      allow update: if isActiveStaff()
+      allow create, update: if isActiveStaff()
         && isValidDocId(entryId)
         && isBoundedPayload()
-        && (!('deleted' in incoming()) || incoming().deleted != true);
+        && isNotSoftDeleted(incoming());
       allow delete: if false;
     }
 
     match /dispatch_entries/{docId} {
       allow get: if isActiveStaff() && isValidDocId(docId);
       allow list: if isActiveStaff();
-      allow create, update: if isActiveStaff() && isValidDocId(docId) && isBoundedPayload() && (!('deleted' in incoming()) || incoming().deleted != true);
+      allow create, update: if isActiveStaff() && isValidDocId(docId) && isBoundedPayload() && isNotSoftDeleted(incoming());
       allow delete: if false;
     }
 
     match /historical_dispatch_uploads/{docId} {
       allow get: if isActiveStaff() && isValidDocId(docId);
       allow list: if isActiveStaff();
-      allow create, update: if isAdmin() && isValidDocId(docId) && isBoundedPayload();
+      allow create, update: if isAdmin() && isValidDocId(docId) && isBoundedPayload() && isNotSoftDeleted(incoming());
       allow delete: if false;
     }
 
     match /monthly_production_plans/{docId} {
       allow get: if isActiveStaff() && isValidDocId(docId);
       allow list: if isActiveStaff();
-      allow create, update: if isActiveStaff() && isValidDocId(docId) && isBoundedPayload();
+      allow create, update: if isActiveStaff() && isValidDocId(docId) && isBoundedPayload() && isNotSoftDeleted(incoming());
       allow delete: if false;
     }
 
     match /diesel_tank_config/{docId} {
       allow get: if isActiveStaff() && isValidDocId(docId);
       allow list: if isActiveStaff();
-      allow create, update: if isActiveStaff() && isValidDocId(docId) && isBoundedPayload();
+      allow create, update: if isActiveStaff() && isValidDocId(docId) && isBoundedPayload() && isNotSoftDeleted(incoming());
       allow delete: if false;
     }
 
     match /diesel_fuel_requests/{docId} {
       allow get: if isActiveStaff() && isValidDocId(docId);
       allow list: if isActiveStaff();
-      allow create, update: if isActiveStaff() && isValidDocId(docId) && isBoundedPayload();
+      allow create, update: if isActiveStaff() && isValidDocId(docId) && isBoundedPayload() && isNotSoftDeleted(incoming());
       allow delete: if false;
     }
 
     match /diesel_grn_records/{docId} {
       allow get: if isActiveStaff() && isValidDocId(docId);
       allow list: if isActiveStaff();
-      allow create, update: if isActiveStaff() && isValidDocId(docId) && isBoundedPayload();
+      allow create, update: if isActiveStaff() && isValidDocId(docId) && isBoundedPayload() && isNotSoftDeleted(incoming());
       allow delete: if false;
     }
 
     match /power_cut_logs/{docId} {
       allow get: if isActiveStaff() && isValidDocId(docId);
       allow list: if isActiveStaff();
-      allow create, update: if isActiveStaff() && isValidDocId(docId) && isBoundedPayload();
+      allow create, update: if isActiveStaff() && isValidDocId(docId) && isBoundedPayload() && isNotSoftDeleted(incoming());
       allow delete: if false;
     }
 
     match /generator_logs/{docId} {
       allow get: if isActiveStaff() && isValidDocId(docId);
       allow list: if isActiveStaff();
-      allow create, update: if isActiveStaff() && isValidDocId(docId) && isBoundedPayload();
+      allow create, update: if isActiveStaff() && isValidDocId(docId) && isBoundedPayload() && isNotSoftDeleted(incoming());
       allow delete: if false;
     }
 
     match /sop_production_logs/{docId} {
       allow get: if isActiveStaff() && isValidDocId(docId);
       allow list: if isActiveStaff();
-      allow create, update: if isActiveStaff() && isValidDocId(docId) && isBoundedPayload();
+      allow create, update: if isActiveStaff() && isValidDocId(docId) && isBoundedPayload() && isNotSoftDeleted(incoming());
       allow delete: if false;
     }
 
     match /sop_qc_checks/{docId} {
       allow get: if isActiveStaff() && isValidDocId(docId);
       allow list: if isActiveStaff();
-      allow create, update: if isActiveStaff() && isValidDocId(docId) && isBoundedPayload();
+      allow create, update: if isActiveStaff() && isValidDocId(docId) && isBoundedPayload() && isNotSoftDeleted(incoming());
       allow delete: if false;
     }
 
     match /sop_scrap_pipeline/{docId} {
       allow get: if isActiveStaff() && isValidDocId(docId);
       allow list: if isActiveStaff();
-      allow create, update: if isActiveStaff() && isValidDocId(docId) && isBoundedPayload();
+      allow create, update: if isActiveStaff() && isValidDocId(docId) && isBoundedPayload() && isNotSoftDeleted(incoming());
       allow delete: if false;
     }
 
     match /sop_mixing_reports/{docId} {
       allow get: if isActiveStaff() && isValidDocId(docId);
       allow list: if isActiveStaff();
-      allow create, update: if isActiveStaff() && isValidDocId(docId) && isBoundedPayload();
+      allow create, update: if isActiveStaff() && isValidDocId(docId) && isBoundedPayload() && isNotSoftDeleted(incoming());
       allow delete: if false;
     }
 
     match /sop_shift_handovers/{docId} {
       allow get: if isActiveStaff() && isValidDocId(docId);
       allow list: if isActiveStaff();
-      allow create, update: if isActiveStaff() && isValidDocId(docId) && isBoundedPayload();
+      allow create, update: if isActiveStaff() && isValidDocId(docId) && isBoundedPayload() && isNotSoftDeleted(incoming());
       allow delete: if false;
     }
 
     match /special_orders/{docId} {
       allow get: if isActiveStaff() && isValidDocId(docId);
       allow list: if isActiveStaff();
-      allow create, update: if isActiveStaff() && isValidDocId(docId) && isBoundedPayload();
+      allow create, update: if isActiveStaff() && isValidDocId(docId) && isBoundedPayload() && isNotSoftDeleted(incoming());
       allow delete: if false;
     }
 
     match /quality_trial_reports/{docId} {
       allow get: if isActiveStaff() && isValidDocId(docId);
       allow list: if isActiveStaff();
-      allow create, update: if isActiveStaff() && isValidDocId(docId) && isBoundedPayload();
+      allow create, update: if isActiveStaff() && isValidDocId(docId) && isBoundedPayload() && isNotSoftDeleted(incoming());
       allow delete: if false;
     }
 
     match /attendance_batches/{docId} {
       allow get: if isActiveStaff() && isValidDocId(docId);
       allow list: if isActiveStaff();
-      allow create, update: if isActiveStaff() && isValidDocId(docId) && isBoundedPayload();
+      allow create, update: if isActiveStaff() && isValidDocId(docId) && isBoundedPayload() && isNotSoftDeleted(incoming());
       allow delete: if false;
     }
 
     match /qc_inspections/{docId} {
       allow get: if isActiveStaff() && isValidDocId(docId);
       allow list: if isActiveStaff();
-      allow create, update: if isActiveStaff() && isValidDocId(docId) && isBoundedPayload();
+      allow create, update: if isActiveStaff() && isValidDocId(docId) && isBoundedPayload() && isNotSoftDeleted(incoming());
       allow delete: if false;
     }
 

@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertCircle,
   Bell,
+  Calendar,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -16,6 +17,7 @@ import {
   Lock,
   MessageSquareText,
   Recycle,
+  RefreshCw,
   Search,
   Send,
   ShieldCheck,
@@ -30,13 +32,21 @@ import {
   exportSopProductionExcel,
   exportSopQcExcel,
   exportSopScrapExcel,
+  flushPendingSopProduction,
+  flushPendingSopQc,
+  getSopProductionHistorySummary,
+  getSopQcHistorySummary,
   ParsedWhatsAppProdRow,
   ParsedWhatsAppQcRow,
   parseProductionWhatsAppText,
   parseQcWhatsAppText,
+  pollSopProduction,
+  pollSopQc,
   saveSopHandoverToFirebase,
   saveSopMixingToFirebase,
+  saveSopProductionBatchToFirebase,
   saveSopProductionToFirebase,
+  saveSopQcBatchToFirebase,
   saveSopQcToFirebase,
   saveSopScrapToFirebase,
 } from '../services/sopStore';
@@ -190,7 +200,17 @@ export const SopFloorApkView: React.FC<SopFloorApkViewProps> = ({
   // =====================================
   // 1. PRODUCTION JOB CARD + WHATSAPP PARSER
   // =====================================
-  const [pDate, setPDate] = useState(todayIso);
+  const prodHistoryMeta = useMemo(
+    () => getSopProductionHistorySummary(productionLogs),
+    [productionLogs]
+  );
+  const pDateTouchedRef = useRef(false);
+  const [pDate, setPDate] = useState(() => prodHistoryMeta.nextContinuationDate || todayIso);
+  useEffect(() => {
+    if (!pDateTouchedRef.current && prodHistoryMeta.nextContinuationDate) {
+      setPDate(prodHistoryMeta.nextContinuationDate);
+    }
+  }, [prodHistoryMeta.nextContinuationDate]);
   const [pShift, setPShift] = useState<'Day' | 'Night'>(shiftNow.shift);
   const [pDept, setPDept] = useState('Extrusion');
   const [pMachine, setPMachine] = useState(machines[0] || 'Extrusion Machine 1');
@@ -214,7 +234,23 @@ export const SopFloorApkView: React.FC<SopFloorApkViewProps> = ({
   const [pWaText, setPWaText] = useState('');
   const [pParsedRows, setPParsedRows] = useState<ParsedWhatsAppProdRow[]>([]);
   const [savingProd, setSavingProd] = useState(false);
+  const [syncingProdCloud, setSyncingProdCloud] = useState(false);
   const [showProdBackgroundRecords, setShowProdBackgroundRecords] = useState(false);
+
+  const handleSyncProdOnline = async () => {
+    setSyncingProdCloud(true);
+    try {
+      const pushed = await flushPendingSopProduction();
+      const latest = await pollSopProduction();
+      showMsg(
+        `Production synced online (${latest.length} records in cloud${pushed > 0 ? `, ${pushed} queued pushed` : ''}).`
+      );
+    } catch {
+      showMsg('Offline or waiting for cloud connection — local logs remain protected.', true);
+    } finally {
+      setSyncingProdCloud(false);
+    }
+  };
 
   // Unified Report Filters (Date Range, Presets, Shift, Machine, Search) matching Attendance & Machines Excel
   const [reportFromDate, setReportFromDate] = useState('');
@@ -349,34 +385,31 @@ export const SopFloorApkView: React.FC<SopFloorApkViewProps> = ({
     if (pParsedRows.length === 0) return;
     setSavingProd(true);
     try {
-      let savedCount = 0;
-      for (const row of pParsedRows) {
-        const rec: SopProductionRecord = {
-          id: `PRD-${Date.now()}-${Math.floor(Math.random() * 9000 + 1000)}`,
-          date: row.date,
-          shift: row.shift,
-          dept: row.dept || 'Extrusion',
-          machine: row.machine || machines[0] || 'Extrusion Machine 1',
-          operator: row.operator || pOperator,
-          assistant: row.assistant || pAssistant,
-          product: row.product || pProduct,
-          qty: row.qty || undefined,
-          unit: row.unit || 'GOOD PIECES',
-          prodKg: row.prodKg || 0,
-          scrapKg: row.scrapKg || 0,
-          wastageCdKg: row.wastageCdKg || 0,
-          reporter: row.reporter || currentUserName,
-          source: 'WHATSAPP_PARSER',
-          loggedBy: currentUserName,
-          upd: Date.now(),
-        };
-        await saveSopProductionToFirebase(rec);
-        savedCount++;
-      }
+      const now = Date.now();
+      const batchRecords: SopProductionRecord[] = pParsedRows.map((row, idx) => ({
+        id: `PRD-${now}-${idx}-${Math.floor(Math.random() * 900 + 100)}`,
+        date: row.date,
+        shift: row.shift,
+        dept: row.dept || 'Extrusion',
+        machine: row.machine || machines[0] || 'Extrusion Machine 1',
+        operator: row.operator || pOperator,
+        assistant: row.assistant || pAssistant,
+        product: row.product || pProduct,
+        qty: row.qty || undefined,
+        unit: row.unit || 'GOOD PIECES',
+        prodKg: row.prodKg || 0,
+        scrapKg: row.scrapKg || 0,
+        wastageCdKg: row.wastageCdKg || 0,
+        reporter: row.reporter || currentUserName,
+        source: 'WHATSAPP_PARSER',
+        loggedBy: currentUserName,
+        upd: now + idx,
+      }));
+      const res = await saveSopProductionBatchToFirebase(batchRecords);
       setPParsedRows([]);
       setPWaText('');
       showMsg(
-        `Phased & saved ${savedCount} production record(s) to background cloud storage. Scrap & Wastage now auto-link to Dispatch!`
+        `Phased ${res.saved} production record(s) to background (${res.cloudSynced}/${res.saved} synced online). Scrap & Wastage now auto-link to Dispatch!`
       );
     } finally {
       setSavingProd(false);
@@ -386,7 +419,14 @@ export const SopFloorApkView: React.FC<SopFloorApkViewProps> = ({
   // =====================================
   // 2. QC CHECK REPORT + WHATSAPP PARSER
   // =====================================
-  const [qDate, setQDate] = useState(todayIso);
+  const qcHistoryMeta = useMemo(() => getSopQcHistorySummary(qcChecks), [qcChecks]);
+  const qDateTouchedRef = useRef(false);
+  const [qDate, setQDate] = useState(() => qcHistoryMeta.nextContinuationDate || todayIso);
+  useEffect(() => {
+    if (!qDateTouchedRef.current && qcHistoryMeta.nextContinuationDate) {
+      setQDate(qcHistoryMeta.nextContinuationDate);
+    }
+  }, [qcHistoryMeta.nextContinuationDate]);
   const [qShift, setQShift] = useState<'Day' | 'Night'>(shiftNow.shift);
   const [qTime, setQTime] = useState(timeNow);
   const [qNo, setQNo] = useState('');
@@ -403,7 +443,23 @@ export const SopFloorApkView: React.FC<SopFloorApkViewProps> = ({
   const [qWaText, setQWaText] = useState('');
   const [qParsedRows, setQParsedRows] = useState<ParsedWhatsAppQcRow[]>([]);
   const [savingQc, setSavingQc] = useState(false);
+  const [syncingQcCloud, setSyncingQcCloud] = useState(false);
   const [showQcBackgroundRecords, setShowQcBackgroundRecords] = useState(false);
+
+  const handleSyncQcOnline = async () => {
+    setSyncingQcCloud(true);
+    try {
+      const pushed = await flushPendingSopQc();
+      const latest = await pollSopQc();
+      showMsg(
+        `QC checks synced online (${latest.length} records in cloud${pushed > 0 ? `, ${pushed} queued pushed` : ''}).`
+      );
+    } catch {
+      showMsg('Offline or waiting for cloud connection — local QC checks remain protected.', true);
+    } finally {
+      setSyncingQcCloud(false);
+    }
+  };
 
   const filteredQcCards = useMemo(
     () => MASTER_JOB_CARDS.filter((c) => c.toLowerCase().includes(qProductSearch.toLowerCase())),
@@ -538,38 +594,38 @@ export const SopFloorApkView: React.FC<SopFloorApkViewProps> = ({
     if (rowsToSave.length === 0) return;
     setSavingQc(true);
     try {
-      for (const r of rowsToSave) {
-        const rec: SopQcRecord = {
-          id: `QC-${Date.now()}-${Math.floor(Math.random() * 9000 + 1000)}`,
-          date: r.date,
-          shift: r.shift,
-          qcNo: r.qcNo || undefined,
-          machine: r.machine || qMachine,
-          product: r.product || qProduct,
-          pph: r.pph,
-          pphUnit: r.pphUnit || undefined,
-          kgsPerHr: r.kgsPerHr,
-          weightType: r.weightType || undefined,
-          weightKg: r.weightKg,
-          printing: r.printing || undefined,
-          lengthM: r.lengthM,
-          socketSize: r.socketSize || undefined,
-          dropBend: r.dropBend || 'Pass',
-          fitting: r.fitting || 'Pass',
-          color: r.color || 'Pass',
-          od: r.od,
-          idMm: r.idMm,
-          reporter: r.reporter || currentUserName,
-          source: 'WHATSAPP_PARSER',
-          loggedBy: currentUserName,
-          upd: Date.now(),
-        };
-        await saveSopQcToFirebase(rec);
-      }
-      const savedN = rowsToSave.length;
+      const now = Date.now();
+      const batchRecords: SopQcRecord[] = rowsToSave.map((r, idx) => ({
+        id: `QC-${now}-${idx}-${Math.floor(Math.random() * 900 + 100)}`,
+        date: r.date,
+        shift: r.shift,
+        qcNo: r.qcNo || undefined,
+        machine: r.machine || qMachine,
+        product: r.product || qProduct,
+        pph: r.pph,
+        pphUnit: r.pphUnit || undefined,
+        kgsPerHr: r.kgsPerHr,
+        weightType: r.weightType || undefined,
+        weightKg: r.weightKg,
+        printing: r.printing || undefined,
+        lengthM: r.lengthM,
+        socketSize: r.socketSize || undefined,
+        dropBend: r.dropBend || 'Pass',
+        fitting: r.fitting || 'Pass',
+        color: r.color || 'Pass',
+        od: r.od,
+        idMm: r.idMm,
+        reporter: r.reporter || currentUserName,
+        source: 'WHATSAPP_PARSER',
+        loggedBy: currentUserName,
+        upd: now + idx,
+      }));
+      const res = await saveSopQcBatchToFirebase(batchRecords);
       setQParsedRows([]);
       setQWaText('');
-      showMsg(`Saved ${savedN} QC record(s) silently to background cloud vault.`);
+      showMsg(
+        `Saved ${res.saved} QC record(s) to background (${res.cloudSynced}/${res.saved} synced online).`
+      );
     } finally {
       setSavingQc(false);
     }
@@ -602,34 +658,31 @@ export const SopFloorApkView: React.FC<SopFloorApkViewProps> = ({
     }
     setSavingProd(true);
     try {
-      let savedCount = 0;
-      for (const row of parsed) {
-        const rec: SopProductionRecord = {
-          id: `PRD-${Date.now()}-${Math.floor(Math.random() * 9000 + 1000)}`,
-          date: row.date,
-          shift: row.shift,
-          dept: row.dept || 'Extrusion',
-          machine: row.machine || machines[0] || 'Extrusion Machine 1',
-          operator: row.operator || pOperator,
-          assistant: row.assistant || pAssistant,
-          product: row.product || pProduct,
-          qty: row.qty || undefined,
-          unit: row.unit || 'GOOD PIECES',
-          prodKg: row.prodKg || 0,
-          scrapKg: row.scrapKg || 0,
-          wastageCdKg: row.wastageCdKg || 0,
-          reporter: row.reporter || currentUserName,
-          source: 'WHATSAPP_PARSER',
-          loggedBy: currentUserName,
-          upd: Date.now(),
-        };
-        await saveSopProductionToFirebase(rec);
-        savedCount++;
-      }
+      const now = Date.now();
+      const batchRecords: SopProductionRecord[] = parsed.map((row, idx) => ({
+        id: `PRD-${now}-${idx}-${Math.floor(Math.random() * 900 + 100)}`,
+        date: row.date,
+        shift: row.shift,
+        dept: row.dept || 'Extrusion',
+        machine: row.machine || machines[0] || 'Extrusion Machine 1',
+        operator: row.operator || pOperator,
+        assistant: row.assistant || pAssistant,
+        product: row.product || pProduct,
+        qty: row.qty || undefined,
+        unit: row.unit || 'GOOD PIECES',
+        prodKg: row.prodKg || 0,
+        scrapKg: row.scrapKg || 0,
+        wastageCdKg: row.wastageCdKg || 0,
+        reporter: row.reporter || currentUserName,
+        source: 'WHATSAPP_PARSER',
+        loggedBy: currentUserName,
+        upd: now + idx,
+      }));
+      const res = await saveSopProductionBatchToFirebase(batchRecords);
       setPParsedRows([]);
       setPWaText('');
       showMsg(
-        `Phased & saved ${savedCount} production record(s) to background vault. Scrap & Wastage now auto-link to Dispatch!`
+        `Phased ${res.saved} production record(s) to background (${res.cloudSynced}/${res.saved} synced online). Scrap & Wastage now auto-link to Dispatch!`
       );
     } finally {
       setSavingProd(false);
@@ -1545,6 +1598,60 @@ export const SopFloorApkView: React.FC<SopFloorApkViewProps> = ({
       {/* ================================================= */}
       {activeSubTab === 'production' && (
         <div className="space-y-4">
+          {/* Attendance-Logger Parity: Background Count Pill & Last Logged / Continuation Strip */}
+          <div className="rounded-2xl border border-sky-500/35 bg-slate-900/95 px-4 py-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-3 py-1 text-xs font-semibold text-emerald-300 flex items-center gap-1.5">
+                  <Database className="h-3.5 w-3.5" />
+                  <span>{prodHistoryMeta.totalRecords.toLocaleString()} Production Logs in Background</span>
+                </span>
+                <button
+                  type="button"
+                  disabled={syncingProdCloud}
+                  onClick={handleSyncProdOnline}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 px-3 py-1 text-xs font-bold text-sky-300 transition disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3 w-3 ${syncingProdCloud ? 'animate-spin' : ''}`} />
+                  <span>{syncingProdCloud ? 'Syncing...' : 'Sync Online'}</span>
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  pDateTouchedRef.current = false;
+                  setPDate(prodHistoryMeta.nextContinuationDate);
+                  showMsg(`Entry date set to continuation date ${prodHistoryMeta.nextContinuationDate}.`);
+                }}
+                className="rounded-xl bg-emerald-500/15 border border-emerald-500/35 hover:bg-emerald-500/25 px-3 py-1 text-[11px] font-bold text-emerald-300 transition"
+              >
+                When to Start: {prodHistoryMeta.nextContinuationDate}
+              </button>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs border-t border-slate-800/80 pt-2">
+              <div className="flex items-start sm:items-center gap-2 text-slate-200">
+                <Calendar className="h-4 w-4 text-sky-400 shrink-0 mt-0.5 sm:mt-0" />
+                <div>
+                  <span className="font-bold text-white">Last Logged Date:</span>{' '}
+                  <span className="text-sky-300 font-semibold">
+                    {prodHistoryMeta.latestDate
+                      ? `${prodHistoryMeta.latestDate} (${prodHistoryMeta.latestShift} Shift${prodHistoryMeta.latestMachine ? ` · ${prodHistoryMeta.latestMachine}` : ''})`
+                      : 'No logs yet'}
+                  </span>
+                  {prodHistoryMeta.earliestDate && (
+                    <span className="text-slate-400">
+                      {' '}• Archive range: {prodHistoryMeta.earliestDate} – {prodHistoryMeta.latestDate}
+                    </span>
+                  )}
+                </div>
+              </div>
+              <span className="text-[11px] text-slate-400">
+                New entries &amp; WhatsApp imports continue from <b className="text-emerald-300">{prodHistoryMeta.nextContinuationDate}</b>
+              </span>
+            </div>
+          </div>
+
           {/* Embedded WhatsApp Production Parser */}
           <div className="rounded-2xl border border-sky-500/35 bg-slate-900/95 p-4 sm:p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
@@ -1554,7 +1661,7 @@ export const SopFloorApkView: React.FC<SopFloorApkViewProps> = ({
                   <span>WhatsApp Production Report Parser (Feeds Dispatch Scrap &amp; Wastage)</span>
                 </h3>
                 <p className="text-[11px] text-slate-400">
-                  Paste WhatsApp shift production reports. Misspelled headers, IM/LINE machine names, units, Scrap, and Cut Dust (CD) are extracted automatically and saved to background logs.
+                  Latest recorded production: <b className="text-slate-200">{prodHistoryMeta.latestDate || 'None yet'}</b>. Paste WhatsApp shift production reports to save directly into online cloud background storage.
                 </p>
               </div>
             </div>
@@ -1681,12 +1788,27 @@ export const SopFloorApkView: React.FC<SopFloorApkViewProps> = ({
               </h3>
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-400 mb-1">Date</label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-[10px] font-bold text-slate-400">Date</label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        pDateTouchedRef.current = false;
+                        setPDate(prodHistoryMeta.nextContinuationDate);
+                      }}
+                      className="text-[10px] font-bold text-sky-400 hover:underline"
+                    >
+                      Continue ({prodHistoryMeta.nextContinuationDate})
+                    </button>
+                  </div>
                   <input
                     type="date"
                     required
                     value={pDate}
-                    onChange={(e) => setPDate(e.target.value)}
+                    onChange={(e) => {
+                      pDateTouchedRef.current = true;
+                      setPDate(e.target.value);
+                    }}
                     className="w-full rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
                   />
                 </div>
@@ -2073,11 +2195,70 @@ export const SopFloorApkView: React.FC<SopFloorApkViewProps> = ({
       {/* ================================================= */}
       {activeSubTab === 'qc' && (
         <div className="space-y-4">
+          {/* Attendance-Logger Parity: Background Count Pill & Last Logged / Continuation Strip */}
+          <div className="rounded-2xl border border-indigo-500/35 bg-slate-900/95 px-4 py-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-3 py-1 text-xs font-semibold text-emerald-300 flex items-center gap-1.5">
+                  <Database className="h-3.5 w-3.5" />
+                  <span>{qcHistoryMeta.totalRecords.toLocaleString()} QC Checks in Background</span>
+                </span>
+                <button
+                  type="button"
+                  disabled={syncingQcCloud}
+                  onClick={handleSyncQcOnline}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/40 bg-indigo-500/15 hover:bg-indigo-500/25 px-3 py-1 text-xs font-bold text-indigo-300 transition disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3 w-3 ${syncingQcCloud ? 'animate-spin' : ''}`} />
+                  <span>{syncingQcCloud ? 'Syncing...' : 'Sync Online'}</span>
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  qDateTouchedRef.current = false;
+                  setQDate(qcHistoryMeta.nextContinuationDate);
+                  showMsg(`QC entry date set to continuation date ${qcHistoryMeta.nextContinuationDate}.`);
+                }}
+                className="rounded-xl bg-emerald-500/15 border border-emerald-500/35 hover:bg-emerald-500/25 px-3 py-1 text-[11px] font-bold text-emerald-300 transition"
+              >
+                When to Start: {qcHistoryMeta.nextContinuationDate}
+              </button>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs border-t border-slate-800/80 pt-2">
+              <div className="flex items-start sm:items-center gap-2 text-slate-200">
+                <Calendar className="h-4 w-4 text-indigo-400 shrink-0 mt-0.5 sm:mt-0" />
+                <div>
+                  <span className="font-bold text-white">Last Logged Date:</span>{' '}
+                  <span className="text-indigo-300 font-semibold">
+                    {qcHistoryMeta.latestDate
+                      ? `${qcHistoryMeta.latestDate} (${qcHistoryMeta.latestShift} Shift${qcHistoryMeta.latestMachine ? ` · ${qcHistoryMeta.latestMachine}` : ''})`
+                      : 'No QC checks yet'}
+                  </span>
+                  {qcHistoryMeta.earliestDate && (
+                    <span className="text-slate-400">
+                      {' '}• Archive range: {qcHistoryMeta.earliestDate} – {qcHistoryMeta.latestDate}
+                    </span>
+                  )}
+                </div>
+              </div>
+              <span className="text-[11px] text-slate-400">
+                New QC checks &amp; WhatsApp imports continue from <b className="text-emerald-300">{qcHistoryMeta.nextContinuationDate}</b>
+              </span>
+            </div>
+          </div>
+
           <div className="rounded-2xl border border-indigo-500/35 bg-slate-900/95 p-4 sm:p-5 space-y-3">
-            <h3 className="text-sm font-black text-white flex items-center gap-2 border-b border-slate-800 pb-2">
-              <MessageSquareText className="h-4 w-4 text-indigo-400" />
-              <span>WhatsApp QC Check Report Parser</span>
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+              <h3 className="text-sm font-black text-white flex items-center gap-2">
+                <MessageSquareText className="h-4 w-4 text-indigo-400" />
+                <span>WhatsApp QC Check Report Parser</span>
+              </h3>
+              <span className="text-[11px] text-slate-400">
+                Latest QC check: <b className="text-slate-200">{qcHistoryMeta.latestDate || 'None yet'}</b>
+              </span>
+            </div>
             <textarea
               rows={4}
               value={qWaText}
@@ -2186,12 +2367,27 @@ export const SopFloorApkView: React.FC<SopFloorApkViewProps> = ({
               </h3>
               <div className="grid grid-cols-3 gap-2">
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-400 mb-1">Date</label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-[10px] font-bold text-slate-400">Date</label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        qDateTouchedRef.current = false;
+                        setQDate(qcHistoryMeta.nextContinuationDate);
+                      }}
+                      className="text-[10px] font-bold text-indigo-400 hover:underline"
+                    >
+                      Continue
+                    </button>
+                  </div>
                   <input
                     type="date"
                     required
                     value={qDate}
-                    onChange={(e) => setQDate(e.target.value)}
+                    onChange={(e) => {
+                      qDateTouchedRef.current = true;
+                      setQDate(e.target.value);
+                    }}
                     className="w-full rounded-xl border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white"
                   />
                 </div>

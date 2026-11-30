@@ -498,12 +498,19 @@ export function subscribeUploadedBackgroundDispatches(
       .catch(() => {});
     start();
   };
+  const handleFocusOrVisibility = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    handleOnline();
+  };
   if (typeof window !== 'undefined') {
     window.addEventListener('online', handleOnline);
+    window.addEventListener('focus', handleFocusOrVisibility);
+    document.addEventListener('visibilitychange', handleFocusOrVisibility);
   }
 
   const pollTimer = setInterval(() => {
     if (cancelled) return;
+    flushPendingUploadedBackgroundDispatches().catch(() => {});
     pollUploadedBackgroundDispatches()
       .then((merged) => {
         if (!cancelled) onUpdate(merged);
@@ -518,6 +525,8 @@ export function subscribeUploadedBackgroundDispatches(
     clearInterval(pollTimer);
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', handleOnline);
+      window.removeEventListener('focus', handleFocusOrVisibility);
+      document.removeEventListener('visibilitychange', handleFocusOrVisibility);
     }
     unsub();
   };
@@ -632,28 +641,36 @@ export async function saveProductionPlanBatch(
   const syncedIds = new Set<string>();
   try {
     await ensureFirebaseAuth();
-    for (const item of items) {
-      try {
-        const syncTs = Math.max(Date.now(), item.upd || 0);
-        await setDocWithTimeout(
-          doc(db, PLAN_COLLECTION, item.id),
-          sanitizeObj({ ...item, sy: syncTs }),
-          { merge: true }
-        );
-        clearFirestorePathBlockedByRules(PLAN_COLLECTION);
-        removeFromQueue(PLAN_PENDING_KEY, item.id);
-        syncedIds.add(item.id);
-        cloudSynced++;
-      } catch (err: any) {
-        if (isPermissionDeniedError(err)) {
-          markFirestorePathBlockedByRules(PLAN_COLLECTION);
-          addToQueue(PLAN_PENDING_KEY, item.id);
-        } else if (isNonRetryableFirestoreError(err)) {
-          removeFromQueue(PLAN_PENDING_KEY, item.id);
-        } else {
-          addToQueue(PLAN_PENDING_KEY, item.id);
-        }
-      }
+    const chunkSize = 10;
+    for (let i = 0; i < items.length; i += chunkSize) {
+      const slice = items.slice(i, i + chunkSize);
+      const results = await Promise.all(
+        slice.map(async (item) => {
+          try {
+            const syncTs = Math.max(Date.now(), item.upd || 0);
+            await setDocWithTimeout(
+              doc(db, PLAN_COLLECTION, item.id),
+              sanitizeObj({ ...item, sy: syncTs }),
+              { merge: true }
+            );
+            clearFirestorePathBlockedByRules(PLAN_COLLECTION);
+            removeFromQueue(PLAN_PENDING_KEY, item.id);
+            syncedIds.add(item.id);
+            return true;
+          } catch (err: any) {
+            if (isPermissionDeniedError(err)) {
+              markFirestorePathBlockedByRules(PLAN_COLLECTION);
+              addToQueue(PLAN_PENDING_KEY, item.id);
+            } else if (isNonRetryableFirestoreError(err)) {
+              removeFromQueue(PLAN_PENDING_KEY, item.id);
+            } else {
+              addToQueue(PLAN_PENDING_KEY, item.id);
+            }
+            return false;
+          }
+        })
+      );
+      cloudSynced += results.filter(Boolean).length;
     }
     if (syncedIds.size > 0) {
       const syncTs = Date.now();
@@ -735,7 +752,7 @@ export async function replaceProductionPlanWithSignature(params: {
       })
     );
 
-  // Stamp newly attached plan items with unique batch IDs + Admin Digital Signature
+  // Stamp newly attached plan items with unique batch IDs + Admin Digital Signature (full signature on batch lead item to keep cloud payloads fast)
   const signedNewItems: ProductionPlanItem[] = params.newPlanItems.map((item, idx) => {
     const prodKey = item.product.toUpperCase().replace(/[^A-Z0-9]+/g, '_').slice(0, 42);
     const machKey = item.machine ? `-${item.machine.replace(/[^A-Z0-9]+/gi, '_')}` : '';
@@ -744,7 +761,7 @@ export async function replaceProductionPlanWithSignature(params: {
       id: `PLAN-${params.selectedMonth}-${nowMs}-${idx + 1}-${prodKey}${machKey}`,
       month: params.selectedMonth,
       batchId,
-      adminSignature: params.adminSignature,
+      adminSignature: idx === 0 ? params.adminSignature : undefined,
       signedBy: params.adminName || 'Plant Admin',
       signedAt: nowIso,
       uploadedBy: params.adminName || item.uploadedBy || 'Plant Admin',
@@ -761,31 +778,41 @@ export async function replaceProductionPlanWithSignature(params: {
   notifyCloudSyncBus('production_plans');
 
   let cloudSynced = 0;
+  let lastCloudError: string | undefined;
   const syncedIds = new Set<string>();
   try {
     await ensureFirebaseAuth();
-    for (const item of allUpdated) {
-      try {
-        const syncTs = Math.max(Date.now(), item.upd || 0);
-        await setDocWithTimeout(
-          doc(db, PLAN_COLLECTION, item.id),
-          sanitizeObj({ ...item, sy: syncTs }),
-          { merge: true }
-        );
-        clearFirestorePathBlockedByRules(PLAN_COLLECTION);
-        removeFromQueue(PLAN_PENDING_KEY, item.id);
-        syncedIds.add(item.id);
-        cloudSynced++;
-      } catch (err: any) {
-        if (isPermissionDeniedError(err)) {
-          markFirestorePathBlockedByRules(PLAN_COLLECTION);
-          addToQueue(PLAN_PENDING_KEY, item.id);
-        } else if (isNonRetryableFirestoreError(err)) {
-          removeFromQueue(PLAN_PENDING_KEY, item.id);
-        } else {
-          addToQueue(PLAN_PENDING_KEY, item.id);
-        }
-      }
+    const chunkSize = 10;
+    for (let i = 0; i < allUpdated.length; i += chunkSize) {
+      const slice = allUpdated.slice(i, i + chunkSize);
+      const results = await Promise.all(
+        slice.map(async (item) => {
+          try {
+            const syncTs = Math.max(Date.now(), item.upd || 0);
+            await setDocWithTimeout(
+              doc(db, PLAN_COLLECTION, item.id),
+              sanitizeObj({ ...item, sy: syncTs }),
+              { merge: true }
+            );
+            clearFirestorePathBlockedByRules(PLAN_COLLECTION);
+            removeFromQueue(PLAN_PENDING_KEY, item.id);
+            syncedIds.add(item.id);
+            return true;
+          } catch (err: any) {
+            lastCloudError = err?.message || String(err);
+            if (isPermissionDeniedError(err)) {
+              markFirestorePathBlockedByRules(PLAN_COLLECTION);
+              addToQueue(PLAN_PENDING_KEY, item.id);
+            } else if (isNonRetryableFirestoreError(err)) {
+              removeFromQueue(PLAN_PENDING_KEY, item.id);
+            } else {
+              addToQueue(PLAN_PENDING_KEY, item.id);
+            }
+            return false;
+          }
+        })
+      );
+      cloudSynced += results.filter(Boolean).length;
     }
     if (syncedIds.size > 0) {
       const syncTs = Date.now();
@@ -796,10 +823,21 @@ export async function replaceProductionPlanWithSignature(params: {
         )
       );
     }
-  } catch {
+  } catch (err: any) {
+    lastCloudError = err?.message || String(err);
     allUpdated.forEach((i) => addToQueue(PLAN_PENDING_KEY, i.id));
   }
   notifyCloudSyncBus('production_plans');
+
+  if (cloudSynced === 0) {
+    return {
+      ok: false,
+      saved: signedNewItems.length,
+      replacedCount: supersededOldItems.length,
+      cloudSynced: 0,
+      error: `Saved ${signedNewItems.length} plan item(s) locally and queued for retry, but Cloud Firestore sync did not complete (${lastCloudError || 'check network or Admin verification'}). Other devices will see it as soon as cloud sync succeeds.`,
+    };
+  }
 
   return {
     ok: true,
@@ -986,8 +1024,14 @@ export function subscribeProductionPlans(onUpdate: (items: ProductionPlanItem[])
       .catch(() => {});
     start();
   };
+  const handleFocusOrVisibility = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    handleOnline();
+  };
   if (typeof window !== 'undefined') {
     window.addEventListener('online', handleOnline);
+    window.addEventListener('focus', handleFocusOrVisibility);
+    document.addEventListener('visibilitychange', handleFocusOrVisibility);
   }
 
   const pollTimer = setInterval(() => {
@@ -1007,6 +1051,8 @@ export function subscribeProductionPlans(onUpdate: (items: ProductionPlanItem[])
     clearInterval(pollTimer);
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', handleOnline);
+      window.removeEventListener('focus', handleFocusOrVisibility);
+      document.removeEventListener('visibilitychange', handleFocusOrVisibility);
     }
     unsub();
   };
