@@ -443,6 +443,15 @@ export default function App() {
       swatchClass: 'bg-slate-50 border-slate-300',
       bgClass: 'bg-[#F8FAFC] text-slate-900',
       isDarkCanvas: false,
+      sidebarBg: 'bg-[#E2EAF4] border-[#BDD0E4] text-slate-900',
+      sidebarCard: 'border-[#B4C6DC] bg-[#D3DFEE]',
+      sidebarGroupText: 'text-slate-700',
+      sidebarItemIdle: 'border-transparent text-slate-900 hover:bg-[#D3DFEE]',
+      sidebarIconIdle: 'bg-[#D3DFEE] text-[#0F1E36]',
+      sidebarItemActive: 'bg-[#0F1E36] text-white border-[#0F1E36] shadow-2xs',
+      sidebarSubtleText: 'text-slate-700',
+      sidebarBorderTop: 'border-[#BDD0E4]',
+      dividerClass: 'bg-[#C4D4E6] border-x border-[#A8BCD4]',
     },
     {
       id: 'cream',
@@ -450,6 +459,15 @@ export default function App() {
       swatchClass: 'bg-[#FAF6EE] border-amber-200',
       bgClass: 'bg-[#FAF6EE] text-slate-900',
       isDarkCanvas: false,
+      sidebarBg: 'bg-[#EBE0C9] border-[#CBB994] text-slate-900',
+      sidebarCard: 'border-[#C2AE85] bg-[#DFD0B2]',
+      sidebarGroupText: 'text-slate-800',
+      sidebarItemIdle: 'border-transparent text-slate-900 hover:bg-[#DFD0B2]',
+      sidebarIconIdle: 'bg-[#DFD0B2] text-[#0F1E36]',
+      sidebarItemActive: 'bg-[#0F1E36] text-white border-[#0F1E36] shadow-2xs',
+      sidebarSubtleText: 'text-slate-700',
+      sidebarBorderTop: 'border-[#CBB994]',
+      dividerClass: 'bg-[#D7C4A0] border-x border-[#BEA87D]',
     },
     {
       id: 'pearl',
@@ -457,6 +475,15 @@ export default function App() {
       swatchClass: 'bg-slate-200 border-slate-300',
       bgClass: 'bg-[#E2E8F0] text-slate-900',
       isDarkCanvas: false,
+      sidebarBg: 'bg-[#CAD5E3] border-[#A6B7CC] text-slate-900',
+      sidebarCard: 'border-[#9BB0C7] bg-[#BCC9DA]',
+      sidebarGroupText: 'text-slate-700',
+      sidebarItemIdle: 'border-transparent text-slate-900 hover:bg-[#BCC9DA]',
+      sidebarIconIdle: 'bg-[#BCC9DA] text-[#0F1E36]',
+      sidebarItemActive: 'bg-[#0F1E36] text-white border-[#0F1E36] shadow-2xs',
+      sidebarSubtleText: 'text-slate-700',
+      sidebarBorderTop: 'border-[#A6B7CC]',
+      dividerClass: 'bg-[#B3C2D6] border-x border-[#99ACC4]',
     },
     {
       id: 'formal_slate',
@@ -464,6 +491,15 @@ export default function App() {
       swatchClass: 'bg-[#D8E1EC] border-slate-400',
       bgClass: 'bg-[#D8E1EC] text-slate-900',
       isDarkCanvas: false,
+      sidebarBg: 'bg-[#C0CDE0] border-[#9BB0CA] text-slate-900',
+      sidebarCard: 'border-[#8FA5C2] bg-[#B1C1D7]',
+      sidebarGroupText: 'text-slate-800',
+      sidebarItemIdle: 'border-transparent text-slate-900 hover:bg-[#B1C1D7]',
+      sidebarIconIdle: 'bg-[#B1C1D7] text-[#0F1E36]',
+      sidebarItemActive: 'bg-[#0F1E36] text-white border-[#0F1E36] shadow-2xs',
+      sidebarSubtleText: 'text-slate-800',
+      sidebarBorderTop: 'border-[#9BB0CA]',
+      dividerClass: 'bg-[#A7B9D2] border-x border-[#8B9FB9]',
     },
     {
       id: 'steel_slate',
@@ -471,6 +507,15 @@ export default function App() {
       swatchClass: 'bg-[#CBD5E1] border-slate-400',
       bgClass: 'bg-[#CBD5E1] text-slate-900',
       isDarkCanvas: false,
+      sidebarBg: 'bg-[#B2C0D2] border-[#8EA1B8] text-slate-900',
+      sidebarCard: 'border-[#8297B0] bg-[#A3B3C7]',
+      sidebarGroupText: 'text-slate-800',
+      sidebarItemIdle: 'border-transparent text-slate-900 hover:bg-[#A3B3C7]',
+      sidebarIconIdle: 'bg-[#A3B3C7] text-[#0F1E36]',
+      sidebarItemActive: 'bg-[#0F1E36] text-white border-[#0F1E36] shadow-2xs',
+      sidebarSubtleText: 'text-slate-800',
+      sidebarBorderTop: 'border-[#8EA1B8]',
+      dividerClass: 'bg-[#99ABC1] border-x border-[#7E92AB]',
     },
     {
       id: 'linen',
@@ -478,6 +523,15 @@ export default function App() {
       swatchClass: 'bg-[#F5F1E8] border-stone-300',
       bgClass: 'bg-[#F5F1E8] text-slate-900',
       isDarkCanvas: false,
+      sidebarBg: 'bg-[#E2DACA] border-[#C1B69F] text-slate-900',
+      sidebarCard: 'border-[#B6A98F] bg-[#D6CCB8]',
+      sidebarGroupText: 'text-slate-800',
+      sidebarItemIdle: 'border-transparent text-slate-900 hover:bg-[#D6CCB8]',
+      sidebarIconIdle: 'bg-[#D6CCB8] text-[#0F1E36]',
+      sidebarItemActive: 'bg-[#0F1E36] text-white border-[#0F1E36] shadow-2xs',
+      sidebarSubtleText: 'text-slate-700',
+      sidebarBorderTop: 'border-[#C1B69F]',
+      dividerClass: 'bg-[#CBC0A8] border-x border-[#B3A58A]',
     },
     {
       id: 'navy',
@@ -485,6 +539,15 @@ export default function App() {
       swatchClass: 'bg-[#0F1E36] border-slate-600',
       bgClass: 'bg-[#0F172A] text-slate-100',
       isDarkCanvas: true,
+      sidebarBg: 'bg-[#0A1426] border-[#1E3A5F] text-slate-100',
+      sidebarCard: 'border-[#1E3A5F] bg-[#122442]',
+      sidebarGroupText: 'text-slate-400',
+      sidebarItemIdle: 'border-transparent text-slate-200 hover:bg-[#162947] hover:text-white',
+      sidebarIconIdle: 'bg-[#162947] text-slate-300',
+      sidebarItemActive: 'bg-[#1E3A5F] text-white border-[#3E6396] shadow-2xs',
+      sidebarSubtleText: 'text-slate-300',
+      sidebarBorderTop: 'border-[#1E3A5F]',
+      dividerClass: 'bg-gradient-to-b from-[#1E3A5F] via-[#0A1426] to-[#1E3A5F] border-x border-[#2B4B78]',
     },
     {
       id: 'charcoal',
@@ -492,6 +555,15 @@ export default function App() {
       swatchClass: 'bg-zinc-900 border-zinc-600',
       bgClass: 'bg-[#18181B] text-slate-100',
       isDarkCanvas: true,
+      sidebarBg: 'bg-[#111114] border-zinc-800 text-slate-100',
+      sidebarCard: 'border-zinc-700 bg-[#1A1A20]',
+      sidebarGroupText: 'text-zinc-400',
+      sidebarItemIdle: 'border-transparent text-zinc-200 hover:bg-[#1C1C22] hover:text-white',
+      sidebarIconIdle: 'bg-[#1C1C22] text-zinc-300',
+      sidebarItemActive: 'bg-zinc-800 text-white border-zinc-600 shadow-2xs',
+      sidebarSubtleText: 'text-zinc-300',
+      sidebarBorderTop: 'border-zinc-800',
+      dividerClass: 'bg-gradient-to-b from-zinc-800 via-[#111114] to-zinc-800 border-x border-zinc-700',
     },
   ] as const;
 
@@ -2120,28 +2192,32 @@ export default function App() {
           />
         )}
 
-        {/* LEFT NAVIGATION PANEL (Executive Navy) */}
+        {/* LEFT NAVIGATION PANEL (Matches Selected Display Theme — Slightly Darker Formal Shade) */}
         <aside
           className={`${
             mobileMenuOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
-          } fixed md:static inset-y-0 left-0 z-30 w-64 md:w-60 shrink-0 bg-[#0F1E36] border-r border-[#1E3A5F] flex flex-col justify-between transition-transform duration-200 pt-16 md:pt-4 pb-4 px-3 overflow-y-auto print:hidden`}
+          } fixed md:static inset-y-0 left-0 z-30 w-64 md:w-60 shrink-0 border-r flex flex-col justify-between transition-all duration-200 pt-16 md:pt-4 pb-4 px-3 overflow-y-auto print:hidden ${activeDisplayTheme.sidebarBg}`}
         >
           <div className="space-y-4">
             {/* Official LG PLAST Factory Brand Card */}
-            <div className="rounded-lg border border-white/15 bg-white p-2.5 flex items-center justify-center shadow-2xs">
+            <div className={`rounded-lg border p-2.5 flex items-center justify-center shadow-2xs bg-white ${
+              activeDisplayTheme.isDarkCanvas ? 'border-white/15' : 'border-slate-300/80'
+            }`}>
               <LgplastLogo size="md" variant="light" />
             </div>
 
             {/* Confidentiality Clearance Card */}
-            <div className="rounded-lg border border-[#1E3A5F] bg-[#162947] p-3 space-y-1">
+            <div className={`rounded-lg border p-3 space-y-1 transition-colors ${activeDisplayTheme.sidebarCard}`}>
               <div className="flex items-center justify-between">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-300">
+                <span className={`text-[10px] font-semibold uppercase tracking-wider ${activeDisplayTheme.sidebarSubtleText}`}>
                   Access Clearance
                 </span>
-                <Lock className="h-3 w-3 text-slate-300" />
+                <Lock className={`h-3 w-3 ${activeDisplayTheme.sidebarSubtleText}`} />
               </div>
-              <div className="text-xs font-semibold text-white truncate">{effectiveRoleLabel}</div>
-              <div className="text-[10px] text-slate-300 truncate">{user.email}</div>
+              <div className={`text-xs font-semibold truncate ${activeDisplayTheme.isDarkCanvas ? 'text-white' : 'text-slate-900'}`}>
+                {effectiveRoleLabel}
+              </div>
+              <div className={`text-[10px] truncate ${activeDisplayTheme.sidebarSubtleText}`}>{user.email}</div>
             </div>
 
             {/* Section Menu Buttons (Arranged by Floor Operational Importance) */}
@@ -2151,7 +2227,7 @@ export default function App() {
                 if (groupItems.length === 0) return null;
                 return (
                   <div key={groupTitle} className="space-y-1">
-                    <div className="px-2 pt-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    <div className={`px-2 pt-1 text-[10px] font-semibold uppercase tracking-wider ${activeDisplayTheme.sidebarGroupText}`}>
                       {groupTitle}
                     </div>
                     {groupItems.map((item) => {
@@ -2161,16 +2237,16 @@ export default function App() {
                           key={item.id}
                           type="button"
                           onClick={() => handleSelectNavTab(item.id)}
-                          className={`w-full flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-left transition ${
+                          className={`w-full flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-left border transition ${
                             isActive
-                              ? 'bg-[#1E3A5F] text-white border border-[#3E6396] shadow-2xs'
-                              : 'border border-transparent text-slate-200 hover:bg-[#162947] hover:text-white'
+                              ? activeDisplayTheme.sidebarItemActive
+                              : activeDisplayTheme.sidebarItemIdle
                           }`}
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
                             <span
                               className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md ${
-                                isActive ? 'bg-white/15 text-white' : 'bg-[#162947] text-slate-300'
+                                isActive ? 'bg-white/15 text-white' : activeDisplayTheme.sidebarIconIdle
                               }`}
                             >
                               {item.icon}
@@ -2179,14 +2255,22 @@ export default function App() {
                               <div className="text-xs font-semibold truncate flex items-center gap-1.5">
                                 <span>{item.label}</span>
                                 {item.adminTag && (
-                                  <span className="rounded bg-white/15 px-1 py-0.5 text-[8px] font-semibold text-slate-200 border border-white/20">
+                                  <span
+                                    className={`rounded px-1 py-0.5 text-[8px] font-semibold border ${
+                                      isActive || activeDisplayTheme.isDarkCanvas
+                                        ? 'bg-white/15 text-slate-200 border-white/20'
+                                        : 'bg-[#0F1E36]/10 text-[#0F1E36] border-[#0F1E36]/25'
+                                    }`}
+                                  >
                                     ADMIN
                                   </span>
                                 )}
                               </div>
                               <div
                                 className={`text-[10px] truncate ${
-                                  isActive ? 'text-slate-200' : 'text-slate-400'
+                                  isActive
+                                    ? 'text-slate-200'
+                                    : activeDisplayTheme.sidebarSubtleText
                                 }`}
                               >
                                 {item.subtitle}
@@ -2208,16 +2292,18 @@ export default function App() {
             </nav>
           </div>
 
-          <div className="pt-4 mt-4 border-t border-[#1E3A5F] px-2 text-[10px] text-slate-400 space-y-1">
-            <div className="font-semibold text-slate-300">Audit Record Policy</div>
+          <div className={`pt-4 mt-4 border-t px-2 text-[10px] space-y-1 ${activeDisplayTheme.sidebarBorderTop} ${activeDisplayTheme.sidebarSubtleText}`}>
+            <div className={`font-semibold ${activeDisplayTheme.isDarkCanvas ? 'text-slate-300' : 'text-slate-900'}`}>
+              Audit Record Policy
+            </div>
             <div>Submitted production and dispatch entries are locked for compliance.</div>
           </div>
         </aside>
 
-        {/* EXACT 0.2CM VERTICAL DIVIDING BAR (Executive Navy) */}
+        {/* EXACT 0.2CM VERTICAL DIVIDING BAR (Theme-Matched Formal Divider) */}
         <div
           aria-hidden="true"
-          className="w-[0.2cm] shrink-0 bg-gradient-to-b from-[#1E3A5F] via-[#0F1E36] to-[#1E3A5F] border-x border-[#2B4B78] print:hidden"
+          className={`w-[0.2cm] shrink-0 transition-colors duration-200 print:hidden ${activeDisplayTheme.dividerClass}`}
           title="LG PLAST Workspace Divider"
         />
 
@@ -2244,10 +2330,21 @@ export default function App() {
 
           <div className="relative z-10 mx-auto max-w-6xl space-y-4">
             {/* Compact Display Bar: Formal Dropdown Colour Selector Only + Screen Awake Toggle */}
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-300/90 bg-white/95 px-3.5 py-2 text-[11px] text-slate-700 shadow-2xs print:hidden">
+            <div
+              className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-[11px] shadow-2xs print:hidden transition-colors ${
+                activeDisplayTheme.isDarkCanvas
+                  ? 'border-slate-700 bg-slate-900/95 text-slate-200'
+                  : 'border-slate-300/90 bg-white/95 text-slate-700'
+              }`}
+            >
               <div className="flex items-center gap-2 font-medium">
                 <span className={`inline-block h-3 w-3 rounded border ${activeDisplayTheme.swatchClass}`} />
-                <label htmlFor="lgplast-theme-select" className="text-slate-600 font-semibold">
+                <label
+                  htmlFor="lgplast-theme-select"
+                  className={`font-semibold ${
+                    activeDisplayTheme.isDarkCanvas ? 'text-slate-300' : 'text-slate-600'
+                  }`}
+                >
                   Display Theme:
                 </label>
                 <select
@@ -2255,7 +2352,11 @@ export default function App() {
                   aria-label="Select display background colour"
                   value={activeDisplayTheme.id}
                   onChange={(e) => handleSelectDisplayTheme(e.target.value)}
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-900 focus:border-[#0F1E36] focus:outline-none focus:ring-1 focus:ring-[#0F1E36]"
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold focus:outline-none focus:ring-1 ${
+                    activeDisplayTheme.isDarkCanvas
+                      ? 'border-slate-700 bg-slate-950 text-slate-100 focus:border-sky-400 focus:ring-sky-400'
+                      : 'border-slate-300 bg-white text-slate-900 focus:border-[#0F1E36] focus:ring-[#0F1E36]'
+                  }`}
                 >
                   {DISPLAY_THEMES.map((theme) => (
                     <option key={theme.id} value={theme.id}>
@@ -2421,6 +2522,12 @@ export default function App() {
                     />
                   )}
 
+                {activeDowntimeTab !== 'status' && (
+                  <div
+                    className="lgplast-section-shell space-y-4"
+                    data-section-theme={activeDisplayTheme.id}
+                    data-section-mode={activeDisplayTheme.isDarkCanvas ? 'dark' : 'light'}
+                  >
                 {activeDowntimeTab === 'log' && (isAdmin || effectivePermissions.logDowntime) && (
                   <LogDowntimeView
                     machines={machines}
@@ -2652,6 +2759,8 @@ export default function App() {
                       onOpenInstallModal={() => setIsInstallModalOpen(true)}
                     />
                   )}
+                  </div>
+                )}
               </Suspense>
             )}
           </div>

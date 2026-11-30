@@ -17,3 +17,351 @@
     font-variant-numeric: tabular-nums;
   }
 }
+
+/* ============================================================================
+   LG PLAST Formal Multi-Tier Workspace Color System
+   Tier 1: Display Canvas Background (in App.tsx)
+   Tier 2: Machine Status Dashboard (1 step darker — in MachineStatusBoard.tsx)
+   Tier 3: All Other Operational Sections & Category Views (2 steps darker)
+   ============================================================================ */
+@media screen {
+  .lgplast-section-shell[data-section-theme="white"] {
+    --sec-card: #D4DEEB;
+    --sec-well: #C4D2E3;
+    --sec-chip: #B5C5DA;
+    --sec-border: #9EB2CB;
+    --sec-hover: #BCCBE0;
+  }
+
+  .lgplast-section-shell[data-section-theme="cream"] {
+    --sec-card: #E1D1B2;
+    --sec-well: #D4C19D;
+    --sec-chip: #C7B289;
+    --sec-border: #B0986B;
+    --sec-hover: #CEBB94;
+  }
+
+  .lgplast-section-shell[data-section-theme="linen"] {
+    --sec-card: #D7CDB6;
+    --sec-well: #C9BDA2;
+    --sec-chip: #BCB091;
+    --sec-border: #A49576;
+    --sec-hover: #C2B599;
+  }
+
+  .lgplast-section-shell[data-section-theme="pearl"] {
+    --sec-card: #BDC9D8;
+    --sec-well: #AEBCCE;
+    --sec-chip: #9EB0C5;
+    --sec-border: #8A9FB7;
+    --sec-hover: #A6B6C9;
+  }
+
+  .lgplast-section-shell[data-section-theme="formal_slate"] {
+    --sec-card: #B1C1D5;
+    --sec-well: #A1B3C9;
+    --sec-chip: #92A5BE;
+    --sec-border: #7E94B0;
+    --sec-hover: #9AAEC4;
+  }
+
+  .lgplast-section-shell[data-section-theme="steel_slate"] {
+    --sec-card: #A3B3C6;
+    --sec-well: #93A5BA;
+    --sec-chip: #8497AF;
+    --sec-border: #71859F;
+    --sec-hover: #8C9FB5;
+  }
+
+  .lgplast-section-shell[data-section-theme="navy"] {
+    --sec-card: #060D1B;
+    --sec-well: #040913;
+    --sec-chip: #0D1B36;
+    --sec-border: #1B345C;
+    --sec-hover: #132547;
+  }
+
+  .lgplast-section-shell[data-section-theme="charcoal"] {
+    --sec-card: #09090C;
+    --sec-well: #050507;
+    --sec-chip: #15151A;
+    --sec-border: #26262F;
+    --sec-hover: #1D1D24;
+  }
+
+  /* ── Shared Surface Mapping Across All Light / Cream / Slate Themes ── */
+  .lgplast-section-shell[data-section-mode="light"] :is(
+    .bg-slate-900,
+    .bg-slate-900\/95,
+    .bg-slate-900\/90,
+    .bg-slate-900\/80,
+    .bg-slate-900\/75,
+    .bg-slate-900\/70,
+    .bg-slate-900\/60,
+    .bg-slate-900\/50,
+    .bg-white,
+    .bg-white\/95,
+    .bg-white\/90
+  ):not(.fixed.inset-0):not(:has(> canvas)):not(:has(> img[alt*="signature" i])) {
+    background-color: var(--sec-card);
+  }
+
+  .lgplast-section-shell[data-section-mode="light"] :is(
+    .bg-slate-950,
+    .bg-slate-950\/95,
+    .bg-slate-950\/90,
+    .bg-slate-950\/85,
+    .bg-slate-950\/80,
+    .bg-slate-950\/75,
+    .bg-slate-950\/70,
+    .bg-slate-950\/60,
+    .bg-slate-950\/50,
+    .bg-slate-50,
+    .bg-slate-50\/80,
+    .bg-slate-100
+  ):not(.fixed.inset-0):not(:has(> canvas)) {
+    background-color: var(--sec-well);
+  }
+
+  .lgplast-section-shell[data-section-mode="light"] :is(
+    .bg-slate-850,
+    .bg-slate-850\/50,
+    .bg-slate-800,
+    .bg-slate-800\/80,
+    .bg-slate-800\/40,
+    .bg-slate-750,
+    .bg-slate-700,
+    .bg-slate-200
+  ):not(.fixed.inset-0):not(:has(> canvas)) {
+    background-color: var(--sec-chip);
+  }
+
+  .lgplast-section-shell[data-section-mode="light"] :is(
+    .hover\:bg-slate-900:hover,
+    .hover\:bg-slate-900\/60:hover,
+    .hover\:bg-slate-850\/50:hover,
+    .hover\:bg-slate-800:hover,
+    .hover\:bg-slate-750:hover,
+    .hover\:bg-slate-700:hover,
+    .hover\:bg-slate-100:hover,
+    .hover\:bg-slate-50:hover
+  ) {
+    background-color: var(--sec-hover);
+  }
+
+  /* Keep canvas signature pads clean & visible */
+  .lgplast-section-shell[data-section-mode="light"] div:has(> canvas):is(.bg-slate-950, .bg-slate-900) {
+    background-color: #0F172A;
+  }
+  .lgplast-section-shell[data-section-mode="light"] div:has(> canvas):is(.bg-slate-50, .bg-white) {
+    background-color: #FAF9F5;
+  }
+
+  /* Soften dark 950/* tinted alert boxes cleanly on light/cream themes */
+  .lgplast-section-shell[data-section-mode="light"] :is(.bg-emerald-950\/20, .bg-emerald-950\/30, .bg-emerald-950\/50) {
+    background-color: rgba(16, 185, 129, 0.14);
+  }
+  .lgplast-section-shell[data-section-mode="light"] :is(.bg-rose-950\/20, .bg-rose-950\/35, .bg-rose-950\/50, .bg-rose-950\/60, .bg-rose-950\/70) {
+    background-color: rgba(225, 29, 72, 0.13);
+  }
+  .lgplast-section-shell[data-section-mode="light"] :is(.bg-amber-950\/20, .bg-amber-950\/30, .bg-amber-950\/40) {
+    background-color: rgba(217, 119, 6, 0.14);
+  }
+  .lgplast-section-shell[data-section-mode="light"] :is(.bg-blue-950\/20, .bg-blue-950\/30, .bg-sky-950\/20, .bg-sky-950\/30) {
+    background-color: rgba(37, 99, 235, 0.12);
+  }
+
+  /* Formal Border & Divider Alignment */
+  .lgplast-section-shell[data-section-mode="light"] :is(
+    .border-slate-800,
+    .border-slate-800\/80,
+    .border-slate-700,
+    .border-slate-200,
+    .border-slate-300,
+    .divide-slate-800,
+    .divide-slate-700,
+    .divide-slate-200
+  ) {
+    border-color: var(--sec-border);
+  }
+
+  /* Accessible Typography on Card/Well/Chip Surfaces (Protects solid colored CTA buttons & badges) */
+  .lgplast-section-shell[data-section-mode="light"] :is(.text-white, .text-slate-100, .text-slate-200):not(
+    :is(
+      [class*="bg-emerald-5"], [class*="bg-emerald-6"], [class*="bg-emerald-7"],
+      [class*="bg-rose-5"], [class*="bg-rose-6"], [class*="bg-rose-7"],
+      [class*="bg-red-5"], [class*="bg-red-6"], [class*="bg-red-7"],
+      [class*="bg-blue-5"], [class*="bg-blue-6"], [class*="bg-blue-7"],
+      [class*="bg-sky-5"], [class*="bg-sky-6"], [class*="bg-sky-7"],
+      [class*="bg-amber-5"], [class*="bg-amber-6"], [class*="bg-amber-7"],
+      [class*="bg-orange-5"], [class*="bg-orange-6"],
+      [class*="bg-indigo-5"], [class*="bg-indigo-6"],
+      [class*="bg-violet-5"], [class*="bg-violet-6"],
+      [class*="bg-purple-5"], [class*="bg-purple-6"],
+      [class*="bg-cyan-5"], [class*="bg-cyan-6"],
+      [class*="bg-teal-5"], [class*="bg-teal-6"],
+      [class*="bg-[#0F1E36]"], [class*="bg-[#193054]"], [class*="bg-[#163668]"], [class*="bg-[#0B1E3B]"],
+      [class*="bg-gradient-"]
+    ),
+    :is(
+      [class*="bg-emerald-5"], [class*="bg-emerald-6"], [class*="bg-emerald-7"],
+      [class*="bg-rose-5"], [class*="bg-rose-6"], [class*="bg-rose-7"],
+      [class*="bg-red-5"], [class*="bg-red-6"], [class*="bg-red-7"],
+      [class*="bg-blue-5"], [class*="bg-blue-6"], [class*="bg-blue-7"],
+      [class*="bg-sky-5"], [class*="bg-sky-6"], [class*="bg-sky-7"],
+      [class*="bg-amber-5"], [class*="bg-amber-6"], [class*="bg-amber-7"],
+      [class*="bg-orange-5"], [class*="bg-orange-6"],
+      [class*="bg-indigo-5"], [class*="bg-indigo-6"],
+      [class*="bg-violet-5"], [class*="bg-violet-6"],
+      [class*="bg-purple-5"], [class*="bg-purple-6"],
+      [class*="bg-cyan-5"], [class*="bg-cyan-6"],
+      [class*="bg-teal-5"], [class*="bg-teal-6"],
+      [class*="bg-[#0F1E36]"], [class*="bg-[#193054]"], [class*="bg-[#163668]"], [class*="bg-[#0B1E3B]"],
+      [class*="bg-gradient-"]
+    ) *
+  ) {
+    color: #0F172A;
+  }
+
+  .lgplast-section-shell[data-section-mode="light"] .text-slate-300:not(
+    :is(
+      [class*="bg-emerald-6"], [class*="bg-rose-6"], [class*="bg-blue-6"], [class*="bg-sky-6"],
+      [class*="bg-amber-6"], [class*="bg-indigo-6"], [class*="bg-[#0F1E36]"], [class*="bg-gradient-"]
+    ) *
+  ) {
+    color: #1E293B;
+  }
+
+  .lgplast-section-shell[data-section-mode="light"] :is(.text-slate-400, .text-slate-500):not(
+    :is(
+      [class*="bg-emerald-6"], [class*="bg-rose-6"], [class*="bg-blue-6"], [class*="bg-sky-6"],
+      [class*="bg-amber-6"], [class*="bg-indigo-6"], [class*="bg-[#0F1E36]"], [class*="bg-gradient-"]
+    ) *
+  ) {
+    color: #334155;
+  }
+
+  .lgplast-section-shell[data-section-mode="light"] :is(input, textarea, select)::placeholder {
+    color: #475569;
+  }
+
+  /* Semantic Status Accent Colors — WCAG AA High-Contrast Ink on Light/Cream Surfaces */
+  .lgplast-section-shell[data-section-mode="light"] :is(.text-emerald-200, .text-emerald-300, .text-emerald-400):not(
+    :is([class*="bg-emerald-6"], [class*="bg-emerald-7"], [class*="bg-[#0F1E36]"]) *
+  ) {
+    color: #065F46;
+  }
+  .lgplast-section-shell[data-section-mode="light"] :is(.text-amber-200, .text-amber-300, .text-amber-400):not(
+    :is([class*="bg-amber-6"], [class*="bg-amber-7"], [class*="bg-[#0F1E36]"]) *
+  ) {
+    color: #92400E;
+  }
+  .lgplast-section-shell[data-section-mode="light"] :is(.text-rose-200, .text-rose-300, .text-rose-400):not(
+    :is([class*="bg-rose-6"], [class*="bg-rose-7"], [class*="bg-[#0F1E36]"]) *
+  ) {
+    color: #9F1239;
+  }
+  .lgplast-section-shell[data-section-mode="light"] :is(.text-sky-200, .text-sky-300, .text-sky-400):not(
+    :is([class*="bg-sky-6"], [class*="bg-blue-6"], [class*="bg-[#0F1E36]"]) *
+  ) {
+    color: #075985;
+  }
+  .lgplast-section-shell[data-section-mode="light"] :is(.text-blue-200, .text-blue-300, .text-blue-400):not(
+    :is([class*="bg-blue-6"], [class*="bg-blue-7"], [class*="bg-[#0F1E36]"]) *
+  ) {
+    color: #1E40AF;
+  }
+  .lgplast-section-shell[data-section-mode="light"] :is(.text-cyan-200, .text-cyan-300, .text-cyan-400) {
+    color: #155E75;
+  }
+  .lgplast-section-shell[data-section-mode="light"] :is(.text-indigo-200, .text-indigo-300, .text-indigo-400) {
+    color: #3730A3;
+  }
+  .lgplast-section-shell[data-section-mode="light"] :is(.text-violet-200, .text-violet-300, .text-violet-400, .text-purple-200, .text-purple-300, .text-purple-400) {
+    color: #5B21B6;
+  }
+  .lgplast-section-shell[data-section-mode="light"] :is(.text-orange-200, .text-orange-300, .text-orange-400) {
+    color: #9A3412;
+  }
+
+  /* Recharts Trend Charts Readability on Light/Cream Themes */
+  .lgplast-section-shell[data-section-mode="light"] .recharts-cartesian-axis-tick text {
+    fill: #334155 !important;
+  }
+  .lgplast-section-shell[data-section-mode="light"] .recharts-cartesian-grid line {
+    stroke: var(--sec-border) !important;
+  }
+
+  /* ── Shared Surface Mapping Across Dark Themes (Executive Navy / Charcoal Slate) ── */
+  .lgplast-section-shell[data-section-mode="dark"] :is(
+    .bg-slate-900,
+    .bg-slate-900\/95,
+    .bg-slate-900\/90,
+    .bg-slate-900\/80,
+    .bg-slate-900\/75,
+    .bg-slate-900\/70,
+    .bg-slate-900\/60,
+    .bg-slate-900\/50,
+    .bg-white,
+    .bg-white\/95,
+    .bg-white\/90
+  ):not(.fixed.inset-0):not(:has(> canvas)):not(:has(> img[alt*="signature" i])) {
+    background-color: var(--sec-card);
+  }
+
+  .lgplast-section-shell[data-section-mode="dark"] :is(
+    .bg-slate-950,
+    .bg-slate-950\/95,
+    .bg-slate-950\/90,
+    .bg-slate-950\/85,
+    .bg-slate-950\/80,
+    .bg-slate-950\/75,
+    .bg-slate-950\/70,
+    .bg-slate-950\/60,
+    .bg-slate-950\/50,
+    .bg-slate-50,
+    .bg-slate-50\/80,
+    .bg-slate-100
+  ):not(.fixed.inset-0):not(:has(> canvas)) {
+    background-color: var(--sec-well);
+  }
+
+  .lgplast-section-shell[data-section-mode="dark"] :is(
+    .bg-slate-850,
+    .bg-slate-850\/50,
+    .bg-slate-800,
+    .bg-slate-800\/80,
+    .bg-slate-800\/40,
+    .bg-slate-750,
+    .bg-slate-700,
+    .bg-slate-200
+  ):not(.fixed.inset-0):not(:has(> canvas)) {
+    background-color: var(--sec-chip);
+  }
+
+  .lgplast-section-shell[data-section-mode="dark"] :is(
+    .border-slate-800,
+    .border-slate-800\/80,
+    .border-slate-700,
+    .border-slate-200,
+    .border-slate-300,
+    .divide-slate-800,
+    .divide-slate-700,
+    .divide-slate-200
+  ) {
+    border-color: var(--sec-border);
+  }
+
+  .lgplast-section-shell[data-section-mode="dark"] :is(.text-slate-900, .text-slate-800) {
+    color: #F1F5F9;
+  }
+  .lgplast-section-shell[data-section-mode="dark"] :is(.text-slate-700, .text-slate-600) {
+    color: #CBD5E1;
+  }
+  .lgplast-section-shell[data-section-mode="dark"] .text-\[\#0F1E36\]:not([class*="bg-white"]) {
+    color: #93C5FD;
+  }
+  .lgplast-section-shell[data-section-mode="dark"] div:has(> canvas):is(.bg-slate-50, .bg-white) {
+    background-color: #FFFFFF;
+  }
+}
