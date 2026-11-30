@@ -14,7 +14,6 @@ import {
   PenTool,
   Plus,
   ShieldCheck,
-  Trash2,
   Truck,
   Upload,
   X,
@@ -29,8 +28,6 @@ import {
   generateSpecialOrderMovementPdf,
   hodConfirmSpecialOrderFactoryStock,
   hodConfirmSpecialOrderWhDispatch,
-  hodDeleteSpecialOrderFactoryBatch,
-  hodDeleteSpecialOrderWhDispatch,
   parseSpecialOrderSizePlanWorkbook,
   pullTargetsFromMonthlyPlans,
   saveSpecialOrderToFirebase,
@@ -174,14 +171,6 @@ export const SpecialOrdersView: React.FC<SpecialOrdersViewProps> = ({
   const [planImportMsg, setPlanImportMsg] = useState<string | null>(null);
   const [savingPlan, setSavingPlan] = useState(false);
   const planFileInputRef = useRef<HTMLInputElement | null>(null);
-
-  // HOD Delete Confirmation Modal State
-  const [deleteTarget, setDeleteTarget] = useState<
-    | null
-    | { kind: 'factory'; entry: SpecialOrderFactoryProduction }
-    | { kind: 'wh'; entry: SpecialOrderWhDispatch }
-  >(null);
-  const [deletingRecord, setDeletingRecord] = useState(false);
 
   const [exportingExcel, setExportingExcel] = useState<'factory' | 'wh' | null>(null);
   const canShiftWrite = isAdmin || Boolean(permissions.dispatchShiftEntry);
@@ -426,50 +415,6 @@ export const SpecialOrdersView: React.FC<SpecialOrdersViewProps> = ({
         ? `Cleared size planning targets for ${activeOrder.orderNo}.`
         : `Cleared locally (${res.error || 'offline sync queued'}).`
     );
-  };
-
-  const handleConfirmDeleteRaisedOrder = async () => {
-    if (!deleteTarget || !canHodConfirm) return;
-    if (
-      (deleteTarget.kind === 'factory' && deleteTarget.entry.status === 'CONFIRMED_IN_FACTORY') ||
-      (deleteTarget.kind === 'wh' && deleteTarget.entry.status === 'CONFIRMED')
-    ) {
-      setDeleteTarget(null);
-      flashMsg('Confirmed stock cannot be deleted once locked.', true);
-      return;
-    }
-    setDeletingRecord(true);
-    if (deleteTarget.kind === 'factory') {
-      const res = await hodDeleteSpecialOrderFactoryBatch({
-        entry: deleteTarget.entry,
-        hodName: currentUserName,
-        hodEmail: currentUserEmail,
-      });
-      setDeletingRecord(false);
-      setDeleteTarget(null);
-      onDataChanged?.();
-      flashMsg(
-        res.ok
-          ? `Deleted raised factory batch ${deleteTarget.entry.batchNo} permanently across synced devices.`
-          : res.error || 'Delete failed.',
-        !res.ok
-      );
-    } else {
-      const res = await hodDeleteSpecialOrderWhDispatch({
-        entry: deleteTarget.entry,
-        hodName: currentUserName,
-        hodEmail: currentUserEmail,
-      });
-      setDeletingRecord(false);
-      setDeleteTarget(null);
-      onDataChanged?.();
-      flashMsg(
-        res.ok
-          ? `Deleted raised WH dispatch ${deleteTarget.entry.dispatchRef} permanently across synced devices.`
-          : res.error || 'Delete failed.',
-        !res.ok
-      );
-    }
   };
 
   const handleSubmitFactoryProd = async (e: React.FormEvent) => {
@@ -1401,26 +1346,13 @@ export const SpecialOrdersView: React.FC<SpecialOrdersViewProps> = ({
                           <span>HOD Confirm Factory Stock</span>
                         </button>
                       )}
-                      {canHodConfirm && batch.status === 'PENDING_HOD_FACTORY' && (
-                        <button
-                          type="button"
-                          onClick={() => setDeleteTarget({ kind: 'factory', entry: batch })}
-                          className="flex items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 hover:bg-rose-100 px-3 py-2 text-xs font-bold text-rose-700 transition"
-                          title="Delete unconfirmed Shift In Charge raised batch permanently as HOD"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                          <span>Delete</span>
-                        </button>
-                      )}
-                      {batch.status === 'CONFIRMED_IN_FACTORY' && (
-                        <span
-                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-800"
-                          title="Confirmed stock is locked and cannot be deleted"
-                        >
-                          <Lock className="h-3 w-3" />
-                          <span>Confirmed · Locked</span>
-                        </span>
-                      )}
+                      <span
+                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-800"
+                        title="Permanent record — Gumboot special order entries are protected and cannot be deleted"
+                      >
+                        <Lock className="h-3 w-3" />
+                        <span>{batch.status === 'CONFIRMED_IN_FACTORY' ? 'Confirmed · Locked' : 'Protected'}</span>
+                      </span>
                     </div>
                   </div>
                 ))}
@@ -1724,26 +1656,13 @@ export const SpecialOrdersView: React.FC<SpecialOrdersViewProps> = ({
                           </button>
                         )}
 
-                        {canHodConfirm && dsp.status !== 'CONFIRMED' && (
-                          <button
-                            type="button"
-                            onClick={() => setDeleteTarget({ kind: 'wh', entry: dsp })}
-                            className="flex items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 hover:bg-rose-100 px-2.5 py-1.5 text-[11px] font-bold text-rose-700 transition"
-                            title="Delete unconfirmed Shift In Charge raised WH dispatch permanently as HOD"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                            <span>Delete</span>
-                          </button>
-                        )}
-                        {dsp.status === 'CONFIRMED' && (
-                          <span
-                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[10px] font-bold text-emerald-800"
-                            title="Confirmed WH dispatch is locked and cannot be deleted"
-                          >
-                            <Lock className="h-3 w-3" />
-                            <span>Confirmed · Locked</span>
-                          </span>
-                        )}
+                        <span
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[10px] font-bold text-emerald-800"
+                          title="Permanent record — Gumboot special order WH dispatches are protected and cannot be deleted"
+                        >
+                          <Lock className="h-3 w-3" />
+                          <span>{dsp.status === 'CONFIRMED' ? 'Confirmed · Locked' : 'Protected'}</span>
+                        </span>
                       </div>
                     </div>
 
@@ -2324,69 +2243,6 @@ export const SpecialOrdersView: React.FC<SpecialOrdersViewProps> = ({
               </div>
             </div>
           </form>
-        </div>
-      )}
-
-      {/* MODAL: HOD PERMANENT DELETE OF SHIFT IN CHARGE RAISED ORDER */}
-      {deleteTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
-          <div className="w-full max-w-md rounded-xl border border-rose-300 bg-white p-5 shadow-2xl space-y-3 text-xs">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
-              <div className="flex items-center gap-2 text-rose-700">
-                <Trash2 className="h-4 w-4" />
-                <h4 className="text-sm font-bold">
-                  HOD Delete Raised Order (Permanent)
-                </h4>
-              </div>
-              <button type="button" onClick={() => setDeleteTarget(null)}>
-                <X className="h-4 w-4 text-slate-500" />
-              </button>
-            </div>
-
-            <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-rose-900 space-y-1">
-              <p className="font-bold">
-                {deleteTarget.kind === 'factory'
-                  ? `Factory Batch ${deleteTarget.entry.batchNo}`
-                  : `WH Dispatch ${deleteTarget.entry.dispatchRef}`}
-              </p>
-              <p>
-                Raised by Shift In Charge: <b>{deleteTarget.entry.shiftInChargeName}</b> (
-                {deleteTarget.entry.date} · {deleteTarget.entry.shift})
-              </p>
-              <p>
-                Items:{' '}
-                {deleteTarget.entry.items.map((i) => `${i.sizeLabel}: ${i.qty}`).join(' | ')}
-              </p>
-            </div>
-
-            <p className="text-slate-600 leading-relaxed">
-              Deleting as HOD permanently removes this Shift In Charge order from Factory Stock, pending HOD alerts, and Excel reports across all connected devices so it will not reappear.
-              {deleteTarget.kind === 'wh' &&
-                deleteTarget.entry.linkedRegularDispatchIds &&
-                deleteTarget.entry.linkedRegularDispatchIds.length > 0 &&
-                ' Linked Regular Dispatch ledger rows will also be removed.'}
-            </p>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                disabled={deletingRecord}
-                onClick={() => setDeleteTarget(null)}
-                className="rounded-lg border border-slate-300 px-4 py-2 font-semibold text-slate-700"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={deletingRecord}
-                onClick={handleConfirmDeleteRaisedOrder}
-                className="flex items-center gap-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 px-4 py-2 font-bold text-white disabled:opacity-50"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                <span>{deletingRecord ? 'Deleting...' : 'Delete Permanently'}</span>
-              </button>
-            </div>
-          </div>
         </div>
       )}
 

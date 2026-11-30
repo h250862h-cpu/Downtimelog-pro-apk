@@ -91,9 +91,9 @@ export async function generateScrapSalesInvoicePdf(invoice: ScrapSalesInvoice) {
     rowY += 6.3;
   });
 
-  // 4. Clean Invoice Summary Card (NO tables — ONLY Total KG, Total Cost, and Invoice Amount Due)
-  const summaryY = detailsY + detailsH + 8;
-  const summaryH = 48;
+  // 4. Clean Invoice Summary Card (NO tables — Category KG & Cost + Total KG, Total Cost, and Invoice Amount Due)
+  const summaryY = detailsY + detailsH + 7;
+  const summaryH = 72;
   doc.setDrawColor(148, 163, 184);
   doc.setFillColor(248, 250, 252);
   doc.roundedRect(10, summaryY, pageWidth - 20, summaryH, 2.2, 2.2, 'FD');
@@ -103,50 +103,70 @@ export async function generateScrapSalesInvoicePdf(invoice: ScrapSalesInvoice) {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
   doc.setTextColor(255, 255, 255);
-  doc.text('INVOICE SUMMARY', 14, summaryY + 5.4);
+  doc.text('INVOICE SUMMARY (CATEGORY SCRAP KG & COST)', 14, summaryY + 5.4);
+
+  const items = invoice.items || [];
+  let catY = summaryY + 14.5;
+  items.forEach((it) => {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.2);
+    doc.setTextColor(51, 65, 85);
+    doc.text(it.name, 15, catY);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(30, 41, 59);
+    doc.text(
+      `Qnty: ${Number(it.qntyKg || 0).toFixed(2)} kg  |  Net (50%): ${Number(it.totalKg || 0).toFixed(2)} kg`,
+      62,
+      catY
+    );
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(15, 23, 42);
+    doc.text(`$${Number(it.totalCost || 0).toFixed(2)}`, pageWidth - 15, catY, { align: 'right' });
+    catY += 6.2;
+  });
+
+  doc.setDrawColor(203, 213, 225);
+  doc.line(15, summaryY + 33.5, pageWidth - 15, summaryY + 33.5);
 
   // Row 1: TOTAL KG
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10);
+  doc.setFontSize(9.5);
   doc.setTextColor(51, 65, 85);
-  doc.text('TOTAL KG', 15, summaryY + 17);
-  doc.setFontSize(11);
+  doc.text('TOTAL SCRAP KG (GROSS / NET 50%)', 15, summaryY + 41);
+  doc.setFontSize(10.5);
   doc.setTextColor(15, 23, 42);
   doc.text(
-    `${Number(invoice.totalNetKg || 0).toLocaleString(undefined, {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })} kg`,
+    `${Number(invoice.totalScrapQntyKg || 0).toFixed(2)} kg / ${Number(invoice.totalNetKg || 0).toFixed(2)} kg`,
     pageWidth - 15,
-    summaryY + 17,
+    summaryY + 41,
     { align: 'right' }
   );
 
   doc.setDrawColor(226, 232, 240);
-  doc.line(15, summaryY + 21, pageWidth - 15, summaryY + 21);
+  doc.line(15, summaryY + 44.5, pageWidth - 15, summaryY + 44.5);
 
   // Row 2: TOTAL COST
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10);
+  doc.setFontSize(9.5);
   doc.setTextColor(51, 65, 85);
-  doc.text('TOTAL COST', 15, summaryY + 29);
-  doc.setFontSize(11);
+  doc.text('TOTAL COST', 15, summaryY + 52);
+  doc.setFontSize(10.5);
   doc.setTextColor(15, 23, 42);
-  doc.text(`$${Number(invoice.totalCost || 0).toFixed(2)}`, pageWidth - 15, summaryY + 29, { align: 'right' });
+  doc.text(`$${Number(invoice.totalCost || 0).toFixed(2)}`, pageWidth - 15, summaryY + 52, { align: 'right' });
 
   // Highlighted Bar: INVOICE AMOUNT DUE
   doc.setFillColor(15, 47, 102);
-  doc.roundedRect(12, summaryY + 34, pageWidth - 24, 11, 1.5, 1.5, 'F');
+  doc.roundedRect(12, summaryY + 57, pageWidth - 24, 11, 1.5, 1.5, 'F');
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10.5);
   doc.setTextColor(255, 255, 255);
-  doc.text('INVOICE AMOUNT DUE', 16, summaryY + 41.2);
+  doc.text('INVOICE AMOUNT DUE', 16, summaryY + 64.2);
   doc.setFontSize(12);
   doc.setTextColor(167, 243, 208);
-  doc.text(`$${Number(invoice.totalCost || 0).toFixed(2)}`, pageWidth - 16, summaryY + 41.2, { align: 'right' });
+  doc.text(`$${Number(invoice.totalCost || 0).toFixed(2)}`, pageWidth - 16, summaryY + 64.2, { align: 'right' });
 
   // 5. Three Signatures Block (Formatted for 3 Signatures — Digital or Manual Ink Sign-Off)
-  let sigY = summaryY + summaryH + 12;
+  let sigY = summaryY + summaryH + 10;
   const sigBoxH = 52;
   if (sigY + sigBoxH + 16 > pageHeight) {
     doc.addPage();

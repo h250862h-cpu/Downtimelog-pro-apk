@@ -255,34 +255,34 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Special Order Factory Production (Gumboots) — confirmed factory stock is locked against deletion
+    // Special Order Factory Production (Gumboots) — all logged batches are locked against deletion
     match /special_order_production/{entryId} {
       allow get: if isActiveStaff() && isValidDocId(entryId);
       allow list: if isActiveStaff();
-      allow create: if isActiveStaff() && isValidDocId(entryId) && isBoundedPayload();
+      allow create: if isActiveStaff() && isValidDocId(entryId) && isBoundedPayload() && (!('deleted' in incoming()) || incoming().deleted != true);
       allow update: if isActiveStaff()
         && isValidDocId(entryId)
         && isBoundedPayload()
-        && !(existing().status == 'CONFIRMED_IN_FACTORY' && ('deleted' in incoming()) && incoming().deleted == true);
+        && (!('deleted' in incoming()) || incoming().deleted != true);
       allow delete: if false;
     }
 
-    // Special Order WH Dispatches (Gumboots) — confirmed dispatches are locked against deletion
+    // Special Order WH Dispatches (Gumboots) — all logged dispatches are locked against deletion
     match /special_order_wh_dispatches/{entryId} {
       allow get: if isActiveStaff() && isValidDocId(entryId);
       allow list: if isActiveStaff();
-      allow create: if isActiveStaff() && isValidDocId(entryId) && isBoundedPayload();
+      allow create: if isActiveStaff() && isValidDocId(entryId) && isBoundedPayload() && (!('deleted' in incoming()) || incoming().deleted != true);
       allow update: if isActiveStaff()
         && isValidDocId(entryId)
         && isBoundedPayload()
-        && !(existing().status == 'CONFIRMED' && ('deleted' in incoming()) && incoming().deleted == true);
+        && (!('deleted' in incoming()) || incoming().deleted != true);
       allow delete: if false;
     }
 
     match /dispatch_entries/{docId} {
       allow get: if isActiveStaff() && isValidDocId(docId);
       allow list: if isActiveStaff();
-      allow create, update: if isActiveStaff() && isValidDocId(docId) && isBoundedPayload();
+      allow create, update: if isActiveStaff() && isValidDocId(docId) && isBoundedPayload() && (!('deleted' in incoming()) || incoming().deleted != true);
       allow delete: if false;
     }
 

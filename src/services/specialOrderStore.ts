@@ -32,7 +32,7 @@ import {
   SpecialOrderWhDispatch,
   normalizeMachineName,
 } from '../types';
-import { saveDispatchEntryToFirebase, softDeleteDispatchEntryById } from './dispatchStore';
+import { saveDispatchEntryToFirebase } from './dispatchStore';
 import { saveFileBlob, ymd } from './downtimeCalc';
 import { drawLgplastPdfHeader, ensureLgplastLogoLoaded } from './reportPdf';
 
@@ -1280,54 +1280,26 @@ export async function hodDeleteSpecialOrderFactoryBatch(params: {
   hodName: string;
   hodEmail: string;
 }): Promise<{ ok: boolean; error?: string }> {
-  if (params.entry.status === 'CONFIRMED_IN_FACTORY') {
-    return {
-      ok: false,
-      error: 'Confirmed Factory Stock batches are locked and cannot be deleted.',
-    };
-  }
-  markIdsDeletedLocally([params.entry.id]);
-  const tombstoned: SpecialOrderFactoryProduction = {
-    ...params.entry,
-    deleted: true,
-    deletedBy: params.hodName,
-    deletedByEmail: params.hodEmail,
-    deletedAt: new Date().toISOString(),
-    upd: Date.now(),
+  void params;
+  return {
+    ok: false,
+    error: 'Protected record: Gumboot special order entries are locked and cannot be deleted.',
   };
-  return saveSpecialOrderProductionToFirebase(tombstoned);
 }
 
 /**
- * Permanently soft-deletes an unconfirmed Shift In Charge raised WH dispatch order as HOD/Admin
- * via tombstones. Once CONFIRMED, orders are permanently locked and cannot be deleted.
+ * Protected audit ledger: WH dispatch records are locked and cannot be deleted.
  */
 export async function hodDeleteSpecialOrderWhDispatch(params: {
   entry: SpecialOrderWhDispatch;
   hodName: string;
   hodEmail: string;
 }): Promise<{ ok: boolean; error?: string }> {
-  if (params.entry.status === 'CONFIRMED') {
-    return {
-      ok: false,
-      error: 'Confirmed WH Dispatches are locked and cannot be deleted.',
-    };
-  }
-  markIdsDeletedLocally([params.entry.id]);
-  if (params.entry.linkedRegularDispatchIds && params.entry.linkedRegularDispatchIds.length > 0) {
-    for (const linkedId of params.entry.linkedRegularDispatchIds) {
-      await softDeleteDispatchEntryById(linkedId, params.hodName, params.hodEmail).catch(() => {});
-    }
-  }
-  const tombstoned: SpecialOrderWhDispatch = {
-    ...params.entry,
-    deleted: true,
-    deletedBy: params.hodName,
-    deletedByEmail: params.hodEmail,
-    deletedAt: new Date().toISOString(),
-    upd: Date.now(),
+  void params;
+  return {
+    ok: false,
+    error: 'Protected record: Gumboot special order WH dispatches are locked and cannot be deleted.',
   };
-  return saveSpecialOrderWhDispatchToFirebase(tombstoned);
 }
 
 export async function submitSpecialOrderWhDispatch(params: {

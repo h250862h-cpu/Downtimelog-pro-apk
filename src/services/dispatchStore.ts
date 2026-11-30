@@ -361,21 +361,14 @@ export async function saveDispatchEntryToFirebase(
 }
 
 export async function softDeleteDispatchEntryById(
-  id: string,
-  deletedBy: string,
-  deletedByEmail: string
+  _id: string,
+  _deletedBy: string,
+  _deletedByEmail: string
 ): Promise<{ ok: boolean; error?: string }> {
-  const raw = readRawStoredDispatches();
-  const existing = raw.find((x) => x.id === id);
-  if (!existing) return { ok: true };
-  return saveDispatchEntryToFirebase({
-    ...existing,
-    deleted: true,
-    deletedBy,
-    deletedByEmail,
-    deletedAt: new Date().toISOString(),
-    upd: Date.now(),
-  });
+  return {
+    ok: false,
+    error: 'Protected record: posted dispatch entries cannot be deleted.',
+  };
 }
 
 export async function flushPendingDispatches(): Promise<number> {

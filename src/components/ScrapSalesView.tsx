@@ -177,6 +177,45 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
     [invoices]
   );
 
+  const categoryTotals = useMemo(() => {
+    return SCRAP_SALES_CATEGORIES.map((cfg) => {
+      let confirmedQntyKg = 0;
+      let confirmedNetKg = 0;
+      let confirmedCostUsd = 0;
+      let totalQntyKg = 0;
+      let totalNetKg = 0;
+      let totalCostUsd = 0;
+
+      invoices.forEach((inv) => {
+        const line = (inv.items || []).find((i) => i.key === cfg.key);
+        if (!line) return;
+        const qKg = Number(line.qntyKg) || 0;
+        const nKg = Number(line.totalKg) || 0;
+        const cUsd = Number(line.totalCost) || 0;
+        totalQntyKg += qKg;
+        totalNetKg += nKg;
+        totalCostUsd += cUsd;
+        if (isScrapSaleConfirmedForExcel(inv)) {
+          confirmedQntyKg += qKg;
+          confirmedNetKg += nKg;
+          confirmedCostUsd += cUsd;
+        }
+      });
+
+      return {
+        key: cfg.key,
+        name: cfg.name,
+        costPerKg: cfg.costPerKg,
+        confirmedQntyKg,
+        confirmedNetKg,
+        confirmedCostUsd,
+        totalQntyKg,
+        totalNetKg,
+        totalCostUsd,
+      };
+    });
+  }, [invoices]);
+
   const handleQtyChange = (key: ScrapSalesCategoryKey, val: string) => {
     if (val === '' || /^\d*\.?\d*$/.test(val)) {
       setQuantities((prev) => ({ ...prev, [key]: val }));
@@ -518,6 +557,45 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Per-Category Totals: Total Scrap KG & Total Cost per Category */}
+        <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-3 tabular-nums">
+          {categoryTotals.map((cat) => (
+            <div
+              key={cat.key}
+              className="rounded-xl border border-slate-800 bg-slate-950/90 p-3.5 space-y-1.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-black uppercase tracking-wide text-emerald-300">
+                  {cat.name}
+                </span>
+                <span className="text-[10px] font-semibold text-slate-400">
+                  ${cat.costPerKg.toFixed(cat.key === 'empty_bags' ? 4 : 2)}/kg (50%)
+                </span>
+              </div>
+              <div className="flex items-baseline justify-between gap-2 pt-0.5">
+                <div>
+                  <div className="text-[10px] uppercase text-slate-400">Total Scrap KG</div>
+                  <div className="text-base font-black text-white">
+                    {cat.totalQntyKg.toFixed(2)} kg
+                  </div>
+                  <div className="text-[10px] text-sky-300/90">
+                    Net 50%: {cat.totalNetKg.toFixed(2)} kg (Paid: {cat.confirmedNetKg.toFixed(2)} kg)
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="text-[10px] uppercase text-slate-400">Total Cost</div>
+                  <div className="text-base font-black text-emerald-300">
+                    ${cat.totalCostUsd.toFixed(2)}
+                  </div>
+                  <div className="text-[10px] text-emerald-400/80">
+                    Confirmed: ${cat.confirmedCostUsd.toFixed(2)}
+                  </div>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
       </div>
 
       {banner && (
@@ -633,29 +711,54 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
         {/* Diesel-Request-Style Card Inputs (No Tables) */}
         <div className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {SCRAP_SALES_CATEGORIES.map((cfg) => (
-              <div
-                key={cfg.key}
-                className="rounded-xl border border-slate-700 bg-slate-950/90 p-3.5 space-y-2"
-              >
-                <label className="block text-xs font-black uppercase tracking-wide text-emerald-300">
-                  {cfg.name} (QNTY / KG)
-                </label>
-                <div className="relative">
-                  <Scale className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-emerald-400" />
-                  <input
-                    type="number"
-                    min="0"
-                    step="any"
-                    inputMode="decimal"
-                    value={quantities[cfg.key]}
-                    onChange={(e) => handleQtyChange(cfg.key, e.target.value)}
-                    placeholder="Enter Qnty (kg)"
-                    className="w-full rounded-xl border border-emerald-500/40 bg-slate-900 pl-9 pr-3 py-2 text-sm font-black text-white tabular-nums focus:border-emerald-400 focus:outline-none"
-                  />
+            {SCRAP_SALES_CATEGORIES.map((cfg) => {
+              const lineItem = calculation.items.find((it) => it.key === cfg.key);
+              return (
+                <div
+                  key={cfg.key}
+                  className="rounded-xl border border-slate-700 bg-slate-950/90 p-3.5 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="block text-xs font-black uppercase tracking-wide text-emerald-300">
+                      {cfg.name} (QNTY / KG)
+                    </label>
+                    <span className="text-[10px] font-semibold text-slate-400 tabular-nums">
+                      ${cfg.costPerKg.toFixed(cfg.key === 'empty_bags' ? 4 : 2)}/kg
+                    </span>
+                  </div>
+                  <div className="relative">
+                    <Scale className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-emerald-400" />
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      inputMode="decimal"
+                      value={quantities[cfg.key]}
+                      onChange={(e) => handleQtyChange(cfg.key, e.target.value)}
+                      placeholder="Enter Qnty (kg)"
+                      className="w-full rounded-xl border border-emerald-500/40 bg-slate-900 pl-9 pr-3 py-2 text-sm font-black text-white tabular-nums focus:border-emerald-400 focus:outline-none"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 rounded-lg border border-slate-800 bg-slate-900/75 px-2.5 py-2 text-[11px] tabular-nums">
+                    <div>
+                      <div className="text-[10px] uppercase text-slate-400">Scrap KG (Net 50%)</div>
+                      <div className="font-black text-white">
+                        {(lineItem?.qntyKg || 0).toFixed(2)} kg{' '}
+                        <span className="text-[10px] font-semibold text-sky-300">
+                          ({(lineItem?.totalKg || 0).toFixed(2)})
+                        </span>
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-[10px] uppercase text-slate-400">Category Cost</div>
+                      <div className="font-black text-emerald-300">
+                        ${(lineItem?.totalCost || 0).toFixed(2)}
+                      </div>
+                    </div>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           {/* Clean Summary Strip (No Tables — ONLY Total KG, Total Cost & Invoice Amount Due) */}
@@ -968,9 +1071,34 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
                     </div>
                   </div>
 
+                  {/* Per-Category Scrap KG & Total Cost */}
+                  <div className="grid grid-cols-3 gap-1.5 pt-1 text-[10px] tabular-nums">
+                    {SCRAP_SALES_CATEGORIES.map((cfg) => {
+                      const line = (inv.items || []).find((it) => it.key === cfg.key);
+                      const qty = Number(line?.qntyKg || 0);
+                      const net = Number(line?.totalKg || 0);
+                      const cost = Number(line?.totalCost || 0);
+                      return (
+                        <div
+                          key={cfg.key}
+                          className="rounded-lg border border-slate-800/90 bg-slate-900/75 px-2 py-1.5"
+                        >
+                          <div className="font-bold uppercase text-slate-400 truncate">
+                            {cfg.name}
+                          </div>
+                          <div className="font-black text-white">
+                            {qty.toFixed(1)} kg{' '}
+                            <span className="font-normal text-sky-300">({net.toFixed(1)})</span>
+                          </div>
+                          <div className="font-black text-emerald-300">${cost.toFixed(2)}</div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-800/60">
                     <span className="text-[10px] text-slate-400">
-                      TOTAL COST: ${inv.totalCost.toFixed(2)}
+                      GROSS SCRAP: {inv.totalScrapQntyKg.toFixed(2)} kg · TOTAL COST: ${inv.totalCost.toFixed(2)}
                     </span>
                     <div className="flex items-center gap-2">
                       <button
@@ -1046,6 +1174,31 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
                   <div className="text-[10px] font-bold uppercase text-emerald-300">INVOICE AMOUNT DUE</div>
                   <div className="font-black text-emerald-300">${Number(confirmModalInv.totalCost || 0).toFixed(2)}</div>
                 </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs tabular-nums">
+                {SCRAP_SALES_CATEGORIES.map((cfg) => {
+                  const line = (confirmModalInv.items || []).find((it) => it.key === cfg.key);
+                  return (
+                    <div
+                      key={cfg.key}
+                      className="rounded-lg border border-slate-800 bg-slate-950/80 px-3 py-2 flex items-center justify-between"
+                    >
+                      <div>
+                        <div className="text-[10px] font-bold uppercase text-slate-400">{cfg.name}</div>
+                        <div className="font-black text-white">
+                          {Number(line?.qntyKg || 0).toFixed(2)} kg{' '}
+                          <span className="text-[10px] font-normal text-sky-300">
+                            (Net {Number(line?.totalKg || 0).toFixed(2)})
+                          </span>
+                        </div>
+                      </div>
+                      <div className="font-black text-emerald-300">
+                        ${Number(line?.totalCost || 0).toFixed(2)}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">

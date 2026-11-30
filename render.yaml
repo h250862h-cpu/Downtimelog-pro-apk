@@ -8,8 +8,6 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "22"
-      - key: NODE_OPTIONS
-        value: "--max-old-space-size=1536"
     headers:
       - path: /*
         name: Strict-Transport-Security
