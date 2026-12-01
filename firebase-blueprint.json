@@ -66,11 +66,17 @@
     },
     "app_config": {
       "title": "System Configuration",
-      "description": "Plant-wide configuration documents such as active machines roster",
+      "description": "Plant-wide configuration documents for active machinery, product dropdown catalogue, and plant staff roster",
       "type": "object",
       "properties": {
-        "machines": { "type": "array" },
-        "updatedAt": { "type": "string", "maxLength": 50 },
+        "customMachines": { "type": "array" },
+        "goneMachines": { "type": "array" },
+        "customProducts": { "type": "array" },
+        "archivedProducts": { "type": "array" },
+        "customStaff": { "type": "array" },
+        "archivedStaff": { "type": "array" },
+        "updatedBy": { "type": "string", "maxLength": 160 },
+        "updatedAt": { "type": "number" },
         "upd": { "type": "number" }
       },
       "required": []
@@ -514,7 +520,7 @@
     },
     "/app_config/{docId}": {
       "schema": "app_config",
-      "description": "System configuration documents (machines roster)"
+      "description": "System configuration documents (machinery, products catalogue, and plant staff roster)"
     },
     "/attendance_batches/{docId}": {
       "schema": "attendance_batch",

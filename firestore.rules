@@ -160,6 +160,41 @@ service cloud.firestore {
         && (!('equipmentName' in data) || (data.equipmentName is string && data.equipmentName.size() <= 120));
     }
 
+    function isValidConfigStringArray(arr) {
+      return arr is list
+        && arr.size() <= 1000
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 200));
+    }
+
+    function isValidConfigStaffArray(arr) {
+      return arr is list
+        && arr.size() <= 1000
+        && (
+          arr.size() == 0
+          || (
+            arr[0] is map
+            && arr[0].name is string
+            && arr[0].name.size() <= 160
+            && arr[0].designation is string
+            && arr[0].designation.size() <= 120
+          )
+        );
+    }
+
+    function isValidAppConfig(docId, data) {
+      return isNotSoftDeleted(data)
+        && docId in ['machinery', 'products', 'staff']
+        && (!('customMachines' in data) || isValidConfigStringArray(data.customMachines))
+        && (!('goneMachines' in data) || isValidConfigStringArray(data.goneMachines))
+        && (!('customProducts' in data) || isValidConfigStringArray(data.customProducts))
+        && (!('archivedProducts' in data) || isValidConfigStringArray(data.archivedProducts))
+        && (!('customStaff' in data) || isValidConfigStaffArray(data.customStaff))
+        && (!('archivedStaff' in data) || isValidConfigStaffArray(data.archivedStaff))
+        && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 160))
+        && (!('updatedAt' in data) || data.updatedAt is number || (data.updatedAt is string && data.updatedAt.size() <= 60))
+        && (!('upd' in data) || data.upd is number);
+    }
+
     function isValidScrapSalesInvoice(data) {
       return isNotSoftDeleted(data)
         && data.invoiceNo is string
@@ -263,11 +298,14 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // System Configuration (Machines List) — active staff read, Admin write only
+    // System Configuration (Machinery, Products Catalogue & Plant Staff Roster) — active staff read, Admin write only
     match /app_config/{docId} {
       allow get: if isActiveStaff() && isValidDocId(docId);
       allow list: if isActiveStaff();
-      allow create, update: if isAdmin() && isValidDocId(docId) && isBoundedPayload() && isNotSoftDeleted(incoming());
+      allow create, update: if isAdmin()
+        && isValidDocId(docId)
+        && isBoundedPayload()
+        && isValidAppConfig(docId, incoming());
       allow delete: if false;
     }
 
