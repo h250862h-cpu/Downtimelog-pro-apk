@@ -103,6 +103,7 @@ const TqmSystemView = lazy(() =>
   import('./components/TqmSystemView').then((m) => ({ default: m.TqmSystemView }))
 );
 import {
+  activateTakuAndAdminAccountsInApk,
   auth,
   completeGoogleRedirectSignIn,
   ensureActiveStaffCloudClaim,
@@ -801,7 +802,7 @@ export default function App() {
           resolvedUser.displayName || resolvedUser.email?.split('@')[0].toUpperCase() || 'OPERATOR';
         setCurrentReporter(namePart);
         setCurrentReporterName(namePart);
-        if ((!localSession || isPrimaryEmail) && isCurrentlyOnline) {
+        if (isCurrentlyOnline) {
           ensureActiveStaffCloudClaim()
             .then(() => fetchPlantUsersDirectory())
             .then((users) => {
@@ -851,6 +852,55 @@ export default function App() {
       unsubUsers();
     };
   }, [isUserSignedIn, firebaseReady, user?.uid, user?.email]);
+
+  const autoHealedTakuAndAdminsRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!isUserSignedIn || !firebaseReady || !plantUsersServerReady || !isOnline) return;
+    const email = (user?.email || '').trim().toLowerCase();
+    if (!email) return;
+    const isAdminSession =
+      email === PRIMARY_ADMIN_EMAIL.toLowerCase() ||
+      plantUsers.some(
+        (u) =>
+          u.email.trim().toLowerCase() === email &&
+          u.status !== 'suspended' &&
+          !u.revoked &&
+          (u.role === 'Plant Administrator' || u.role === 'Production HOD')
+      );
+    if (!isAdminSession) return;
+    if (autoHealedTakuAndAdminsRef.current === email) return;
+
+    const takuMatch = plantUsers.find((u) => {
+      const em = (u.email || '').trim().toLowerCase();
+      const nm = (u.displayName || '').trim().toLowerCase();
+      return em.includes('taku') || nm.includes('taku');
+    });
+    const needsTakuHeal =
+      !takuMatch ||
+      takuMatch.status === 'suspended' ||
+      Boolean(takuMatch.revoked) ||
+      !takuMatch.permissions?.dieselGRN ||
+      !takuMatch.permissions?.dieselFuelRequest;
+
+    const needsAdminHeal = plantUsers.some(
+      (u) =>
+        (u.email.trim().toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase() ||
+          u.role === 'Plant Administrator' ||
+          u.role === 'Production HOD') &&
+        (u.status === 'suspended' ||
+          Boolean(u.revoked) ||
+          !u.permissions?.dieselHODApprove ||
+          !u.permissions?.dieselGRN ||
+          !u.permissions?.manageMachinesAndSync)
+    );
+
+    if (needsTakuHeal || needsAdminHeal) {
+      autoHealedTakuAndAdminsRef.current = email;
+      activateTakuAndAdminAccountsInApk(email).catch(() => {});
+    } else {
+      autoHealedTakuAndAdminsRef.current = email;
+    }
+  }, [isUserSignedIn, firebaseReady, plantUsersServerReady, isOnline, user?.email, plantUsers]);
 
   useEffect(() => {
     if (!isUserSignedIn || !firebaseReady || isSuspendedNow) return;
@@ -1444,7 +1494,7 @@ export default function App() {
     if (isAdmin || effectivePermissions.dieselHODApprove) {
       count += dieselRequests.filter((r) => r.status === 'PENDING_HOD').length;
     }
-    if (effectivePermissions.dieselFuelRequest) {
+    if (isAdmin || effectivePermissions.dieselFuelRequest) {
       count += dieselRequests.filter(
         (r) => r.status === 'APPROVED_FOR_DISPENSE' && r.pdfUnlockedDispense
       ).length;
@@ -3019,6 +3069,7 @@ export default function App() {
         {hasDieselAccess && (
           <DieselPopupAlert
             requests={dieselRequests}
+            grns={dieselGrns}
             permissions={effectivePermissions}
             isAdmin={isAdmin}
             currentUserEmail={user.email || ''}
@@ -3052,7 +3103,6 @@ export default function App() {
             scrapSalesInvoices={scrapSalesInvoices}
             qualityTrials={qualityTrials}
             tqmCapas={tqmCapas}
-            dieselGrns={dieselGrns}
             qcLogs={qcLogs}
             sopQcChecks={sopQcChecks}
             permissions={effectivePermissions}
@@ -3073,10 +3123,6 @@ export default function App() {
             onNavigateToTqm={(subTab) => {
               setActiveDowntimeTab('tqm');
               setRequestedTqmSubTab(subTab);
-            }}
-            onNavigateToDiesel={(subTab) => {
-              setActiveDowntimeTab('diesel');
-              setRequestedDieselSubTab(subTab);
             }}
             onNavigateToSopQc={() => {
               setActiveDowntimeTab('sop_qc');

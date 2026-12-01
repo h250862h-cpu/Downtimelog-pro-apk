@@ -627,6 +627,32 @@ function cacheVerifiedUserLocally(account: PlantUserAccount) {
   saveLocalPlantUsers(ensureSystemMasterAdminInList(next));
 }
 
+async function syncMatchedPlantUserDocsByEmailServerSide(
+  targetDb: Firestore,
+  normEmail: string,
+  syncedPayload: Record<string, any>
+): Promise<void> {
+  if (!normEmail) return;
+  try {
+    const q = query(collection(targetDb, 'plant_users'), where('email', '==', normEmail));
+    const qSnap = await getDocsFromServer(q).catch(() => getDocs(q));
+    const writes: Promise<void>[] = [];
+    qSnap.forEach((d) => {
+      if (d.id === 'admin-master') return;
+      writes.push(
+        setDocWithTimeout(
+          doc(targetDb, 'plant_users', d.id),
+          deepSanitizeForFirestore({ ...syncedPayload, uid: d.id }),
+          { merge: true }
+        ).catch(() => {})
+      );
+    });
+    if (writes.length > 0) {
+      await Promise.all(writes);
+    }
+  } catch {}
+}
+
 async function ensurePrimaryAdminPlantUserDoc(
   uid: string,
   email: string,
@@ -654,41 +680,66 @@ async function ensurePrimaryAdminPlantUserDoc(
   try {
     const ref = doc(db, 'plant_users', uid);
     const snap = await getDocFromServer(ref).catch(() => null);
-    if (!snap || !snap.exists()) {
-      await setDocWithTimeout(ref, deepSanitizeForFirestore(masterRecord), { merge: true });
+    const existingData = snap && snap.exists() ? (snap.data() as Partial<PlantUserAccount>) : null;
+    const needsHeal =
+      !existingData ||
+      existingData.status === 'suspended' ||
+      existingData.revoked === true ||
+      existingData.role !== 'Plant Administrator' ||
+      !existingData.permissions?.dieselExportExcel ||
+      !existingData.permissions?.dieselHODApprove ||
+      !existingData.permissions?.dieselGRN ||
+      !existingData.permissions?.manageMachinesAndSync;
+    if (needsHeal) {
+      const cleanMaster = deepSanitizeForFirestore(masterRecord);
+      await setDocWithTimeout(ref, cleanMaster, { merge: true });
+      await setDocWithTimeout(
+        doc(db, PLANT_USER_INVITES_COLLECTION, emailToInviteId(PRIMARY_ADMIN_EMAIL)),
+        cleanMaster,
+        { merge: true }
+      ).catch(() => {});
     }
   } catch {}
+}
+
+async function fetchActiveInviteForEmail(
+  uid: string,
+  normEmail: string
+): Promise<PlantUserAccount | null> {
+  const inviteId = emailToInviteId(normEmail);
+  let inviteSnap = await getDocFromServer(doc(db, PLANT_USER_INVITES_COLLECTION, inviteId)).catch(
+    () => null
+  );
+  if (!inviteSnap || !inviteSnap.exists()) {
+    inviteSnap = await getDocFromServer(doc(db, 'plant_users', `invite_${inviteId}`)).catch(
+      () => null
+    );
+  }
+  if (!inviteSnap || !inviteSnap.exists()) {
+    inviteSnap = await getDoc(doc(db, PLANT_USER_INVITES_COLLECTION, inviteId)).catch(() => null);
+  }
+  if (!inviteSnap || !inviteSnap.exists()) {
+    inviteSnap = await getDoc(doc(db, 'plant_users', `invite_${inviteId}`)).catch(() => null);
+  }
+  if (!inviteSnap || !inviteSnap.exists()) return null;
+  const invite = inviteSnap.data() as PlantUserAccount;
+  if (!invite) return null;
+  return { ...invite, uid: invite.uid || uid };
 }
 
 async function tryClaimPlantUserInviteDoc(
   uid: string,
   email: string,
   emailVerified: boolean,
-  signInProvider: 'password' | 'google' = emailVerified ? 'google' : 'password'
+  signInProvider: 'password' | 'google' = emailVerified ? 'google' : 'password',
+  existingOwn?: PlantUserAccount | null
 ): Promise<PlantUserAccount | null> {
   const normEmail = email.trim().toLowerCase();
   if (!uid || !normEmail) return null;
   if (!emailVerified && signInProvider !== 'password') return null;
 
-  const inviteId = emailToInviteId(normEmail);
   try {
-    let inviteSnap = await getDocFromServer(doc(db, PLANT_USER_INVITES_COLLECTION, inviteId)).catch(
-      () => null
-    );
-    if (!inviteSnap || !inviteSnap.exists()) {
-      inviteSnap = await getDocFromServer(doc(db, 'plant_users', `invite_${inviteId}`)).catch(
-        () => null
-      );
-    }
-    if (!inviteSnap || !inviteSnap.exists()) {
-      inviteSnap = await getDoc(doc(db, PLANT_USER_INVITES_COLLECTION, inviteId)).catch(() => null);
-    }
-    if (!inviteSnap || !inviteSnap.exists()) {
-      inviteSnap = await getDoc(doc(db, 'plant_users', `invite_${inviteId}`)).catch(() => null);
-    }
-    if (!inviteSnap || !inviteSnap.exists()) return null;
-
-    const invite = inviteSnap.data() as PlantUserAccount;
+    const invite = await fetchActiveInviteForEmail(uid, normEmail);
     if (!invite || invite.status === 'suspended' || invite.revoked) return null;
     const isInternalPlantDomain =
       normEmail.endsWith('@plant.co.zw') || normEmail.endsWith('@plant.com');
@@ -697,7 +748,16 @@ async function tryClaimPlantUserInviteDoc(
       (invite.authMethod === 'password' || (!invite.authMethod && isInternalPlantDomain));
     if (!emailVerified && !passwordClaimAllowed) return null;
 
-    const nowMs = Date.now();
+    if (
+      existingOwn &&
+      existingOwn.status !== 'suspended' &&
+      !existingOwn.revoked &&
+      (existingOwn.upd || 0) >= (invite.upd || 0)
+    ) {
+      return existingOwn;
+    }
+
+    const nowMs = Math.max(Date.now(), (invite.upd || 0) + 1);
     // Preserve exact invite department & permissions keys so firestore.rules equality check passes verbatim
     const claimedForWrite: Record<string, any> = {
       uid,
@@ -742,7 +802,7 @@ let inFlightStaffClaim: Promise<boolean> | null = null;
 
 /**
  * Self-heals an authenticated user's Firestore `plant_users/{uid}` clearance document
- * if it was missing due to an offline login or slow network during sign-in.
+ * if it was missing, suspended before activation, or outdated relative to an active invite.
  */
 export async function ensureActiveStaffCloudClaim(): Promise<boolean> {
   if (inFlightStaffClaim) return inFlightStaffClaim;
@@ -765,20 +825,39 @@ export async function ensureActiveStaffCloudClaim(): Promise<boolean> {
         return true;
       }
 
+      const isPasswordLogin = Boolean(
+        current.providerData?.some((p) => p.providerId === 'password')
+      );
+      const signInMethod: 'password' | 'google' = isPasswordLogin ? 'password' : 'google';
+
       const ownSnap = await getDocFromServer(doc(db, 'plant_users', current.uid)).catch(() => null);
-      if (ownSnap && ownSnap.exists()) {
+      const ownAccount: PlantUserAccount | null =
+        ownSnap && ownSnap.exists()
+          ? { ...(ownSnap.data() as PlantUserAccount), uid: current.uid }
+          : null;
+
+      if (ownAccount && ownAccount.status !== 'suspended' && !ownAccount.revoked) {
+        // Also check if an Admin updated permissions/role on the invite after ownSnap was created
+        const synced = await tryClaimPlantUserInviteDoc(
+          current.uid,
+          normEmail,
+          Boolean(current.emailVerified),
+          signInMethod,
+          ownAccount
+        );
+        if (synced) {
+          cacheVerifiedUserLocally(synced);
+        }
         resetFirestorePathAccessCache();
         return true;
       }
 
-      const isPasswordLogin = Boolean(
-        current.providerData?.some((p) => p.providerId === 'password')
-      );
       const claimed = await tryClaimPlantUserInviteDoc(
         current.uid,
         normEmail,
         Boolean(current.emailVerified),
-        isPasswordLogin ? 'password' : 'google'
+        signInMethod,
+        ownAccount
       );
       if (claimed) {
         resetFirestorePathAccessCache();
@@ -846,14 +925,17 @@ async function finalizeAuthenticatedPlantSession(
     );
   } else {
     const ownSnap = await getDocFromServer(doc(db, 'plant_users', firebaseUser.uid)).catch(() => null);
-    if (!ownSnap || !ownSnap.exists()) {
-      await tryClaimPlantUserInviteDoc(
-        firebaseUser.uid,
-        email,
-        Boolean(firebaseUser.emailVerified),
-        isPasswordLogin ? 'password' : 'google'
-      );
-    }
+    const existingOwn: PlantUserAccount | null =
+      ownSnap && ownSnap.exists()
+        ? { ...(ownSnap.data() as PlantUserAccount), uid: firebaseUser.uid }
+        : null;
+    await tryClaimPlantUserInviteDoc(
+      firebaseUser.uid,
+      email,
+      Boolean(firebaseUser.emailVerified),
+      isPasswordLogin ? 'password' : 'google',
+      existingOwn
+    );
   }
 
   const latestUsers = await fetchPlantUsersDirectory();
@@ -1091,18 +1173,20 @@ export async function setOrLinkCurrentUserPassword(
 
   await user.reload().catch(() => {});
   const nowMs = Date.now();
+  const pwMeta = deepSanitizeForFirestore({
+    uid: user.uid,
+    email,
+    authMethod: 'password',
+    upd: nowMs,
+    sy: nowMs,
+  });
   try {
+    await setDocWithTimeout(doc(db, 'plant_users', user.uid), pwMeta, { merge: true });
     await setDocWithTimeout(
-      doc(db, 'plant_users', user.uid),
-      deepSanitizeForFirestore({
-        uid: user.uid,
-        email,
-        authMethod: 'password',
-        upd: nowMs,
-        sy: nowMs,
-      }),
+      doc(db, PLANT_USER_INVITES_COLLECTION, emailToInviteId(email)),
+      pwMeta,
       { merge: true }
-    );
+    ).catch(() => {});
   } catch {}
   notifyCloudSyncBus('plant_users');
   return { mode, email };
@@ -1535,7 +1619,7 @@ export async function fetchPlantUsersDirectory(): Promise<PlantUserAccount[]> {
       auth.currentUser.providerData?.some((p) => p.providerId === 'password')
     );
 
-    // First verify own clearance document so we know whether this user is Admin/HOD
+    // First verify own clearance document & compare with any newer admin-issued invite
     let ownAccount: PlantUserAccount | null = null;
     let serverReachable = false;
     try {
@@ -1544,32 +1628,29 @@ export async function fetchPlantUsersDirectory(): Promise<PlantUserAccount[]> {
       if (ownSnap.exists()) {
         const raw = ownSnap.data() as PlantUserAccount;
         ownAccount = { ...raw, uid: raw.uid || ownSnap.id, sy: raw.sy || raw.upd || 1 };
-      } else if (currentEmail) {
-        if (auth.currentUser.emailVerified || isPasswordUser) {
-          const claimed = await tryClaimPlantUserInviteDoc(
-            currentUid,
-            currentEmail,
-            Boolean(auth.currentUser.emailVerified),
-            isPasswordUser ? 'password' : 'google'
-          );
-          if (claimed) ownAccount = claimed;
-        }
-        if (!ownAccount) {
-          const q = query(collection(db, 'plant_users'), where('email', '==', currentEmail));
-          const qSnap = await getCollectionDocsServerFirst(q);
-          qSnap.forEach((d) => {
-            const raw = d.data() as PlantUserAccount;
-            ownAccount = { ...raw, uid: raw.uid || d.id, sy: raw.sy || raw.upd || 1 };
-          });
-        }
-        if (!ownAccount) {
-          const invSnap = await getDocServerFirst(
-            doc(db, PLANT_USER_INVITES_COLLECTION, emailToInviteId(currentEmail))
-          ).catch(() => null);
-          if (invSnap && invSnap.exists()) {
-            const raw = invSnap.data() as PlantUserAccount;
-            ownAccount = { ...raw, uid: currentUid, sy: raw.sy || raw.upd || 1 };
-          }
+      }
+      if (currentEmail && (auth.currentUser.emailVerified || isPasswordUser)) {
+        const synced = await tryClaimPlantUserInviteDoc(
+          currentUid,
+          currentEmail,
+          Boolean(auth.currentUser.emailVerified),
+          isPasswordUser ? 'password' : 'google',
+          ownAccount
+        );
+        if (synced) ownAccount = synced;
+      }
+      if (!ownAccount && currentEmail) {
+        const q = query(collection(db, 'plant_users'), where('email', '==', currentEmail));
+        const qSnap = await getCollectionDocsServerFirst(q);
+        qSnap.forEach((d) => {
+          const raw = d.data() as PlantUserAccount;
+          ownAccount = { ...raw, uid: raw.uid || d.id, sy: raw.sy || raw.upd || 1 };
+        });
+      }
+      if (!ownAccount && currentEmail) {
+        const inv = await fetchActiveInviteForEmail(currentUid, currentEmail).catch(() => null);
+        if (inv) {
+          ownAccount = { ...inv, uid: currentUid, sy: inv.sy || inv.upd || 1 };
         }
       }
     } catch {}
@@ -1583,7 +1664,7 @@ export async function fetchPlantUsersDirectory(): Promise<PlantUserAccount[]> {
           (ownAccount.role === 'Plant Administrator' || ownAccount.role === 'Production HOD')
       );
 
-    if (currentEmail === PRIMARY_ADMIN_EMAIL.toLowerCase() && !ownAccount) {
+    if (currentEmail === PRIMARY_ADMIN_EMAIL.toLowerCase()) {
       await ensurePrimaryAdminPlantUserDoc(
         currentUid,
         currentEmail,
@@ -2039,7 +2120,7 @@ export async function adminCreateOperatorAccount(
           syncedPayload,
           { merge: true }
         );
-        // Ensure deterministic invite doc isn't left suspended if a real UID was bound
+        // Ensure deterministic invite doc AND any existing real-UID doc for this email are activated immediately
         if (createdUid !== `invite_${inviteId}`) {
           await setDocWithTimeout(
             doc(targetDb, 'plant_users', `invite_${inviteId}`),
@@ -2047,6 +2128,7 @@ export async function adminCreateOperatorAccount(
             { merge: true }
           ).catch(() => {});
         }
+        await syncMatchedPlantUserDocsByEmailServerSide(targetDb, normalizedEmail, syncedPayload);
       };
 
       if (auth.currentUser) {
@@ -2190,11 +2272,20 @@ export async function adminUpdateUserAccess(
     await setDocWithTimeout(doc(db, 'plant_users', updatedAccount.uid), syncedPayload, {
       merge: true,
     });
+    const invId = emailToInviteId(normEmail);
     await setDocWithTimeout(
-      doc(db, PLANT_USER_INVITES_COLLECTION, emailToInviteId(normEmail)),
+      doc(db, PLANT_USER_INVITES_COLLECTION, invId),
       syncedPayload,
       { merge: true }
     ).catch(() => {});
+    if (updatedAccount.uid !== `invite_${invId}`) {
+      await setDocWithTimeout(
+        doc(db, 'plant_users', `invite_${invId}`),
+        deepSanitizeForFirestore({ ...syncedPayload, uid: `invite_${invId}` }),
+        { merge: true }
+      ).catch(() => {});
+    }
+    await syncMatchedPlantUserDocsByEmailServerSide(db, normEmail, syncedPayload);
     removePendingPlantUser(updatedAccount.uid);
     saveLocalPlantUsers(
       getLocalPlantUsers().map((u) => (u.uid === updatedAccount.uid ? { ...u, sy: syncTs } : u))
@@ -2207,10 +2298,42 @@ export async function adminUpdateUserAccess(
   return updatedAccount;
 }
 
+function resolveActivatedAccountPermissions(acc: PlantUserAccount): UserPermissions {
+  const normEmail = (acc.email || '').trim().toLowerCase();
+  const displayLower = (acc.displayName || '').trim().toLowerCase();
+  if (normEmail === PRIMARY_ADMIN_EMAIL.toLowerCase() || acc.role === 'Plant Administrator') {
+    return { ...FULL_ADMIN_PERMISSIONS };
+  }
+  if (acc.role === 'Production HOD') {
+    return {
+      ...FULL_ADMIN_PERMISSIONS,
+      ...(acc.permissions || {}),
+      dispatchHODConfirm: true,
+      dieselHODApprove: true,
+      dieselGRN: true,
+      dieselFuelRequest: true,
+      manageMachinesAndSync: true,
+    };
+  }
+  const base =
+    acc.permissions && Object.values(acc.permissions).some(Boolean)
+      ? { ...ZERO_PERMISSIONS, ...acc.permissions }
+      : getDefaultPermissionsForRole(acc.role || 'Machine Operator');
+  if (normEmail.includes('taku') || displayLower.includes('taku')) {
+    return {
+      ...base,
+      viewMachineStatus: true,
+      dieselFuelRequest: true,
+      dieselGRN: true,
+    };
+  }
+  return base;
+}
+
 /**
  * Admin-Only: Unblock, Activate & Restore Cloud + Email/Password Access inside the APK for ALL accounts.
- * Merges local cache, remote plant_users, and remote plant_user_invites, activates every non-master account,
- * and optionally provisions Firebase Auth passwords for any unprovisioned invite_* / staff_* rows.
+ * Merges local cache, remote plant_users, and remote plant_user_invites, activates every account,
+ * upgrades Admin/HOD/Taku permissions cleanly, updates all matching UID docs, and optionally sets Auth passwords.
  */
 export async function unblockAndCreateAllAccountsInApk(
   adminAuthorizerEmail: string,
@@ -2243,11 +2366,22 @@ export async function unblockAndCreateAllAccountsInApk(
 
   // Pull both plant_users and plant_user_invites from Firestore so zero accounts on any device are missed
   const remoteAccounts: PlantUserAccount[] = [];
+  const docIdsByEmail = new Map<string, Set<string>>();
+  const recordDocEmail = (docId: string, rawEmail?: string) => {
+    const em = (rawEmail || '').trim().toLowerCase();
+    if (!em || docId === 'admin-master') return;
+    if (!docIdsByEmail.has(em)) docIdsByEmail.set(em, new Set());
+    docIdsByEmail.get(em)!.add(docId);
+  };
+
   try {
     const usersSnap = await getCollectionDocsServerFirst(collection(db, 'plant_users'));
     usersSnap.forEach((d) => {
       const u = d.data() as PlantUserAccount;
-      if (u?.email) remoteAccounts.push({ ...u, uid: u.uid || d.id });
+      if (u?.email) {
+        remoteAccounts.push({ ...u, uid: u.uid || d.id });
+        recordDocEmail(d.id, u.email);
+      }
     });
   } catch {}
   try {
@@ -2317,12 +2451,7 @@ export async function unblockAndCreateAllAccountsInApk(
         }
       }
 
-      const restoredPerms =
-        isMasterRow
-          ? { ...FULL_ADMIN_PERMISSIONS }
-          : acc.permissions && Object.values(acc.permissions).some(Boolean)
-          ? { ...ZERO_PERMISSIONS, ...acc.permissions }
-          : getDefaultPermissionsForRole(acc.role || 'Machine Operator');
+      const restoredPerms = resolveActivatedAccountPermissions(acc);
 
       const activated: PlantUserAccount = {
         ...acc,
@@ -2356,6 +2485,18 @@ export async function unblockAndCreateAllAccountsInApk(
             { merge: true }
           ).catch(() => {});
         }
+        // Propagate activation to EVERY pre-existing Firestore UID document for this email
+        const matchingIds = docIdsByEmail.get(normEmail);
+        if (matchingIds) {
+          for (const extraDocId of matchingIds) {
+            if (extraDocId === resolvedUid || extraDocId === `invite_${inviteId}`) continue;
+            await setDocWithTimeout(
+              doc(db, 'plant_users', extraDocId),
+              deepSanitizeForFirestore({ ...payload, uid: extraDocId }),
+              { merge: true }
+            ).catch(() => {});
+          }
+        }
         removePendingPlantUser(resolvedUid);
         updatedList.push({ ...activated, sy: nowMs });
         syncedCount++;
@@ -2384,6 +2525,162 @@ export async function unblockAndCreateAllAccountsInApk(
     authCreatedCount,
     failedCount,
     lastError,
+  };
+}
+
+/**
+ * Admin-Only: Explicitly activates Taku's account (Diesel Fuel Request & GRN + active clearance)
+ * AND repairs/activates every Admin & Production HOD account across all Firestore UID docs & invites.
+ */
+export async function activateTakuAndAdminAccountsInApk(
+  adminAuthorizerEmail: string,
+  options?: { takuIdentifier?: string; takuPassword?: string }
+): Promise<{
+  takuAccount: PlantUserAccount;
+  adminCount: number;
+  authCreated: boolean;
+}> {
+  if (!isAuthorizedAdminEmail(adminAuthorizerEmail)) {
+    throw new Error('Unauthorized: Only Plant Administrators or Production HOD can activate accounts.');
+  }
+
+  resetFirestorePathAccessCache();
+  const authed = await ensureFirebaseAuth().catch(() => false);
+  if (!authed || !auth.currentUser) {
+    throw new Error('Sign in online as Plant Administrator first to activate Taku and Admin accounts.');
+  }
+
+  // First ensure Master Admin + pull full server directory
+  await ensurePrimaryAdminPlantUserDoc(
+    auth.currentUser.uid,
+    auth.currentUser.email || PRIMARY_ADMIN_EMAIL,
+    Boolean(auth.currentUser.emailVerified),
+    auth.currentUser.displayName
+  );
+  const currentDirectory = await fetchPlantUsersDirectory().catch(() => getLocalPlantUsers());
+  const nowMs = Date.now();
+
+  // 1. Activate ALL Admin & Production HOD accounts online across all matching UID docs
+  const adminTargets = currentDirectory.filter(
+    (u) =>
+      u.email.trim().toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase() ||
+      u.role === 'Plant Administrator' ||
+      u.role === 'Production HOD'
+  );
+  let adminCount = 0;
+  for (const adm of adminTargets) {
+    const normEmail = adm.email.trim().toLowerCase();
+    if (!normEmail) continue;
+    const isMaster = normEmail === PRIMARY_ADMIN_EMAIL.toLowerCase();
+    const resolvedUid =
+      isMaster && adm.uid === 'admin-master'
+        ? auth.currentUser.uid
+        : adm.uid || `invite_${emailToInviteId(normEmail)}`;
+    const updatedAdm: PlantUserAccount = {
+      ...adm,
+      uid: resolvedUid,
+      email: normEmail,
+      role: isMaster ? 'Plant Administrator' : adm.role,
+      department: adm.department || 'Management',
+      permissions: { ...FULL_ADMIN_PERMISSIONS },
+      status: 'active',
+      revoked: false,
+      revokedAt: undefined,
+      upd: Math.max(nowMs, (adm.upd || 0) + 1),
+      sy: nowMs,
+    };
+    const payload = deepSanitizeForFirestore(updatedAdm);
+    const invId = emailToInviteId(normEmail);
+    if (resolvedUid !== 'admin-master') {
+      await setDocWithTimeout(doc(db, 'plant_users', resolvedUid), payload, { merge: true }).catch(() => {});
+    }
+    await setDocWithTimeout(doc(db, PLANT_USER_INVITES_COLLECTION, invId), payload, { merge: true }).catch(() => {});
+    if (resolvedUid !== `invite_${invId}`) {
+      await setDocWithTimeout(
+        doc(db, 'plant_users', `invite_${invId}`),
+        deepSanitizeForFirestore({ ...payload, uid: `invite_${invId}` }),
+        { merge: true }
+      ).catch(() => {});
+    }
+    await syncMatchedPlantUserDocsByEmailServerSide(db, normEmail, payload);
+    adminCount++;
+  }
+
+  // 2. Find ALL existing Taku entries or provision primary Taku account (taku@plant.co.zw / TAKUDZWA ZIMANI)
+  const customIdent = (options?.takuIdentifier || '').trim().toLowerCase();
+  const explicitEmail = customIdent
+    ? customIdent.includes('@')
+      ? customIdent
+      : `${customIdent}@plant.co.zw`
+    : '';
+
+  const takuMatches = currentDirectory.filter((u) => {
+    const em = (u.email || '').trim().toLowerCase();
+    const nm = (u.displayName || '').trim().toLowerCase();
+    if (explicitEmail && em === explicitEmail) return true;
+    return em.includes('taku') || nm.includes('taku');
+  });
+
+  const primaryTakuEmail =
+    explicitEmail || takuMatches[0]?.email?.trim().toLowerCase() || 'taku@plant.co.zw';
+  const existingTaku = takuMatches[0];
+  const takuPerms: UserPermissions = resolveActivatedAccountPermissions({
+    ...(existingTaku || {
+      uid: `invite_${emailToInviteId(primaryTakuEmail)}`,
+      email: primaryTakuEmail,
+      displayName: 'TAKUDZWA ZIMANI (Stores / Diesel)',
+      role: 'Forklift Driver',
+      department: 'Warehouse & Dispatch (WH)',
+      permissions: { ...ZERO_PERMISSIONS },
+      createdBy: adminAuthorizerEmail,
+      createdAt: new Date(nowMs).toISOString(),
+      status: 'active',
+    }),
+    permissions: {
+      ...getDefaultPermissionsForRole(existingTaku?.role || 'Forklift Driver'),
+      ...(existingTaku?.permissions || {}),
+      viewMachineStatus: true,
+      dieselFuelRequest: true,
+      dieselGRN: true,
+      dispatchWHConfirm: existingTaku?.permissions?.dispatchWHConfirm ?? true,
+    },
+  });
+
+  let takuAuthCreated = false;
+  const trimmedPw = (options?.takuPassword || '').trim();
+  const createdOrUpdatedTaku = await adminCreateOperatorAccount(
+    adminAuthorizerEmail,
+    primaryTakuEmail,
+    trimmedPw,
+    existingTaku?.displayName || 'TAKUDZWA ZIMANI',
+    existingTaku?.role || 'Forklift Driver',
+    existingTaku?.department || 'Warehouse & Dispatch (WH)',
+    takuPerms,
+    undefined,
+    { allowExistingWithoutPassword: trimmedPw.length < 6, sendResetOnMismatch: false }
+  );
+  if (trimmedPw.length >= 6 && !createdOrUpdatedTaku.passwordMismatchInAuth) {
+    takuAuthCreated = true;
+  }
+
+  // Also activate any secondary Taku rows if more than one email existed
+  for (const extraTaku of takuMatches.slice(1)) {
+    await adminUpdateUserAccess(adminAuthorizerEmail, extraTaku, {
+      displayName: extraTaku.displayName,
+      role: extraTaku.role,
+      department: extraTaku.department,
+      permissions: resolveActivatedAccountPermissions(extraTaku),
+      status: 'active',
+    }).catch(() => {});
+  }
+
+  await fetchPlantUsersDirectory().catch(() => {});
+  notifyCloudSyncBus('plant_users');
+
+  return {
+    takuAccount: createdOrUpdatedTaku,
+    adminCount,
+    authCreated: takuAuthCreated,
   };
 }
 

@@ -459,16 +459,10 @@ export async function evaluateAndDispatchPushNotifications(
       });
   }
 
-  // 7. Diesel Approved & PDF Issued -> Forklift Driver Bowser Meter Entry
+  // 7. Diesel Approved & PDF Issued -> Forklift Driver / Bowser Meter Entry (all permitted staff)
   if (isAdmin || permissions.dieselFuelRequest) {
     dieselRequests
-      .filter((r) => {
-        if (r.status !== 'APPROVED_FOR_DISPENSE' || !r.pdfUnlockedDispense) return false;
-        if (!isAdmin && r.driverEmail && r.driverEmail.trim().toLowerCase() !== userKey) {
-          return false;
-        }
-        return true;
-      })
+      .filter((r) => r.status === 'APPROVED_FOR_DISPENSE' && Boolean(r.pdfUnlockedDispense))
       .forEach((r) => {
         candidates.push({
           tag: `PUSH_DSL_DRV_${r.id}_APPROVED_FOR_DISPENSE`,
@@ -670,20 +664,60 @@ export async function evaluateAndDispatchPushNotifications(
       });
   }
 
-  // 16. Today's Diesel GRN Synced Online
-  if (isAdmin || permissions.dieselHODApprove || permissions.dieselGRN) {
+  // 16. Recent or Updated Diesel GRN Synced Online
+  if (
+    isAdmin ||
+    permissions.dieselHODApprove ||
+    permissions.dieselGRN ||
+    permissions.dieselFuelRequest
+  ) {
+    const nowMs = now.getTime();
     dieselGrns
-      .filter((g) => !g.isHistoricalCsv && g.date === todayStr)
-      .slice(0, 4)
+      .filter(
+        (g) =>
+          !g.isHistoricalCsv &&
+          (g.date === todayStr || (typeof g.upd === 'number' && nowMs - g.upd <= 48 * 3600 * 1000))
+      )
+      .slice(0, 6)
       .forEach((g) => {
+        const isUpdated = Boolean(
+          g.upd && g.createdAt && g.upd - Date.parse(g.createdAt) > 15000
+        );
         candidates.push({
           tag: `PUSH_DSL_GRN_${g.id}_${g.upd || 0}`,
-          title: `Diesel GRN Logged (${g.grnNo})`,
+          title: `${isUpdated ? 'Diesel GRN Updated' : 'Diesel GRN Logged'} (${g.grnNo})`,
           body: `+${g.litresAdded.toFixed(1)} L from ${g.supplierName} received by ${
             g.receiverName
           }. Tank: ${g.tankLevelAfter.toFixed(1)} L.`,
           targetTab: 'diesel',
-          dieselSubTab: 'grn',
+          dieselSubTab: 'ledger',
+          urgent: true,
+        });
+      });
+  }
+
+  // 16B. Recently Dispensed Diesel Issues (HOD/Admin Audit)
+  if (isAdmin || permissions.dieselHODApprove) {
+    const nowMs = now.getTime();
+    dieselRequests
+      .filter(
+        (r) =>
+          !r.isHistoricalCsv &&
+          r.status === 'DISPENSED' &&
+          (r.date === todayStr || (typeof r.upd === 'number' && nowMs - r.upd <= 24 * 3600 * 1000))
+      )
+      .slice(0, 4)
+      .forEach((r) => {
+        candidates.push({
+          tag: `PUSH_DSL_DISP_${r.id}_${r.upd || 0}`,
+          title: `Diesel Dispensed (${r.requestNo})`,
+          body: `${r.actualLitresTaken ?? r.requestedLitres} L taken for ${
+            r.vehicleOrForklift
+          } by ${r.driverName}. Tank After: ${
+            typeof r.tankLevelAfter === 'number' ? `${r.tankLevelAfter.toFixed(1)} L` : 'Updated'
+          }.`,
+          targetTab: 'diesel',
+          dieselSubTab: 'ledger',
           urgent: false,
         });
       });

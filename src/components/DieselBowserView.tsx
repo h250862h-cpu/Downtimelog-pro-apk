@@ -38,6 +38,7 @@ import {
 } from '../services/dieselStore';
 import { generateFuelGrnPdf, generateFuelRequestApprovalPdf } from '../services/dieselPdf';
 import { getCurrentShift, r2, ymd } from '../services/downtimeCalc';
+import { usePlantCatalog } from '../services/catalogConfigStore';
 import {
   DieselFuelRequest,
   DieselGrnRecord,
@@ -217,6 +218,7 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
   requestedSubTab,
   onSubTabHandled,
 }) => {
+  const catalog = usePlantCatalog();
   const canRequestFuel = isAdmin || Boolean(permissions.dieselFuelRequest);
   const canHodApprove = isAdmin || Boolean(permissions.dieselHODApprove);
   const canGrn = isAdmin || Boolean(permissions.dieselGRN);
@@ -305,6 +307,10 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
 
   useEffect(() => {
     void runDieselCloudSync(false);
+    if (typeof window === 'undefined') return;
+    const onOnline = () => void runDieselCloudSync(false);
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
   }, []);
 
   // Tank calibration modal/card (Admin only)
@@ -342,6 +348,20 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
   const [hodSignature, setHodSignature] = useState('');
   const [hodBanner, setHodBanner] = useState<{ text: string; isError?: boolean } | null>(null);
   const [savingHod, setSavingHod] = useState(false);
+
+  useEffect(() => {
+    if (currentUserName && currentUserName !== 'OPERATOR') {
+      setReqDriverName((prev) =>
+        !prev || prev === 'Forklift Driver' || prev === 'OPERATOR' ? currentUserName : prev
+      );
+      setHodNameInput((prev) =>
+        !prev || prev === 'Production HOD' || prev === 'OPERATOR' ? currentUserName : prev
+      );
+      setGrnReceiver((prev) =>
+        !prev || prev === 'Receiving Officer' || prev === 'OPERATOR' ? currentUserName : prev
+      );
+    }
+  }, [currentUserName]);
 
   useEffect(() => {
     if (activeHodReq) {
@@ -483,7 +503,7 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
       const lvl = Math.max(0, Number(calLevel) || 0);
       const mtr = Math.max(0, Number(calMeter) || 0);
       const res = await saveDieselTankConfig({
-        ...tank,
+        ...liveTank,
         capacityLitres: cap,
         currentLevelLitres: lvl,
         currentMeterReading: mtr,
@@ -579,7 +599,7 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
     try {
       const res = await approveFuelRequestAndUnlockPdf({
         request: activeHodReq,
-        tank,
+        tank: liveTank,
         hodName: hodNameInput,
         approvedLitres: appLitres,
         hodNotes: hodNotesInput,
@@ -657,7 +677,7 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
     try {
       const res = await dispenseFuelWithMeterReadings({
         request: activeDispenseReq,
-        tank,
+        tank: liveTank,
         firstMeterReading: firstNum,
         secondMeterReading: secondNum,
         driverDispenseSignature: dispenseSignature,
@@ -714,7 +734,7 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
     setSavingGrn(true);
     try {
       const res = await recordFuelGrnAndTopUpTank({
-        tank,
+        tank: liveTank,
         date: grnDate,
         shift: grnShift,
         supplierName: grnSupplier,
@@ -777,7 +797,7 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
     try {
       const res = await updateFuelGrnRecord({
         existingGrn: editingGrn,
-        tank,
+        tank: liveTank,
         date: editGrnDate,
         shift: editGrnShift,
         supplierName: editGrnSupplier,
@@ -821,6 +841,13 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
 
   return (
     <div className="space-y-5">
+      <datalist id="diesel-plant-staff-list">
+        {catalog.staffRoster.map((s) => (
+          <option key={`${s.id}-${s.name}`} value={s.name}>
+            {s.designation}
+          </option>
+        ))}
+      </datalist>
       {/* LIVE BOWSER TANK GAUGE & HEADER CARD */}
       <div className="rounded-2xl border border-slate-800 bg-slate-900/95 p-4 sm:p-5 shadow-lg space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-800 pb-4">
@@ -1244,6 +1271,7 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
                   <input
                     type="text"
                     required
+                    list="diesel-plant-staff-list"
                     value={reqDriverName}
                     onChange={(e) => setReqDriverName(e.target.value)}
                     className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
@@ -1319,7 +1347,11 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
                 </p>
               ) : (
                 <div className="space-y-2 max-h-[420px] overflow-y-auto">
-                  {pendingHodList.map((r) => (
+                  {pendingHodList.map((r) => {
+                    const isPendingSync =
+                      !r.isHistoricalCsv &&
+                      (pendingReqIds.includes(r.id) || !r.sy || (r.upd && r.upd > r.sy));
+                    return (
                     <button
                       key={r.id}
                       type="button"
@@ -1330,23 +1362,30 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
                           : 'border-slate-800 bg-slate-950 hover:border-slate-700'
                       }`}
                     >
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <span className="font-mono text-xs font-black text-amber-300">
                           {r.requestNo}
                         </span>
-                        <span className="text-[10px] text-slate-400">
-                          {r.date} ({r.shift})
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                            isPendingSync
+                              ? 'bg-amber-500/20 text-amber-300'
+                              : 'bg-emerald-500/20 text-emerald-300'
+                          }`}
+                        >
+                          {isPendingSync ? 'Local Only' : 'Online'}
                         </span>
                       </div>
                       <div className="text-xs font-bold text-white mt-1">{r.vehicleOrForklift}</div>
                       <div className="flex justify-between text-[11px] text-slate-400 mt-1">
-                        <span>{r.driverName}</span>
+                        <span>{r.driverName} · {r.date}</span>
                         <span className="font-black text-amber-400 tabular-nums">
                           {r.requestedLitres} L
                         </span>
                       </div>
                     </button>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -1419,6 +1458,7 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
                         <input
                           type="text"
                           required
+                          list="diesel-plant-staff-list"
                           value={hodNameInput}
                           onChange={(e) => setHodNameInput(e.target.value)}
                           className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
@@ -1520,7 +1560,11 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
                   <span>Unlocked Vouchers ({unlockedDispenseList.length})</span>
                 </h3>
                 <div className="space-y-2">
-                  {unlockedDispenseList.map((r) => (
+                  {unlockedDispenseList.map((r) => {
+                    const isPendingSync =
+                      !r.isHistoricalCsv &&
+                      (pendingReqIds.includes(r.id) || !r.sy || (r.upd && r.upd > r.sy));
+                    return (
                     <button
                       key={r.id}
                       type="button"
@@ -1531,12 +1575,18 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
                           : 'border-slate-800 bg-slate-950'
                       }`}
                     >
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <span className="font-mono text-xs font-black text-emerald-300">
                           {r.requestNo}
                         </span>
-                        <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-black text-emerald-300">
-                          PDF ISSUED
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[9px] font-black ${
+                            isPendingSync
+                              ? 'bg-amber-500/20 text-amber-300'
+                              : 'bg-emerald-500/20 text-emerald-300'
+                          }`}
+                        >
+                          {isPendingSync ? 'Local Only' : 'PDF · Online'}
                         </span>
                       </div>
                       <div className="text-xs font-bold text-white mt-1">{r.vehicleOrForklift}</div>
@@ -1547,7 +1597,8 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
                         </span>
                       </div>
                     </button>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
 
@@ -1610,7 +1661,7 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
                       </div>
                       {liveDispenseTaken > 0 && (
                         <div className="text-[10px] text-emerald-400 tabular-nums">
-                          New Tank: {Math.max(0, r2(tank.currentLevelLitres - liveDispenseTaken)).toLocaleString()} L
+                          New Tank: {Math.max(0, r2(liveTank.currentLevelLitres - liveDispenseTaken)).toLocaleString()} L
                         </div>
                       )}
                     </div>
@@ -1759,6 +1810,7 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
                 <input
                   type="text"
                   required
+                  list="diesel-plant-staff-list"
                   value={grnReceiver}
                   onChange={(e) => setGrnReceiver(e.target.value)}
                   className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
@@ -1930,18 +1982,23 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
                     <th className="px-2.5 py-2 text-right">Tank After</th>
                     <th className="px-2.5 py-2">HOD</th>
                     <th className="px-2.5 py-2">Status</th>
+                    <th className="px-2.5 py-2 text-center">Cloud</th>
                     <th className="px-2.5 py-2 text-center">PDF</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800 bg-slate-900/50">
                   {filteredRequests.length === 0 ? (
                     <tr>
-                      <td colSpan={12} className="px-4 py-6 text-center text-slate-500">
+                      <td colSpan={13} className="px-4 py-6 text-center text-slate-500">
                         No diesel fuel requests match this filter.
                       </td>
                     </tr>
                   ) : (
-                    filteredRequests.map((r) => (
+                    filteredRequests.map((r) => {
+                      const isPendingReq =
+                        !r.isHistoricalCsv &&
+                        (pendingReqIds.includes(r.id) || !r.sy || (r.upd && r.upd > r.sy));
+                      return (
                       <tr key={r.id} className="hover:bg-slate-800/40">
                         <td className="px-2.5 py-2 font-mono font-bold text-amber-300">
                           {r.requestNo}
@@ -1985,10 +2042,27 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
                           </span>
                         </td>
                         <td className="px-2.5 py-2 text-center">
+                          {isPendingReq ? (
+                            <button
+                              type="button"
+                              onClick={() => void runDieselCloudSync(true)}
+                              className="inline-flex items-center gap-1 rounded border border-amber-500/50 bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-black text-amber-300 hover:bg-amber-500/30"
+                              title="Not synced online yet — click to upload now"
+                            >
+                              <UploadCloud className="h-2.5 w-2.5" />
+                              <span>Local Only</span>
+                            </button>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded border border-emerald-500/35 bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold text-emerald-300">
+                              Online
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-2.5 py-2 text-center">
                           {r.status === 'DISPENSED' && isAdmin ? (
                             <button
                               type="button"
-                              onClick={() => generateFuelRequestApprovalPdf(r, tank)}
+                              onClick={() => generateFuelRequestApprovalPdf(r, liveTank)}
                               className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[10px] font-bold text-slate-200 hover:bg-slate-700"
                             >
                               <FileText className="h-3 w-3" />
@@ -2001,7 +2075,8 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
                           )}
                         </td>
                       </tr>
-                    ))
+                      );
+                    })
                   )}
                 </tbody>
               </table>
@@ -2087,6 +2162,7 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
                     <input
                       type="text"
                       required
+                      list="diesel-plant-staff-list"
                       value={editGrnReceiver}
                       onChange={(e) => setEditGrnReceiver(e.target.value)}
                       className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"

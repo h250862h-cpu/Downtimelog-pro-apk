@@ -734,6 +734,10 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onLoginSuccess }) => {
                       <option value="WH Personnel">WH Personnel (WH Goods Confirm Only)</option>
                       <option value="Shift In Charge">Shift In Charge (Machines &amp; Shift Dispatch)</option>
                       <option value="Production HOD">Production HOD (Admin — All Sections &amp; Reports)</option>
+                      <option value="Forklift Driver">Forklift Driver (Diesel Fuel Request &amp; Bowser Meter)</option>
+                      <option value="Operator Assistant">Operator Assistant (SOP Prod, QC &amp; Scrap)</option>
+                      <option value="Recycling Team">Recycling Team (Scrap Recovery)</option>
+                      <option value="Mixer Operator">Mixer Operator (Mixing &amp; Stock)</option>
                       <option value="Machine Operator">Machine Operator</option>
                       <option value="Maintenance Technician">Maintenance Technician</option>
                       <option value="QC Inspector">QC Inspector</option>

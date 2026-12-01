@@ -153,6 +153,36 @@ service cloud.firestore {
         );
     }
 
+    function canSyncNewerAdminInvite(userId) {
+      return hasEmailClaimAccess()
+        && userId == request.auth.uid
+        && exists(/databases/$(database)/documents/plant_users/$(request.auth.uid))
+        && (
+          (
+            exists(/databases/$(database)/documents/plant_user_invites/$(emailToInviteId(request.auth.token.email)))
+            && matchesActiveInviteRecord(
+              userId,
+              get(/databases/$(database)/documents/plant_user_invites/$(emailToInviteId(request.auth.token.email))).data
+            )
+            && (
+              !('upd' in existing())
+              || get(/databases/$(database)/documents/plant_user_invites/$(emailToInviteId(request.auth.token.email))).data.upd > existing().upd
+            )
+          )
+          || (
+            exists(/databases/$(database)/documents/plant_users/$(('invite_' + emailToInviteId(request.auth.token.email))))
+            && matchesActiveInviteRecord(
+              userId,
+              get(/databases/$(database)/documents/plant_users/$(('invite_' + emailToInviteId(request.auth.token.email)))).data
+            )
+            && (
+              !('upd' in existing())
+              || get(/databases/$(database)/documents/plant_users/$(('invite_' + emailToInviteId(request.auth.token.email)))).data.upd > existing().upd
+            )
+          )
+        );
+    }
+
     function isValidDowntimeEntry(data) {
       return isNotSoftDeleted(data)
         && (!('id' in data) || (data.id is string && data.id.size() <= 160))
@@ -269,7 +299,7 @@ service cloud.firestore {
         && isBoundedPayload()
         && isValidPlantUser(incoming())
         && (isAdmin() || canClaimAdminInvite(userId));
-      allow update: if isAdmin()
+      allow update: if (isAdmin() || canSyncNewerAdminInvite(userId))
         && isValidDocId(userId)
         && isBoundedPayload()
         && isValidPlantUser(incoming());

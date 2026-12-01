@@ -4,7 +4,6 @@ import {
   ArrowRight,
   CheckCircle2,
   FlaskConical,
-  Fuel,
   Receipt,
   ShieldAlert,
   Sparkles,
@@ -13,7 +12,6 @@ import {
 } from 'lucide-react';
 import { ymd } from '../services/downtimeCalc';
 import {
-  DieselGrnRecord,
   PowerCutLog,
   QualityTrialReport,
   ScrapSalesInvoice,
@@ -23,7 +21,6 @@ import {
   normalizeMachineName,
 } from '../types';
 import { QCInspectionRecord } from '../types/attendance';
-import { DieselSubTab } from './DieselPopupAlert';
 import type { TqmSubTab } from './TqmSystemView';
 
 interface OperationsPopupAlertProps {
@@ -31,7 +28,6 @@ interface OperationsPopupAlertProps {
   scrapSalesInvoices: ScrapSalesInvoice[];
   qualityTrials: QualityTrialReport[];
   tqmCapas: TqmCapaRecord[];
-  dieselGrns: DieselGrnRecord[];
   qcLogs: QCInspectionRecord[];
   sopQcChecks: SopQcRecord[];
   permissions: UserPermissions;
@@ -42,7 +38,6 @@ interface OperationsPopupAlertProps {
   onNavigateToScrapSales: () => void;
   onNavigateToQualityTrials: (subTab: 'conduct' | 'register') => void;
   onNavigateToTqm: (subTab: TqmSubTab) => void;
-  onNavigateToDiesel: (subTab: DieselSubTab) => void;
   onNavigateToSopQc: () => void;
 }
 
@@ -51,7 +46,6 @@ export const OperationsPopupAlert: React.FC<OperationsPopupAlertProps> = ({
   scrapSalesInvoices,
   qualityTrials,
   tqmCapas,
-  dieselGrns,
   qcLogs,
   sopQcChecks,
   permissions,
@@ -62,7 +56,6 @@ export const OperationsPopupAlert: React.FC<OperationsPopupAlertProps> = ({
   onNavigateToScrapSales,
   onNavigateToQualityTrials,
   onNavigateToTqm,
-  onNavigateToDiesel,
   onNavigateToSopQc,
 }) => {
   const todayStr = ymd(new Date());
@@ -111,19 +104,7 @@ export const OperationsPopupAlert: React.FC<OperationsPopupAlertProps> = ({
       )
     : [];
 
-  // 5. Today's Diesel GRN deliveries (notifies HOD & Diesel GRN/Admin devices in real time)
-  const canSeeGrnNotice =
-    isAdmin || Boolean(permissions.dieselHODApprove) || Boolean(permissions.dieselGRN);
-  const recentGrns = canSeeGrnNotice
-    ? dieselGrns.filter(
-        (g) =>
-          !g.isHistoricalCsv &&
-          g.date === todayStr &&
-          !dismissedKeys.includes(`OP_GRN_${g.id}_${g.upd || 0}`)
-      )
-    : [];
-
-  // 6. Today's QC Reject / Hold / SOP QC Fail
+  // 5. Today's QC Reject / Hold / SOP QC Fail
   const canSeeQcAlerts =
     isAdmin || Boolean(permissions.sopFloorAccess) || Boolean(permissions.tqmAccess);
   const sopQcFails = canSeeQcAlerts
@@ -437,80 +418,7 @@ export const OperationsPopupAlert: React.FC<OperationsPopupAlertProps> = ({
     );
   }
 
-  // Render Priority 5: Today's Diesel GRN Sync Notice
-  if (recentGrns.length > 0) {
-    const latest = recentGrns[0];
-    const key = `OP_GRN_${latest.id}_${latest.upd || 0}`;
-    return (
-      <div className="pointer-events-auto w-full max-w-lg rounded-xl border border-slate-300 bg-white text-slate-900 shadow-2xl ring-1 ring-slate-900/15 overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-[#0F1E36] text-white">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-500/20 text-emerald-200 border border-emerald-400/30">
-              <Fuel className="h-5 w-5" />
-            </div>
-            <div>
-              <h3 className="text-sm font-bold tracking-tight text-white">
-                Diesel GRN Received Online ({recentGrns.length})
-              </h3>
-              <p className="text-[11px] text-slate-300">
-                Synced live across all devices — Bowser tank balance updated
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => onDismissKey(key)}
-            className="rounded-lg p-1.5 text-slate-300 hover:bg-white/10 hover:text-white transition"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <div className="p-5 space-y-3 text-xs">
-          <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-3.5 space-y-1.5">
-            <div className="flex items-center justify-between font-bold text-[#0F1E36]">
-              <span>
-                {latest.grnNo} · {latest.supplierName}
-              </span>
-              <span className="tabular-nums">{latest.date}</span>
-            </div>
-            <div className="text-slate-800 tabular-nums">
-              Added: <b className="text-emerald-700">+{latest.litresAdded.toFixed(1)} L</b> · Tank
-              Level After: <b>{latest.tankLevelAfter.toFixed(1)} L</b>
-            </div>
-            <div className="text-[11px] text-slate-500">
-              Received by: <b>{latest.receiverName}</b>
-              {latest.hodVerifiedBy ? ` · HOD: ${latest.hodVerifiedBy}` : ''}
-            </div>
-          </div>
-
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => onDismissKey(key)}
-              className="rounded-lg border border-slate-300 bg-white hover:bg-slate-50 px-4 py-2 font-semibold text-slate-700"
-            >
-              Acknowledge
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                recentGrns.forEach((g) => onDismissKey(`OP_GRN_${g.id}_${g.upd || 0}`));
-                onNavigateToDiesel('grn');
-              }}
-              className="flex items-center gap-1.5 rounded-lg bg-[#0F1E36] hover:bg-[#193054] px-4 py-2 font-bold text-white"
-            >
-              <Fuel className="h-4 w-4" />
-              <span>View Diesel GRN</span>
-              <ArrowRight className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // Render Priority 6: Today's QC Hold / Fail Notice
+  // Render Priority 5: Today's QC Hold / Fail Notice
   if (sopQcFails.length > 0 || legacyQcFails.length > 0) {
     const isSop = sopQcFails.length > 0;
     const key = isSop ? `OP_SOPQC_${sopQcFails[0].id}` : `OP_QC_${legacyQcFails[0].id}`;

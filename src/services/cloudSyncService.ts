@@ -44,6 +44,7 @@ import {
 import {
   flushPendingDieselData,
   getDieselPendingBreakdown,
+  getLastDieselSyncError,
   pollDieselGrns,
   pollDieselRequests,
   pollDieselTank,
@@ -442,7 +443,8 @@ export async function runFullCloudSyncNow(
 
   const totalFlushed = flushedTotal + extraFlushed;
   const pendingAfter = getUnifiedPendingQueueBreakdown();
-  const storeErr = getLastSyncError() || getLastDispatchSyncError();
+  const storeErr =
+    getLastSyncError() || getLastDispatchSyncError() || getLastDieselSyncError();
   const combinedErr = !health.ok ? health.error || storeErr || 'Cloud server unreachable' : storeErr || undefined;
 
   return {

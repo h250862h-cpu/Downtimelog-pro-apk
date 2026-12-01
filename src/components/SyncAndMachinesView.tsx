@@ -34,6 +34,7 @@ import {
   Users,
 } from 'lucide-react';
 import {
+  activateTakuAndAdminAccountsInApk,
   adminCreateOperatorAccount,
   adminUpdateUserAccess,
   auth,
@@ -195,6 +196,9 @@ export const SyncAndMachinesView: React.FC<SyncAndMachinesViewProps> = ({
   const [opLoading, setOpLoading] = useState(false);
   const [bulkRecoverLoading, setBulkRecoverLoading] = useState(false);
   const [bulkRestorePassword, setBulkRestorePassword] = useState('');
+  const [takuActivateIdent, setTakuActivateIdent] = useState('taku@plant.co.zw');
+  const [takuActivatePassword, setTakuActivatePassword] = useState('');
+  const [activatingTakuAndAdmins, setActivatingTakuAndAdmins] = useState(false);
   const [adminEmailVerified, setAdminEmailVerified] = useState<boolean>(
     Boolean(auth.currentUser?.emailVerified)
   );
@@ -480,6 +484,37 @@ export const SyncAndMachinesView: React.FC<SyncAndMachinesViewProps> = ({
       setOpMsg({ text: err instanceof Error ? err.message : String(err), isError: true });
     } finally {
       setBulkRecoverLoading(false);
+    }
+  };
+
+  const handleActivateTakuAndAdmins = async () => {
+    if (!currentUserEmail || !userIsAdmin) return;
+    const trimmedPw = takuActivatePassword.trim();
+    if (trimmedPw && trimmedPw.length < 6) {
+      setOpMsg({
+        text: 'Taku password must be at least 6 characters (or leave empty to activate/unblock existing Firebase Auth login).',
+        isError: true,
+      });
+      return;
+    }
+    setActivatingTakuAndAdmins(true);
+    setOpMsg(null);
+    try {
+      const res = await activateTakuAndAdminAccountsInApk(currentUserEmail, {
+        takuIdentifier: takuActivateIdent.trim() || undefined,
+        takuPassword: trimmedPw || undefined,
+      });
+      setOpMsg({
+        text: `Activated ${res.adminCount} Admin / Production HOD account(s) AND Taku's account (${res.takuAccount.email} — Fuel Request & GRN enabled)${
+          res.authCreated ? ' with new password login active across all devices.' : ' across cloud directory & APK.'
+        }`,
+        isError: false,
+      });
+      if (trimmedPw) setTakuActivatePassword('');
+    } catch (err: unknown) {
+      setOpMsg({ text: err instanceof Error ? err.message : String(err), isError: true });
+    } finally {
+      setActivatingTakuAndAdmins(false);
     }
   };
 
@@ -2057,6 +2092,40 @@ git push -u origin main`}
                 placeholder="e.g. Plant@2026 (min 6 chars — creates missing Auth logins)"
                 className="flex-1 rounded-lg border border-emerald-500/30 bg-slate-950/90 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none"
               />
+            </div>
+
+            <div className="pt-2 border-t border-emerald-500/20 space-y-2">
+              <div className="text-[11px] font-bold text-amber-300 flex items-center gap-1.5">
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                <span>Quick Activate Taku (Diesel GRN &amp; Request) + All Admin / HOD Accounts</span>
+              </div>
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                <input
+                  type="text"
+                  value={takuActivateIdent}
+                  onChange={(e) => setTakuActivateIdent(e.target.value)}
+                  placeholder="Taku email or ID (default: taku@plant.co.zw)"
+                  className="flex-1 rounded-lg border border-emerald-500/30 bg-slate-950/90 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={takuActivatePassword}
+                  onChange={(e) => setTakuActivatePassword(e.target.value)}
+                  placeholder="Optional Taku password (min 6 chars)"
+                  className="flex-1 rounded-lg border border-emerald-500/30 bg-slate-950/90 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleActivateTakuAndAdmins}
+                  disabled={activatingTakuAndAdmins}
+                  className="flex items-center justify-center gap-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 px-3.5 py-2 text-xs font-black text-slate-950 shadow transition disabled:opacity-50 shrink-0"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  <span>
+                    {activatingTakuAndAdmins ? 'Activating...' : 'Activate Taku & Admins'}
+                  </span>
+                </button>
+              </div>
             </div>
           </div>
         )}
