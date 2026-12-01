@@ -20,6 +20,7 @@ import {
   isPermissionDeniedError,
   markFirestorePathBlockedByRules,
   notifyCloudSyncBus,
+  notifyFirestoreServerAlive,
   setDocWithTimeout,
   subscribeCloudSyncBus,
 } from '../firebase';
@@ -453,6 +454,7 @@ export function subscribeDieselTank(onUpdate: (tank: DieselTankConfig) => void) 
           }
           if (!snap.metadata.fromCache) {
             clearFirestorePathBlockedByRules(TANK_COLLECTION);
+            notifyFirestoreServerAlive();
             flushPendingDieselData().catch(() => {});
           }
         },
@@ -640,6 +642,7 @@ export function subscribeDieselRequests(onUpdate: (reqs: DieselFuelRequest[]) =>
           onUpdate(merged);
           if (!snap.metadata.fromCache) {
             clearFirestorePathBlockedByRules(REQ_COLLECTION);
+            notifyFirestoreServerAlive();
             flushPendingDieselData().catch(() => {});
           }
         },
@@ -826,6 +829,7 @@ export function subscribeDieselGrns(onUpdate: (grns: DieselGrnRecord[]) => void)
           onUpdate(merged);
           if (!snap.metadata.fromCache) {
             clearFirestorePathBlockedByRules(GRN_COLLECTION);
+            notifyFirestoreServerAlive();
             flushPendingDieselData().catch(() => {});
           }
         },

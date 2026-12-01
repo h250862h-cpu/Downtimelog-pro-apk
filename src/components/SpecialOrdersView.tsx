@@ -46,7 +46,7 @@ import {
   UserPermissions,
   normalizeMachineName,
 } from '../types';
-import { GENERAL_HAND_OPTIONS, OPERATOR_OPTIONS } from '../types/factoryStaff';
+import { usePlantCatalog } from '../services/catalogConfigStore';
 
 export type SpecialOrderSubTab = 'stock' | 'factory_prod' | 'wh_dispatch' | 'reports';
 
@@ -93,6 +93,8 @@ export const SpecialOrdersView: React.FC<SpecialOrdersViewProps> = ({
   onSubTabHandled,
   onDataChanged,
 }) => {
+  const { operatorOptions: OPERATOR_OPTIONS, generalHandOptions: GENERAL_HAND_OPTIONS } =
+    usePlantCatalog();
   const [subTab, setSubTab] = useState<SpecialOrderSubTab>('stock');
   const [selectedOrderId, setSelectedOrderId] = useState<string>(
     orders[0]?.id || 'SO-GUMBOOT-39-46'

@@ -74,6 +74,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onLoginSuccess }) => {
 
   const [errorMsg, setErrorMsg] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
+  const [isCredentialFailure, setIsCredentialFailure] = useState(false);
   const [blockedEmailForAdmin, setBlockedEmailForAdmin] = useState<string | null>(null);
   const [unauthorizedDomain, setUnauthorizedDomain] = useState<string | null>(null);
   const [copiedDomain, setCopiedDomain] = useState(false);
@@ -99,6 +100,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onLoginSuccess }) => {
     e.preventDefault();
     setErrorMsg('');
     setInfoMsg('');
+    setIsCredentialFailure(false);
     setBlockedEmailForAdmin(null);
     setLoading(true);
 
@@ -119,8 +121,9 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onLoginSuccess }) => {
         msg.includes('auth/invalid-credential') ||
         msg.includes('auth/wrong-password')
       ) {
+        setIsCredentialFailure(true);
         setErrorMsg(
-          'Invalid email, username ID, or password. Check for typos, tap "Forgot / Reset Password?" (for real email addresses), use "Continue with Google", or ask Admin to tap "Restore Login" inside Admin Access & Sync.'
+          'Email or password not matched. If this account was signed up with Google (including h250862h@hit.ac.zw), tap "Continue with Google" below and link a password inside Admin Access & Sync, or send a password reset email.'
         );
       } else {
         setErrorMsg(msg);
@@ -153,6 +156,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onLoginSuccess }) => {
   const handleGoogleSignIn = async () => {
     setErrorMsg('');
     setInfoMsg('');
+    setIsCredentialFailure(false);
     setBlockedEmailForAdmin(null);
     setUnauthorizedDomain(null);
     setLoading(true);
@@ -450,6 +454,29 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onLoginSuccess }) => {
                       <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-rose-600" />
                       <span className="leading-snug">{errorMsg}</span>
                     </div>
+                    {isCredentialFailure && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        <button
+                          type="button"
+                          onClick={handleGoogleSignIn}
+                          disabled={loading}
+                          className="flex-1 min-w-[135px] flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 px-2.5 py-1.5 text-[11px] font-bold text-slate-800 transition"
+                        >
+                          <span>Continue with Google</span>
+                        </button>
+                        {email.trim().includes('@') && (
+                          <button
+                            type="button"
+                            onClick={handlePasswordReset}
+                            disabled={loading}
+                            className="flex-1 min-w-[135px] flex items-center justify-center gap-1.5 rounded-lg bg-[#0F1E36] hover:bg-[#193054] px-2.5 py-1.5 text-[11px] font-bold text-white transition"
+                          >
+                            <KeyRound className="h-3.5 w-3.5" />
+                            <span>Send Reset Email</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
                     {blockedEmailForAdmin && (
                       <button
                         type="button"

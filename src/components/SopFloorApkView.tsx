@@ -59,16 +59,7 @@ import {
   SopShiftHandoverRecord,
   UserPermissions,
 } from '../types';
-import {
-  FLOOR_PRODUCTION_TEAM_OPTIONS,
-  GENERAL_HAND_OPTIONS,
-  MAINTENANCE_OPTIONS,
-  MIXING_OPTIONS,
-  OPERATOR_OPTIONS,
-  RECYCLING_OPTIONS,
-  SHIFT_IN_CHARGE_OPTIONS,
-} from '../types/factoryStaff';
-import { MASTER_JOB_CARDS } from '../types/jobCards';
+import { usePlantCatalog } from '../services/catalogConfigStore';
 import { LgplastLogo } from './LgplastLogo';
 import { SopSubTab } from './SopPopupAlert';
 import { AttendanceEfficiencyTrendChart } from './AttendanceEfficiencyTrendChart';
@@ -140,6 +131,17 @@ export const SopFloorApkView: React.FC<SopFloorApkViewProps> = ({
   forcedSubTab,
   standaloneMode = false,
 }) => {
+  const {
+    products: MASTER_JOB_CARDS,
+    operatorOptions: OPERATOR_OPTIONS,
+    generalHandOptions: GENERAL_HAND_OPTIONS,
+    maintenanceOptions: MAINTENANCE_OPTIONS,
+    shiftInChargeOptions: SHIFT_IN_CHARGE_OPTIONS,
+    recyclingOptions: RECYCLING_OPTIONS,
+    mixingOptions: MIXING_OPTIONS,
+    floorProductionTeamOptions: FLOOR_PRODUCTION_TEAM_OPTIONS,
+  } = usePlantCatalog();
+
   const allowedSubTabs = useMemo<SopSubTab[]>(() => {
     const tabs: SopSubTab[] = [];
     if (isAdmin || permissions.sopFloorAccess) {
@@ -292,7 +294,7 @@ export const SopFloorApkView: React.FC<SopFloorApkViewProps> = ({
 
   const filteredProdCards = useMemo(
     () => MASTER_JOB_CARDS.filter((c) => c.toLowerCase().includes(pProductSearch.toLowerCase())),
-    [pProductSearch]
+    [MASTER_JOB_CARDS, pProductSearch]
   );
 
   const filteredProductionLogs = useMemo(() => {
@@ -463,7 +465,7 @@ export const SopFloorApkView: React.FC<SopFloorApkViewProps> = ({
 
   const filteredQcCards = useMemo(
     () => MASTER_JOB_CARDS.filter((c) => c.toLowerCase().includes(qProductSearch.toLowerCase())),
-    [qProductSearch]
+    [MASTER_JOB_CARDS, qProductSearch]
   );
 
   const filteredQcChecks = useMemo(() => {
@@ -709,7 +711,7 @@ export const SopFloorApkView: React.FC<SopFloorApkViewProps> = ({
 
   const filteredScrapCards = useMemo(
     () => MASTER_JOB_CARDS.filter((c) => c.toLowerCase().includes(sProductSearch.toLowerCase())),
-    [sProductSearch]
+    [MASTER_JOB_CARDS, sProductSearch]
   );
 
   const handleLogScrapSend = async (e: React.FormEvent) => {

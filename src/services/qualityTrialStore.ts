@@ -1,8 +1,6 @@
 import {
   collection,
-  doc,
   onSnapshot,
-  setDoc,
 } from 'firebase/firestore';
 import * as XLSX from '../utils/xlsxCompat';
 import {
@@ -12,13 +10,15 @@ import {
   deepSanitizeForFirestore,
   ensureFirebaseAuth,
   getCollectionDocsServerFirst,
+  getSafeMonotonicUpd,
   isFirestorePathBlockedByRules,
   isNonRetryableFirestoreError,
   isPermissionDeniedError,
   isValidFirestoreDocId,
   markFirestorePathBlockedByRules,
   notifyCloudSyncBus,
-  setDocWithTimeout,
+  notifyFirestoreServerAlive,
+  setDocOnlineWithAutoHeal,
   subscribeCloudSyncBus,
 } from '../firebase';
 import { QualityTrialReport, normalizeMachineName } from '../types';
@@ -164,14 +164,16 @@ export async function saveQualityTrialToFirebase(
   trial: QualityTrialReport,
   options?: { preserveUpd?: boolean }
 ): Promise<{ ok: boolean; error?: string }> {
+  const existingTrials = readLocalTrials();
+  const prevTrial = existingTrials.find((t) => t.id === trial.id);
   const updated: QualityTrialReport = {
     ...trial,
     machine: normalizeMachineName(trial.machine),
-    upd: options?.preserveUpd && trial.upd ? trial.upd : Date.now(),
+    upd: options?.preserveUpd && trial.upd ? trial.upd : getSafeMonotonicUpd(prevTrial?.upd),
     sy: 0,
   };
 
-  const mergedLocal = mergeTrials(readLocalTrials(), [updated]);
+  const mergedLocal = mergeTrials(existingTrials, [updated]);
   saveLocalTrials(mergedLocal);
   addPendingId(updated.id);
   notifyCloudSyncBus('quality_trials');
@@ -182,10 +184,9 @@ export async function saveQualityTrialToFirebase(
   }
 
   try {
-    await ensureFirebaseAuth();
     const syncTs = Math.max(Date.now(), updated.upd || 0);
     const payload = sanitizeForFirestore({ ...updated, sy: syncTs });
-    await setDocWithTimeout(doc(db, TRIAL_COLLECTION, updated.id), payload, { merge: true });
+    await setDocOnlineWithAutoHeal(TRIAL_COLLECTION, updated.id, payload);
     clearFirestorePathBlockedByRules(TRIAL_COLLECTION);
     removePendingId(updated.id);
     const latest = readLocalTrials().map((t) =>
@@ -316,6 +317,7 @@ export function subscribeQualityTrials(
           clearSyncedTrialsFromQueue(local, remote);
           onUpdate(merged);
           if (!snap.metadata.fromCache) {
+            notifyFirestoreServerAlive();
             flushPendingQualityTrials().catch(() => {});
           }
         },

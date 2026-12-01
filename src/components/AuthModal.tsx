@@ -25,6 +25,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [password, setPassword] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
+  const [isCredentialFailure, setIsCredentialFailure] = useState(false);
   const [loading, setLoading] = useState(false);
 
   if (!isOpen) return null;
@@ -33,6 +34,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     e.preventDefault();
     setErrorMsg('');
     setInfoMsg('');
+    setIsCredentialFailure(false);
     setLoading(true);
 
     try {
@@ -55,8 +57,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         msg.includes('auth/invalid-credential') ||
         msg.includes('auth/wrong-password')
       ) {
+        setIsCredentialFailure(true);
         setErrorMsg(
-          'Invalid email, username ID, or password. Try "Forgot / Reset Password?" (for real emails), "Continue with Google", or ask Admin to restore the account.'
+          'Invalid email, username ID, or password. If you usually sign in with Google (including h250862h@hit.ac.zw), use "Continue with Google" below or send a reset link.'
         );
       } else {
         setErrorMsg(msg);
@@ -67,6 +70,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const handlePasswordReset = async () => {
     setErrorMsg('');
     setInfoMsg('');
+    setIsCredentialFailure(false);
     if (!email.trim()) {
       setErrorMsg('Enter your email or login ID first to send a password reset link.');
       return;
@@ -85,6 +89,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const handleGoogleSignIn = async () => {
     setErrorMsg('');
     setInfoMsg('');
+    setIsCredentialFailure(false);
     setLoading(true);
     try {
       const res = await loginWithGoogle();
@@ -150,9 +155,33 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </div>
         )}
         {errorMsg && (
-          <div className="mt-3 flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
-            <AlertCircle className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" />
-            <div className="leading-relaxed">{errorMsg}</div>
+          <div className="mt-3 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300 space-y-2">
+            <div className="flex items-start gap-2">
+              <AlertCircle className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" />
+              <div className="leading-relaxed">{errorMsg}</div>
+            </div>
+            {isCredentialFailure && (
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={handleGoogleSignIn}
+                  disabled={loading}
+                  className="flex-1 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 text-[11px] font-bold text-white transition"
+                >
+                  Continue with Google
+                </button>
+                {email.trim().includes('@') && (
+                  <button
+                    type="button"
+                    onClick={handlePasswordReset}
+                    disabled={loading}
+                    className="flex-1 rounded-lg bg-amber-500 hover:bg-amber-400 px-2.5 py-1.5 text-[11px] font-bold text-slate-950 transition"
+                  >
+                    Send Reset Email
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
 

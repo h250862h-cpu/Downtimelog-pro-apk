@@ -115,6 +115,12 @@ import {
   pollTqmCapas,
   repairPendingTqmQueues,
 } from './tqmStore';
+import {
+  flushPendingCatalogConfig,
+  getCatalogPendingCount,
+  pollProductsConfig,
+  pollStaffConfig,
+} from './catalogConfigStore';
 
 export interface PendingSyncBreakdown {
   downtime: number;
@@ -271,7 +277,8 @@ export function getUnifiedPendingQueueBreakdown(): PendingSyncBreakdown {
       trialsB.active +
       scrapSalesB.active +
       tqmB.active +
-      plantUsers,
+      plantUsers +
+      getCatalogPendingCount(),
   };
 }
 
@@ -306,6 +313,7 @@ export async function flushAllPendingOutboxesFast(): Promise<{
     flushPendingScrapSalesInvoices().catch(() => 0),
     flushPendingTqmCapas().catch(() => 0),
     flushPendingPlantUsers().catch(() => 0),
+    flushPendingCatalogConfig().catch(() => 0),
   ]);
 
   repairAllPendingSyncQueues();
@@ -347,6 +355,7 @@ export async function runFullCloudSyncNow(
     flushPendingScrapSalesInvoices().catch(() => 0),
     flushPendingTqmCapas().catch(() => 0),
     flushPendingPlantUsers().catch(() => 0),
+    flushPendingCatalogConfig().catch(() => 0),
   ]);
   const flushedTotal = flushCounts.reduce((s, n) => s + (Number(n) || 0), 0);
 
@@ -400,6 +409,8 @@ export async function runFullCloudSyncNow(
     pollAttendanceBatches(),
     pollQCLogs(),
     fetchPlantUsersDirectory(),
+    pollProductsConfig(),
+    pollStaffConfig(),
   ]);
 
   repairAllPendingSyncQueues();
@@ -423,6 +434,7 @@ export async function runFullCloudSyncNow(
       flushPendingScrapSalesInvoices().catch(() => 0),
       flushPendingTqmCapas().catch(() => 0),
       flushPendingPlantUsers().catch(() => 0),
+      flushPendingCatalogConfig().catch(() => 0),
     ]);
     extraFlushed = flushPass2.reduce((s, n) => s + (Number(n) || 0), 0);
     repairAllPendingSyncQueues();

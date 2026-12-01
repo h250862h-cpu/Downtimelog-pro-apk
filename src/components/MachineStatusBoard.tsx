@@ -60,12 +60,7 @@ import {
   SopScrapRecord,
   UTILITY_MACHINES,
 } from '../types';
-import {
-  GENERAL_HAND_OPTIONS,
-  OPERATOR_OPTIONS,
-  RECYCLING_OPTIONS,
-} from '../types/factoryStaff';
-import { MASTER_JOB_CARDS } from '../types/jobCards';
+import { usePlantCatalog } from '../services/catalogConfigStore';
 
 interface MachineBoardSurfacePalette {
   isDark: boolean;
@@ -367,6 +362,13 @@ export const MachineStatusBoard: React.FC<MachineStatusBoardProps> = ({
   currentUserEmail,
   displayTheme = 'white',
 }) => {
+  const {
+    products: MASTER_JOB_CARDS,
+    operatorOptions: OPERATOR_OPTIONS,
+    generalHandOptions: GENERAL_HAND_OPTIONS,
+    recyclingOptions: RECYCLING_OPTIONS,
+  } = usePlantCatalog();
+
   const surface = getMachineBoardSurfacePalette(displayTheme);
   const [filterQuery, setFilterQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'RUNNING' | 'BREAKDOWN' | 'NOPLANNING' | 'PLANFINISH' | 'CHANGEOVER' | 'OFF'>('ALL');

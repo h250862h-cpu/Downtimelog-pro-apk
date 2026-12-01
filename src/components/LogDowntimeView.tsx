@@ -28,7 +28,6 @@ import {
 import { calculateDayStats, dtl, fmtT, getCurrentShift, getOpenEntry, r2, toTimestamp, ymd } from '../services/downtimeCalc';
 import { syncMachineFormToGeneratorLog } from '../services/powerGenStore';
 import {
-  DEFAULT_REPORTERS,
   DowntimeEntry,
   EXTRUSION_MACHINES,
   getMachineDepartment,
@@ -41,13 +40,7 @@ import {
   StoppageCategory,
   UTILITY_MACHINES,
 } from '../types';
-import { MASTER_JOB_CARDS } from '../types/jobCards';
-import {
-  ALL_STAFF_SELECT_OPTIONS,
-  GENERAL_HAND_OPTIONS,
-  MAINTENANCE_OPTIONS,
-  OPERATOR_OPTIONS,
-} from '../types/factoryStaff';
+import { usePlantCatalog } from '../services/catalogConfigStore';
 
 interface LogDowntimeViewProps {
   machines: string[];
@@ -71,6 +64,15 @@ export const LogDowntimeView: React.FC<LogDowntimeViewProps> = ({
   currentUserName = 'Operator',
   currentUserEmail = '',
 }) => {
+  const {
+    products: MASTER_JOB_CARDS,
+    operatorOptions: OPERATOR_OPTIONS,
+    generalHandOptions: GENERAL_HAND_OPTIONS,
+    maintenanceOptions: MAINTENANCE_OPTIONS,
+    allStaffSelectOptions: ALL_STAFF_SELECT_OPTIONS,
+    reporterNames: DEFAULT_REPORTERS,
+  } = usePlantCatalog();
+
   const currentShiftInfo = getCurrentShift();
 
   // Form State
@@ -82,7 +84,7 @@ export const LogDowntimeView: React.FC<LogDowntimeViewProps> = ({
   const [endTime, setEndTime] = useState<string>('');
 
   // Job Card State (Dropdown + Quick Filter Search)
-  const [jobCardNo, setJobCardNo] = useState<string>(MASTER_JOB_CARDS[0]);
+  const [jobCardNo, setJobCardNo] = useState<string>(MASTER_JOB_CARDS[0] || '');
   const [jobCardSearch, setJobCardSearch] = useState<string>('');
   const [jobCardPlan, setJobCardPlan] = useState<JobCardPlan>('In progress');
 
@@ -96,7 +98,7 @@ export const LogDowntimeView: React.FC<LogDowntimeViewProps> = ({
   const [isCustomMtnce, setIsCustomMtnce] = useState<boolean>(false);
   const [customMtnceName, setCustomMtnceName] = useState<string>('');
 
-  const [reportedBy, setReportedBy] = useState<string>(currentUserName || DEFAULT_REPORTERS[0]);
+  const [reportedBy, setReportedBy] = useState<string>(currentUserName || DEFAULT_REPORTERS[0] || '');
   const [customReporter, setCustomReporter] = useState<string>('');
   const [reason, setReason] = useState<string>('');
 

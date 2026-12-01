@@ -64,6 +64,10 @@ self.addEventListener('notificationclick', (event) => {
   params.set('openTab', targetTab);
   if (data.dispatchStage) params.set('dispatchStage', data.dispatchStage);
   if (data.dieselSubTab) params.set('dieselSubTab', data.dieselSubTab);
+  if (data.specialOrderSubTab) params.set('specialOrderSubTab', data.specialOrderSubTab);
+  if (data.powerGenSubTab) params.set('powerGenSubTab', data.powerGenSubTab);
+  if (data.qualityTrialSubTab) params.set('qualityTrialSubTab', data.qualityTrialSubTab);
+  if (data.tqmSubTab) params.set('tqmSubTab', data.tqmSubTab);
   if (data.openWeightCheck) params.set('weightCheck', '1');
   const targetUrl = `/?${params.toString()}`;
 

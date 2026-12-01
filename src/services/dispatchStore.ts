@@ -1,8 +1,6 @@
 import {
   collection,
-  doc,
   onSnapshot,
-  setDoc,
 } from 'firebase/firestore';
 import * as XLSX from '../utils/xlsxCompat';
 import {
@@ -12,33 +10,35 @@ import {
   deepSanitizeForFirestore,
   ensureFirebaseAuth,
   getCollectionDocsServerFirst,
+  getSafeMonotonicUpd,
   isPermissionDeniedError,
   markFirestorePathBlockedByRules,
   notifyCloudSyncBus,
   notifyFirestoreServerAlive,
-  setDocWithTimeout,
+  setDocOnlineWithAutoHeal,
   subscribeCloudSyncBus,
 } from '../firebase';
 import { DispatchEntry, normalizeMachineName, SopProductionRecord } from '../types';
-import { FACTORY_STAFF_ROSTER } from '../types/factoryStaff';
+import { getActiveStaffRoster } from './catalogConfigStore';
 import { saveFileBlob, ymd } from './downtimeCalc';
 import { getLinkedScrapAndWastageForDispatch } from './sopStore';
 
 /**
- * Matches a typed/saved name against the official Factory Staff Roster.
+ * Matches a typed/saved name against the official Factory Staff Roster (including Admin-added staff).
  * Supports exact case-insensitive match or unambiguous prefix/full-token match (min 4 chars).
  */
 export function matchFactoryRosterStaff(rawName?: string) {
   const clean = (rawName || '').trim().toLowerCase().replace(/\s+/g, ' ');
   if (!clean || clean === '—' || clean === '-') return null;
 
-  const exact = FACTORY_STAFF_ROSTER.find(
+  const roster = getActiveStaffRoster();
+  const exact = roster.find(
     (s) => s.name.trim().toLowerCase().replace(/\s+/g, ' ') === clean
   );
   if (exact) return exact;
 
   if (clean.length >= 4) {
-    const tokenMatches = FACTORY_STAFF_ROSTER.filter((s) => {
+    const tokenMatches = roster.filter((s) => {
       const full = s.name.trim().toLowerCase().replace(/\s+/g, ' ');
       const firstWord = full.split(' ')[0];
       return full.startsWith(clean) || (firstWord.length >= 4 && firstWord === clean);
@@ -299,14 +299,15 @@ export async function saveDispatchEntryToFirebase(
   options?: { preserveUpd?: boolean }
 ): Promise<{ ok: boolean; error?: string }> {
   const normEntry = normalizeDispatchEntry(entry);
+  const local = readRawStoredDispatches();
+  const prevItem = local.find((x) => x.id === normEntry.id);
   const updatedEntry: DispatchEntry = {
     ...normEntry,
-    upd: options?.preserveUpd && normEntry.upd ? normEntry.upd : Date.now(),
+    upd: options?.preserveUpd && normEntry.upd ? normEntry.upd : getSafeMonotonicUpd(prevItem?.upd),
     sy: 0,
   };
 
   // Persist locally immediately and queue for upload
-  const local = readRawStoredDispatches();
   const idx = local.findIndex((x) => x.id === updatedEntry.id);
   const nextLocal = [...local];
   if (idx >= 0) {
@@ -319,14 +320,12 @@ export async function saveDispatchEntryToFirebase(
   notifyCloudSyncBus('dispatch');
 
   try {
-    await ensureFirebaseAuth();
     const syncTs = Math.max(Date.now(), updatedEntry.upd || 0);
     const payload = sanitizeDispatchForFirestore({
       ...updatedEntry,
       sy: syncTs,
     });
-    const docRef = doc(db, DISPATCH_COLLECTION, updatedEntry.id);
-    await setDocWithTimeout(docRef, payload, { merge: true }, 12000);
+    await setDocOnlineWithAutoHeal(DISPATCH_COLLECTION, updatedEntry.id, payload, 12000);
     clearFirestorePathBlockedByRules(DISPATCH_COLLECTION);
 
     removePendingDispatchId(updatedEntry.id);

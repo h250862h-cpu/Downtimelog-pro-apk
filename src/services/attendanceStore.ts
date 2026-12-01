@@ -1,8 +1,6 @@
 import {
   collection,
-  doc,
   onSnapshot,
-  setDoc,
 } from 'firebase/firestore';
 import historicalAttendanceRaw from '../data/historicalAttendance.json';
 import {
@@ -18,7 +16,8 @@ import {
   isValidFirestoreDocId,
   markFirestorePathBlockedByRules,
   notifyCloudSyncBus,
-  setDocWithTimeout,
+  notifyFirestoreServerAlive,
+  setDocOnlineWithAutoHeal,
   subscribeCloudSyncBus,
 } from '../firebase';
 import { normalizeMachineName } from '../types';
@@ -406,6 +405,7 @@ export function subscribeAttendanceBatches(
 
           if (!snapshot.metadata.fromCache) {
             clearFirestorePathBlockedByRules('attendance_batches');
+            notifyFirestoreServerAlive();
             flushPendingAttendanceBatches().catch(() => {});
           }
         },
@@ -479,9 +479,7 @@ export async function syncAttendanceBatchToFirebase(item: ParsedAttendanceMessag
   notifyCloudSyncBus('attendance');
 
   try {
-    await ensureFirebaseAuth();
-    const docRef = doc(db, 'attendance_batches', id);
-    await setDocWithTimeout(docRef, cleanPayload, { merge: true });
+    await setDocOnlineWithAutoHeal('attendance_batches', id, cleanPayload);
     clearFirestorePathBlockedByRules('attendance_batches');
     removePendingAttendance(id);
     notifyCloudSyncBus('attendance');
@@ -688,10 +686,11 @@ export async function flushPendingQCLogs(): Promise<{ success: number; failed: n
       continue;
     }
     try {
-      const docRef = doc(db, 'qc_inspections', item.id);
-      await setDocWithTimeout(docRef, deepSanitizeForFirestore({ ...item, synced: true }), {
-        merge: true,
-      });
+      await setDocOnlineWithAutoHeal(
+        'qc_inspections',
+        item.id,
+        deepSanitizeForFirestore({ ...item, synced: true })
+      );
       clearFirestorePathBlockedByRules('qc_inspections');
       item.synced = true;
       success++;
@@ -817,6 +816,7 @@ export function subscribeQCLogs(onUpdate: (logs: QCInspectionRecord[]) => void) 
           }
           if (!snapshot.metadata.fromCache) {
             clearFirestorePathBlockedByRules('qc_inspections');
+            notifyFirestoreServerAlive();
             flushPendingQCLogs().catch(() => {});
           }
         },
@@ -937,12 +937,12 @@ export async function syncQCLogToFirebase(rawItem: QCInspectionRecord): Promise<
 
   const rawId = item.id || `QC-${Date.now()}`;
   const docId = isValidFirestoreDocId(rawId) ? rawId : `QC-${Date.now()}`;
-  const docRef = doc(db, 'qc_inspections', docId);
   try {
-    await ensureFirebaseAuth();
-    await setDocWithTimeout(docRef, deepSanitizeForFirestore({ ...item, id: docId, synced: true }), {
-      merge: true,
-    });
+    await setDocOnlineWithAutoHeal(
+      'qc_inspections',
+      docId,
+      deepSanitizeForFirestore({ ...item, id: docId, synced: true })
+    );
     clearFirestorePathBlockedByRules('qc_inspections');
     item.synced = true;
     const current = getLocalQCLogs();
@@ -991,10 +991,10 @@ export async function syncQCLogsBatchToFirebase(
     await Promise.all(
       chunk.map(async (item) => {
         try {
-          await setDocWithTimeout(
-            doc(db, 'qc_inspections', item.id),
-            deepSanitizeForFirestore({ ...item, synced: true }),
-            { merge: true }
+          await setDocOnlineWithAutoHeal(
+            'qc_inspections',
+            item.id,
+            deepSanitizeForFirestore({ ...item, synced: true })
           );
           clearFirestorePathBlockedByRules('qc_inspections');
           syncedIds.add(item.id);

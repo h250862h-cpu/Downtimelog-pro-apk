@@ -1,4 +1,4 @@
-import { collection, doc, onSnapshot, setDoc } from 'firebase/firestore';
+import { collection, onSnapshot } from 'firebase/firestore';
 import * as XLSX from '../utils/xlsxCompat';
 import {
   canAccessFirestorePath,
@@ -7,12 +7,14 @@ import {
   deepSanitizeForFirestore,
   ensureFirebaseAuth,
   getCollectionDocsServerFirst,
+  getSafeMonotonicUpd,
   isFirestorePathBlockedByRules,
   isNonRetryableFirestoreError,
   isPermissionDeniedError,
   markFirestorePathBlockedByRules,
   notifyCloudSyncBus,
-  setDocWithTimeout,
+  notifyFirestoreServerAlive,
+  setDocOnlineWithAutoHeal,
   subscribeCloudSyncBus,
 } from '../firebase';
 import { DowntimeEntry, GeneratorLog, PowerCutLog } from '../types';
@@ -208,26 +210,27 @@ export async function savePowerCutLog(
   const durationMinutes = log.timeBack
     ? calcDurationMinutes(log.timeOut, log.timeBack)
     : 0;
+  const existingLogs = getLocalPowerCutLogs();
+  const prevItem = existingLogs.find((x) => x.id === log.id);
   const saved: PowerCutLog = {
     ...log,
     durationMinutes,
     status: log.timeBack ? 'RESTORED' : 'ONGOING',
     updatedAt: options?.preserveUpd && log.updatedAt ? log.updatedAt : nowIso,
-    upd: options?.preserveUpd && log.upd ? log.upd : Date.now(),
+    upd: options?.preserveUpd && log.upd ? log.upd : getSafeMonotonicUpd(prevItem?.upd),
   };
 
-  const merged = mergeById(getLocalPowerCutLogs(), [saved]);
+  const merged = mergeById(existingLogs, [saved]);
   writeList(POWER_CUT_KEY, merged);
   addToQueue(POWER_CUT_PENDING_KEY, saved.id);
   notifyCloudSyncBus('power_gen');
 
   try {
-    await ensureFirebaseAuth();
     const syncTs = Math.max(Date.now(), saved.upd || 0);
-    await setDocWithTimeout(
-      doc(db, POWER_CUT_COLLECTION, saved.id),
-      sanitizeObj({ ...saved, sy: syncTs }),
-      { merge: true }
+    await setDocOnlineWithAutoHeal(
+      POWER_CUT_COLLECTION,
+      saved.id,
+      sanitizeObj({ ...saved, sy: syncTs })
     );
     clearFirestorePathBlockedByRules(POWER_CUT_COLLECTION);
     removeFromQueue(POWER_CUT_PENDING_KEY, saved.id);
@@ -346,6 +349,8 @@ export function subscribePowerCutLogs(onUpdate: (logs: PowerCutLog[]) => void) {
           clearSyncedIdsFromQueue(POWER_CUT_PENDING_KEY, local, remote);
           onUpdate(merged);
           if (!snap.metadata.fromCache) {
+            clearFirestorePathBlockedByRules(POWER_CUT_COLLECTION);
+            notifyFirestoreServerAlive();
             flushPendingPowerGenData().catch(() => {});
           }
         },
@@ -431,27 +436,28 @@ export async function saveGeneratorLog(
     ? calcDurationMinutes(log.startTime, log.stopTime)
     : 0;
 
+  const existingGenLogs = getLocalGeneratorLogs();
+  const prevGen = existingGenLogs.find((x) => x.id === log.id);
   const saved: GeneratorLog = {
     ...log,
     fuelUsedLitres,
     durationMinutes,
     status: log.stopTime ? 'STOPPED' : 'RUNNING',
     updatedAt: options?.preserveUpd && log.updatedAt ? log.updatedAt : new Date().toISOString(),
-    upd: options?.preserveUpd && log.upd ? log.upd : Date.now(),
+    upd: options?.preserveUpd && log.upd ? log.upd : getSafeMonotonicUpd(prevGen?.upd),
   };
 
-  const merged = mergeById(getLocalGeneratorLogs(), [saved]);
+  const merged = mergeById(existingGenLogs, [saved]);
   writeList(GENERATOR_LOG_KEY, merged);
   addToQueue(GENERATOR_LOG_PENDING_KEY, saved.id);
   notifyCloudSyncBus('power_gen');
 
   try {
-    await ensureFirebaseAuth();
     const syncTs = Math.max(Date.now(), saved.upd || 0);
-    await setDocWithTimeout(
-      doc(db, GENERATOR_LOG_COLLECTION, saved.id),
-      sanitizeObj({ ...saved, sy: syncTs }),
-      { merge: true }
+    await setDocOnlineWithAutoHeal(
+      GENERATOR_LOG_COLLECTION,
+      saved.id,
+      sanitizeObj({ ...saved, sy: syncTs })
     );
     clearFirestorePathBlockedByRules(GENERATOR_LOG_COLLECTION);
     removeFromQueue(GENERATOR_LOG_PENDING_KEY, saved.id);
@@ -756,6 +762,8 @@ export function subscribeGeneratorLogs(onUpdate: (logs: GeneratorLog[]) => void)
           clearSyncedIdsFromQueue(GENERATOR_LOG_PENDING_KEY, local, remote);
           onUpdate(merged);
           if (!snap.metadata.fromCache) {
+            clearFirestorePathBlockedByRules(GENERATOR_LOG_COLLECTION);
+            notifyFirestoreServerAlive();
             flushPendingPowerGenData().catch(() => {});
           }
         },
@@ -860,10 +868,10 @@ export async function flushPendingPowerGenData(): Promise<number> {
         }
         try {
           const syncTs = Math.max(Date.now(), found.upd || 0);
-          await setDocWithTimeout(
-            doc(db, POWER_CUT_COLLECTION, found.id),
-            sanitizeObj({ ...found, sy: syncTs }),
-            { merge: true }
+          await setDocOnlineWithAutoHeal(
+            POWER_CUT_COLLECTION,
+            found.id,
+            sanitizeObj({ ...found, sy: syncTs })
           );
           clearFirestorePathBlockedByRules(POWER_CUT_COLLECTION);
           removeFromQueue(POWER_CUT_PENDING_KEY, found.id);
@@ -896,10 +904,10 @@ export async function flushPendingPowerGenData(): Promise<number> {
         }
         try {
           const syncTs = Math.max(Date.now(), found.upd || 0);
-          await setDocWithTimeout(
-            doc(db, GENERATOR_LOG_COLLECTION, found.id),
-            sanitizeObj({ ...found, sy: syncTs }),
-            { merge: true }
+          await setDocOnlineWithAutoHeal(
+            GENERATOR_LOG_COLLECTION,
+            found.id,
+            sanitizeObj({ ...found, sy: syncTs })
           );
           clearFirestorePathBlockedByRules(GENERATOR_LOG_COLLECTION);
           removeFromQueue(GENERATOR_LOG_PENDING_KEY, found.id);

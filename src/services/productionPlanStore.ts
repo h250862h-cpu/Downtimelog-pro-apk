@@ -1,4 +1,4 @@
-import { collection, doc, onSnapshot, setDoc } from 'firebase/firestore';
+import { collection, onSnapshot } from 'firebase/firestore';
 import * as XLSX from '../utils/xlsxCompat';
 import historicalDispatchRaw from '../data/historicalDispatch.json';
 import {
@@ -8,12 +8,14 @@ import {
   deepSanitizeForFirestore,
   ensureFirebaseAuth,
   getCollectionDocsServerFirst,
+  getSafeMonotonicUpd,
   isFirestorePathBlockedByRules,
   isNonRetryableFirestoreError,
   isPermissionDeniedError,
   markFirestorePathBlockedByRules,
   notifyCloudSyncBus,
-  setDocWithTimeout,
+  notifyFirestoreServerAlive,
+  setDocOnlineWithAutoHeal,
   subscribeCloudSyncBus,
 } from '../firebase';
 import {
@@ -303,9 +305,7 @@ export async function saveUploadedBackgroundDispatchesBatch(
           try {
             const syncTs = Math.max(Date.now(), entry.upd || 0);
             const payload = sanitizeObj({ ...entry, sy: syncTs });
-            await setDocWithTimeout(doc(db, HIST_UPLOAD_COLLECTION, entry.id), payload, {
-              merge: true,
-            });
+            await setDocOnlineWithAutoHeal(HIST_UPLOAD_COLLECTION, entry.id, payload);
             clearFirestorePathBlockedByRules(HIST_UPLOAD_COLLECTION);
             removeFromQueue(HIST_UPLOAD_PENDING_KEY, entry.id);
             syncedIds.add(entry.id);
@@ -361,10 +361,10 @@ export async function flushPendingUploadedBackgroundDispatches(): Promise<number
       }
       try {
         const syncTs = Math.max(Date.now(), found.upd || 0);
-        await setDocWithTimeout(
-          doc(db, HIST_UPLOAD_COLLECTION, found.id),
-          sanitizeObj({ ...found, sy: syncTs }),
-          { merge: true }
+        await setDocOnlineWithAutoHeal(
+          HIST_UPLOAD_COLLECTION,
+          found.id,
+          sanitizeObj({ ...found, sy: syncTs })
         );
         clearFirestorePathBlockedByRules(HIST_UPLOAD_COLLECTION);
         removeFromQueue(HIST_UPLOAD_PENDING_KEY, found.id);
@@ -472,6 +472,7 @@ export function subscribeUploadedBackgroundDispatches(
           clearSyncedIdsFromQueue(HIST_UPLOAD_PENDING_KEY, local, remote);
           onUpdate(merged);
           if (!snap.metadata.fromCache) {
+            notifyFirestoreServerAlive();
             flushPendingUploadedBackgroundDispatches().catch(() => {});
           }
         },
@@ -587,22 +588,23 @@ export async function saveProductionPlanItem(
   if (!isAdmin) {
     return { ok: false, error: 'Admin Only: Only Plant Administrators can attach production plans.' };
   }
+  const existingPlans = getAllRawLocalProductionPlans();
+  const prevPlan = existingPlans.find((p) => p.id === item.id);
   const updated: ProductionPlanItem = normalizePlanItem({
     ...item,
     superseded: false,
-    upd: Date.now(),
+    upd: getSafeMonotonicUpd(prevPlan?.upd),
     updatedAt: new Date().toISOString(),
   });
-  const merged = mergeById(getAllRawLocalProductionPlans(), [updated]);
+  const merged = mergeById(existingPlans, [updated]);
   writeList(PLAN_STORAGE_KEY, merged);
   addToQueue(PLAN_PENDING_KEY, updated.id);
   notifyCloudSyncBus('production_plans');
 
   try {
-    await ensureFirebaseAuth();
     const syncTs = Math.max(Date.now(), updated.upd || 0);
     const payload = sanitizeObj({ ...updated, sy: syncTs });
-    await setDocWithTimeout(doc(db, PLAN_COLLECTION, updated.id), payload, { merge: true });
+    await setDocOnlineWithAutoHeal(PLAN_COLLECTION, updated.id, payload);
     clearFirestorePathBlockedByRules(PLAN_COLLECTION);
     removeFromQueue(PLAN_PENDING_KEY, updated.id);
     writeList(
@@ -648,10 +650,10 @@ export async function saveProductionPlanBatch(
         slice.map(async (item) => {
           try {
             const syncTs = Math.max(Date.now(), item.upd || 0);
-            await setDocWithTimeout(
-              doc(db, PLAN_COLLECTION, item.id),
-              sanitizeObj({ ...item, sy: syncTs }),
-              { merge: true }
+            await setDocOnlineWithAutoHeal(
+              PLAN_COLLECTION,
+              item.id,
+              sanitizeObj({ ...item, sy: syncTs })
             );
             clearFirestorePathBlockedByRules(PLAN_COLLECTION);
             removeFromQueue(PLAN_PENDING_KEY, item.id);
@@ -789,10 +791,10 @@ export async function replaceProductionPlanWithSignature(params: {
         slice.map(async (item) => {
           try {
             const syncTs = Math.max(Date.now(), item.upd || 0);
-            await setDocWithTimeout(
-              doc(db, PLAN_COLLECTION, item.id),
-              sanitizeObj({ ...item, sy: syncTs }),
-              { merge: true }
+            await setDocOnlineWithAutoHeal(
+              PLAN_COLLECTION,
+              item.id,
+              sanitizeObj({ ...item, sy: syncTs })
             );
             clearFirestorePathBlockedByRules(PLAN_COLLECTION);
             removeFromQueue(PLAN_PENDING_KEY, item.id);
@@ -885,10 +887,10 @@ export async function flushPendingProductionPlans(): Promise<number> {
       }
       try {
         const syncTs = Math.max(Date.now(), found.upd || 0);
-        await setDocWithTimeout(
-          doc(db, PLAN_COLLECTION, found.id),
-          sanitizeObj({ ...found, sy: syncTs }),
-          { merge: true }
+        await setDocOnlineWithAutoHeal(
+          PLAN_COLLECTION,
+          found.id,
+          sanitizeObj({ ...found, sy: syncTs })
         );
         clearFirestorePathBlockedByRules(PLAN_COLLECTION);
         removeFromQueue(PLAN_PENDING_KEY, found.id);
@@ -998,6 +1000,7 @@ export function subscribeProductionPlans(onUpdate: (items: ProductionPlanItem[])
           clearSyncedIdsFromQueue(PLAN_PENDING_KEY, local, remote);
           onUpdate(merged.filter((p) => !p.superseded));
           if (!snap.metadata.fromCache) {
+            notifyFirestoreServerAlive();
             flushPendingProductionPlans().catch(() => {});
           }
         },

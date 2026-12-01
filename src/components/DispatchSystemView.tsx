@@ -42,13 +42,7 @@ import {
   SopProductionRecord,
   UserPermissions,
 } from '../types';
-import {
-  GENERAL_HAND_OPTIONS,
-  OPERATOR_OPTIONS,
-  SHIFT_IN_CHARGE_OPTIONS,
-  WH_PERSONNEL_OPTIONS,
-} from '../types/factoryStaff';
-import { MASTER_JOB_CARDS } from '../types/jobCards';
+import { usePlantCatalog } from '../services/catalogConfigStore';
 import { DispatchSubStage } from './DispatchPopupAlert';
 import { LgplastLogo } from './LgplastLogo';
 
@@ -231,6 +225,14 @@ export const DispatchSystemView: React.FC<DispatchSystemViewProps> = ({
   // =====================================
   // STAGE 1: SHIFT IN CHARGE FORM STATE
   // =====================================
+  const {
+    products: MASTER_JOB_CARDS,
+    operatorOptions: OPERATOR_OPTIONS,
+    generalHandOptions: GENERAL_HAND_OPTIONS,
+    shiftInChargeOptions: SHIFT_IN_CHARGE_OPTIONS,
+    whPersonnelOptions: WH_PERSONNEL_OPTIONS,
+  } = usePlantCatalog();
+
   const shiftInfo = getCurrentShift();
   const [date, setDate] = useState<string>(ymd(new Date()));
   const [shift, setShift] = useState<'Day' | 'Night'>(shiftInfo.shift);
@@ -256,7 +258,7 @@ export const DispatchSystemView: React.FC<DispatchSystemViewProps> = ({
       );
     });
     return match?.value || SHIFT_IN_CHARGE_OPTIONS[0]?.value || currentUserName;
-  }, [currentUserName, currentUserEmail]);
+  }, [currentUserName, currentUserEmail, SHIFT_IN_CHARGE_OPTIONS]);
 
   const [shiftInChargeName, setShiftInChargeName] = useState<string>(defaultShiftInCharge);
   useEffect(() => {
@@ -278,7 +280,7 @@ export const DispatchSystemView: React.FC<DispatchSystemViewProps> = ({
 
   const filteredProducts = useMemo(
     () => MASTER_JOB_CARDS.filter((p) => p.toLowerCase().includes(productSearch.toLowerCase())),
-    [productSearch]
+    [MASTER_JOB_CARDS, productSearch]
   );
 
   const combinedDispatches = allDispatchesWithBackground || dispatchEntries;
@@ -305,7 +307,7 @@ export const DispatchSystemView: React.FC<DispatchSystemViewProps> = ({
       );
     });
     return match?.value || WH_PERSONNEL_OPTIONS[0]?.value || currentUserName;
-  }, [currentUserName, currentUserEmail]);
+  }, [currentUserName, currentUserEmail, WH_PERSONNEL_OPTIONS]);
 
   const [whSelectedId, setWhSelectedId] = useState<string | null>(null);
   const [whQtyInput, setWhQtyInput] = useState<string>('');

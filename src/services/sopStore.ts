@@ -1,8 +1,6 @@
 import {
   collection,
-  doc,
   onSnapshot,
-  setDoc,
 } from 'firebase/firestore';
 import * as XLSX from '../utils/xlsxCompat';
 import { QC_CSV_SEED_VERSION, SEEDED_QC_RECORDS } from '../data/qcCsvSeed';
@@ -13,6 +11,7 @@ import {
   deepSanitizeForFirestore,
   ensureFirebaseAuth,
   getCollectionDocsServerFirst,
+  getSafeMonotonicUpd,
   isFirestorePathBlockedByRules,
   isNonRetryableFirestoreError,
   isPermissionDeniedError,
@@ -20,7 +19,7 @@ import {
   markFirestorePathBlockedByRules,
   notifyCloudSyncBus,
   notifyFirestoreServerAlive,
-  setDocWithTimeout,
+  setDocOnlineWithAutoHeal,
   subscribeCloudSyncBus,
 } from '../firebase';
 import {
@@ -208,13 +207,14 @@ function createCollectionStore<T extends { id: string; upd?: number; sy?: number
     item: T,
     options?: { preserveUpd?: boolean }
   ): Promise<{ ok: boolean; error?: string }> => {
+    const local = getLocal();
+    const prevItem = local.find((x) => x.id === item.id);
     const updatedItem: T = norm({
       ...item,
-      upd: options?.preserveUpd && item.upd ? item.upd : Date.now(),
+      upd: options?.preserveUpd && item.upd ? item.upd : getSafeMonotonicUpd(prevItem?.upd),
       sy: 0,
     });
 
-    const local = getLocal();
     const idx = local.findIndex((x) => x.id === updatedItem.id);
     const nextLocal = [...local];
     if (idx >= 0) {
@@ -231,12 +231,11 @@ function createCollectionStore<T extends { id: string; upd?: number; sy?: number
       return { ok: false, error: `Invalid ${collectionName} document ID` };
     }
     try {
-      await ensureFirebaseAuth();
       const payload = sanitizeForFirestore({
         ...updatedItem,
         sy: Math.max(Date.now(), updatedItem.upd || 0),
       });
-      await setDocWithTimeout(doc(db, collectionName, updatedItem.id), payload, { merge: true });
+      await setDocOnlineWithAutoHeal(collectionName, updatedItem.id, payload);
       clearFirestorePathBlockedByRules(collectionName);
       removePendingId(pendingKey, updatedItem.id);
 
@@ -310,7 +309,7 @@ function createCollectionStore<T extends { id: string; upd?: number; sy?: number
               ...item,
               sy: Math.max(syncStamp, item.upd || 0),
             });
-            await setDocWithTimeout(doc(db, collectionName, item.id), payload, { merge: true });
+            await setDocOnlineWithAutoHeal(collectionName, item.id, payload);
             clearFirestorePathBlockedByRules(collectionName);
             removePendingId(pendingKey, item.id);
             syncedIds.add(item.id);

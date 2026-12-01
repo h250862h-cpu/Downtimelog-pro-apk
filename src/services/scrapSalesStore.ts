@@ -1,6 +1,5 @@
 import {
   collection,
-  doc,
   onSnapshot,
 } from 'firebase/firestore';
 import * as XLSX from '../utils/xlsxCompat';
@@ -11,13 +10,15 @@ import {
   deepSanitizeForFirestore,
   ensureFirebaseAuth,
   getCollectionDocsServerFirst,
+  getSafeMonotonicUpd,
   isFirestorePathBlockedByRules,
   isNonRetryableFirestoreError,
   isPermissionDeniedError,
   isValidFirestoreDocId,
   markFirestorePathBlockedByRules,
   notifyCloudSyncBus,
-  setDocWithTimeout,
+  notifyFirestoreServerAlive,
+  setDocOnlineWithAutoHeal,
   subscribeCloudSyncBus,
 } from '../firebase';
 import {
@@ -286,6 +287,8 @@ export async function saveScrapSalesInvoiceToFirebase(
   const enforcedStatus: 'ISSUED' | 'PAID' =
     invoice.status === 'PAID' && hodSigned ? 'PAID' : 'ISSUED';
 
+  const existingInvoices = readLocalInvoices();
+  const prevInvoice = existingInvoices.find((inv) => inv.id === invoice.id);
   const updated: ScrapSalesInvoice = {
     ...invoice,
     receiptNo: safeReceiptNo,
@@ -300,11 +303,11 @@ export async function saveScrapSalesInvoiceToFirebase(
       enforcedStatus === 'PAID'
         ? invoice.paidConfirmedAt || new Date().toISOString()
         : undefined,
-    upd: options?.preserveUpd && invoice.upd ? invoice.upd : Date.now(),
+    upd: options?.preserveUpd && invoice.upd ? invoice.upd : getSafeMonotonicUpd(prevInvoice?.upd),
     sy: 0,
   };
 
-  const mergedLocal = mergeInvoices(readLocalInvoices(), [updated]);
+  const mergedLocal = mergeInvoices(existingInvoices, [updated]);
   saveLocalInvoices(mergedLocal);
   addPendingId(updated.id);
   notifyCloudSyncBus('scrap_sales');
@@ -315,10 +318,9 @@ export async function saveScrapSalesInvoiceToFirebase(
   }
 
   try {
-    await ensureFirebaseAuth();
     const syncTs = Math.max(Date.now(), updated.upd || 0);
     const payload = deepSanitizeForFirestore({ ...updated, sy: syncTs });
-    await setDocWithTimeout(doc(db, SCRAP_SALES_COLLECTION, updated.id), payload, { merge: true });
+    await setDocOnlineWithAutoHeal(SCRAP_SALES_COLLECTION, updated.id, payload);
     clearFirestorePathBlockedByRules(SCRAP_SALES_COLLECTION);
     removePendingId(updated.id);
     const latest = readLocalInvoices().map((inv) =>
@@ -455,6 +457,7 @@ export function subscribeScrapSalesInvoices(
           onUpdate(merged);
 
           if (!snap.metadata.fromCache) {
+            notifyFirestoreServerAlive();
             flushPendingScrapSalesInvoices().catch(() => {});
           }
         },

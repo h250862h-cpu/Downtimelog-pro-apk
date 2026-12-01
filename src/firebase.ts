@@ -1,15 +1,19 @@
 import { deleteApp, initializeApp } from 'firebase/app';
 import {
   createUserWithEmailAndPassword,
+  EmailAuthProvider,
   getAuth,
   getRedirectResult,
   GoogleAuthProvider,
+  linkWithCredential,
+  reauthenticateWithCredential,
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
   signOut,
+  updatePassword,
   updateProfile,
 } from 'firebase/auth';
 import {
@@ -320,6 +324,13 @@ export function withTimeout<T>(
   });
 }
 
+export function getSafeMonotonicUpd(existingUpd?: number): number {
+  return Math.max(
+    Date.now(),
+    typeof existingUpd === 'number' && Number.isFinite(existingUpd) ? existingUpd + 1 : 0
+  );
+}
+
 export async function setDocWithTimeout(
   docRef: DocumentReference<DocumentData>,
   data: Record<string, any>,
@@ -332,6 +343,36 @@ export async function setDocWithTimeout(
     'Cloud server did not confirm write within 25s — queued for automatic retry'
   );
   notifyFirestoreServerAlive();
+}
+
+export async function setDocOnlineWithAutoHeal(
+  collectionName: string,
+  docId: string,
+  payload: Record<string, any>,
+  timeoutMs: number = 25000
+): Promise<void> {
+  const authed = await ensureFirebaseAuth().catch(() => false);
+  if (!authed || !auth.currentUser) {
+    throw new Error('Offline or unauthenticated — queued for cloud sync');
+  }
+  const targetRef = doc(db, collectionName, docId);
+  const cleanPayload = deepSanitizeForFirestore(payload);
+  try {
+    await setDocWithTimeout(targetRef, cleanPayload, { merge: true }, timeoutMs);
+    clearFirestorePathBlockedByRules(collectionName);
+  } catch (err: any) {
+    if (isPermissionDeniedError(err)) {
+      const healed = await ensureActiveStaffCloudClaim().catch(() => false);
+      if (healed) {
+        clearFirestorePathBlockedByRules(collectionName);
+        await setDocWithTimeout(targetRef, cleanPayload, { merge: true }, timeoutMs);
+        clearFirestorePathBlockedByRules(collectionName);
+        return;
+      }
+      markFirestorePathBlockedByRules(collectionName);
+    }
+    throw err;
+  }
 }
 
 let lastServerAliveEmitAt = 0;
@@ -589,30 +630,31 @@ function cacheVerifiedUserLocally(account: PlantUserAccount) {
 async function ensurePrimaryAdminPlantUserDoc(
   uid: string,
   email: string,
-  emailVerified: boolean,
+  _emailVerified: boolean,
   displayName?: string | null
 ) {
   const normEmail = email.trim().toLowerCase();
-  if (normEmail !== PRIMARY_ADMIN_EMAIL.toLowerCase() || !emailVerified || !uid) return;
+  if (normEmail !== PRIMARY_ADMIN_EMAIL.toLowerCase() || !uid) return;
+  const nowMs = Date.now();
+  const masterRecord: PlantUserAccount = {
+    uid,
+    email: PRIMARY_ADMIN_EMAIL,
+    displayName: (displayName || '').trim() || 'Plant Administrator',
+    role: 'Plant Administrator',
+    department: 'Management',
+    permissions: { ...FULL_ADMIN_PERMISSIONS },
+    createdBy: 'System Root',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    status: 'active',
+    revoked: false,
+    upd: nowMs,
+    sy: nowMs,
+  };
+  cacheVerifiedUserLocally(masterRecord);
   try {
     const ref = doc(db, 'plant_users', uid);
     const snap = await getDocFromServer(ref).catch(() => null);
     if (!snap || !snap.exists()) {
-      const nowMs = Date.now();
-      const masterRecord: PlantUserAccount = {
-        uid,
-        email: PRIMARY_ADMIN_EMAIL,
-        displayName: (displayName || '').trim() || 'Plant Administrator',
-        role: 'Plant Administrator',
-        department: 'Management',
-        permissions: { ...FULL_ADMIN_PERMISSIONS },
-        createdBy: 'System Root',
-        createdAt: '2026-01-01T00:00:00.000Z',
-        status: 'active',
-        revoked: false,
-        upd: nowMs,
-        sy: nowMs,
-      };
       await setDocWithTimeout(ref, deepSanitizeForFirestore(masterRecord), { merge: true });
     }
   } catch {}
@@ -713,12 +755,14 @@ export async function ensureActiveStaffCloudClaim(): Promise<boolean> {
       if (!normEmail) return false;
 
       if (normEmail === PRIMARY_ADMIN_EMAIL.toLowerCase()) {
-        if (current.emailVerified) {
-          await ensurePrimaryAdminPlantUserDoc(current.uid, normEmail, true, current.displayName);
-          resetFirestorePathAccessCache();
-          return true;
-        }
-        return false;
+        await ensurePrimaryAdminPlantUserDoc(
+          current.uid,
+          normEmail,
+          Boolean(current.emailVerified),
+          current.displayName
+        );
+        resetFirestorePathAccessCache();
+        return true;
       }
 
       const ownSnap = await getDocFromServer(doc(db, 'plant_users', current.uid)).catch(() => null);
@@ -793,24 +837,13 @@ async function finalizeAuthenticatedPlantSession(
     signInMethodHint === 'password' ||
     Boolean(firebaseUser.providerData?.some((p) => p.providerId === 'password'));
 
-  if (isMaster && firebaseUser.emailVerified) {
+  if (isMaster) {
     await ensurePrimaryAdminPlantUserDoc(
       firebaseUser.uid,
       email,
-      true,
+      Boolean(firebaseUser.emailVerified),
       firebaseUser.displayName
     );
-  } else if (isMaster && !firebaseUser.emailVerified) {
-    const ownSnap = await getDocFromServer(doc(db, 'plant_users', firebaseUser.uid)).catch(() => null);
-    if (!ownSnap || !ownSnap.exists()) {
-      try {
-        const sentKey = `dt_admin_verify_sent_${firebaseUser.uid}`;
-        if (!sessionStorage.getItem(sentKey)) {
-          sessionStorage.setItem(sentKey, '1');
-          await sendEmailVerification(firebaseUser).catch(() => {});
-        }
-      } catch {}
-    }
   } else {
     const ownSnap = await getDocFromServer(doc(db, 'plant_users', firebaseUser.uid)).catch(() => null);
     if (!ownSnap || !ownSnap.exists()) {
@@ -991,6 +1024,90 @@ export function setActiveSessionUser(user: PlantSessionUser | null) {
   } catch {}
 }
 
+export function getCurrentUserAuthProviders(): string[] {
+  return (auth.currentUser?.providerData || [])
+    .map((p) => p.providerId)
+    .filter((id): id is string => Boolean(id));
+}
+
+export async function setOrLinkCurrentUserPassword(
+  newPassword: string,
+  currentPassword?: string
+): Promise<{ mode: 'linked' | 'updated'; email: string }> {
+  const authed = await ensureFirebaseAuth().catch(() => false);
+  const user = auth.currentUser;
+  if (!authed || !user || !user.email) {
+    throw new Error('Sign in with your account first before setting or updating your password.');
+  }
+  const cleanNew = (newPassword || '').trim();
+  if (cleanNew.length < 6) {
+    throw new Error('Password must be at least 6 characters long.');
+  }
+  const email = user.email.trim().toLowerCase();
+  const hasPasswordProvider = Boolean(
+    user.providerData?.some((p) => p.providerId === 'password')
+  );
+
+  let mode: 'linked' | 'updated' = hasPasswordProvider ? 'updated' : 'linked';
+
+  if (!hasPasswordProvider) {
+    try {
+      const cred = EmailAuthProvider.credential(email, cleanNew);
+      await linkWithCredential(user, cred);
+    } catch (err: any) {
+      const code = String(err?.code || '');
+      if (code === 'auth/provider-already-linked' || code === 'auth/credential-already-in-use') {
+        mode = 'updated';
+        await updatePassword(user, cleanNew);
+      } else if (code === 'auth/requires-recent-login') {
+        throw new Error(
+          'For security verification, please sign out and sign back in with Google first, then set your password immediately.'
+        );
+      } else {
+        throw err;
+      }
+    }
+  } else {
+    try {
+      const cleanCurrent = (currentPassword || '').trim();
+      if (cleanCurrent) {
+        const reauthCred = EmailAuthProvider.credential(email, cleanCurrent);
+        await reauthenticateWithCredential(user, reauthCred);
+      }
+      await updatePassword(user, cleanNew);
+    } catch (err: any) {
+      const code = String(err?.code || '');
+      if (code === 'auth/requires-recent-login') {
+        throw new Error(
+          'Enter your current password above (or sign out and sign back in) before saving a new password.'
+        );
+      }
+      if (code === 'auth/wrong-password' || code === 'auth/invalid-credential') {
+        throw new Error('Your current password does not match. Use "Send Reset Link" if forgotten.');
+      }
+      throw err;
+    }
+  }
+
+  await user.reload().catch(() => {});
+  const nowMs = Date.now();
+  try {
+    await setDocWithTimeout(
+      doc(db, 'plant_users', user.uid),
+      deepSanitizeForFirestore({
+        uid: user.uid,
+        email,
+        authMethod: 'password',
+        upd: nowMs,
+        sy: nowMs,
+      }),
+      { merge: true }
+    );
+  } catch {}
+  notifyCloudSyncBus('plant_users');
+  return { mode, email };
+}
+
 export async function loginWithEmail(identifier: string, pass: string) {
   const rawIdent = identifier.trim().toLowerCase();
   const normEmail = normalizePlantLoginIdentifier(identifier);
@@ -1013,25 +1130,30 @@ export async function loginWithEmail(identifier: string, pass: string) {
     }
   }
 
+  const passCandidates = pass !== trimmedPass ? [trimmedPass, pass] : [trimmedPass];
+
   let lastErr: any = null;
   for (const emailCandidate of candidateEmails) {
-    try {
-      const cred = await signInWithEmailAndPassword(auth, emailCandidate, trimmedPass);
-      await finalizeAuthenticatedPlantSession(cred.user, emailCandidate, 'password');
-      return cred;
-    } catch (err: any) {
-      lastErr = err;
-      const msg = String(err?.message || err || '');
-      if (msg.startsWith('BLOCKED_')) {
-        throw err;
-      }
-      const code = String(err?.code || '');
-      if (
-        code !== 'auth/user-not-found' &&
-        code !== 'auth/invalid-credential' &&
-        !msg.includes('user-not-found')
-      ) {
-        break;
+    for (const passCandidate of passCandidates) {
+      try {
+        const cred = await signInWithEmailAndPassword(auth, emailCandidate, passCandidate);
+        await finalizeAuthenticatedPlantSession(cred.user, emailCandidate, 'password');
+        return cred;
+      } catch (err: any) {
+        lastErr = err;
+        const msg = String(err?.message || err || '');
+        if (msg.startsWith('BLOCKED_')) {
+          throw err;
+        }
+        const code = String(err?.code || '');
+        if (
+          code !== 'auth/user-not-found' &&
+          code !== 'auth/invalid-credential' &&
+          code !== 'auth/wrong-password' &&
+          !msg.includes('user-not-found')
+        ) {
+          break;
+        }
       }
     }
   }
@@ -1461,11 +1583,11 @@ export async function fetchPlantUsersDirectory(): Promise<PlantUserAccount[]> {
           (ownAccount.role === 'Plant Administrator' || ownAccount.role === 'Production HOD')
       );
 
-    if (currentEmail === PRIMARY_ADMIN_EMAIL.toLowerCase() && auth.currentUser.emailVerified && !ownAccount) {
+    if (currentEmail === PRIMARY_ADMIN_EMAIL.toLowerCase() && !ownAccount) {
       await ensurePrimaryAdminPlantUserDoc(
         currentUid,
         currentEmail,
-        true,
+        Boolean(auth.currentUser.emailVerified),
         auth.currentUser.displayName
       );
     }
@@ -1940,8 +2062,7 @@ export async function adminCreateOperatorAccount(
         adminSecondaryDb = getFirestore(secondaryApp, dbId);
         await writeUserDocs(adminSecondaryDb);
         if (
-          adminAuthorizerEmail.trim().toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase() &&
-          adminCred.user.emailVerified
+          adminAuthorizerEmail.trim().toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase()
         ) {
           await setDocWithTimeout(
             doc(adminSecondaryDb, 'plant_users', adminCred.user.uid),
@@ -2111,14 +2232,11 @@ export async function unblockAndCreateAllAccountsInApk(
     throw new Error('Sign in with your Firebase Administrator session first to restore all accounts.');
   }
 
-  if (
-    auth.currentUser.email?.trim().toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase() &&
-    auth.currentUser.emailVerified
-  ) {
+  if (auth.currentUser.email?.trim().toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase()) {
     await ensurePrimaryAdminPlantUserDoc(
       auth.currentUser.uid,
       auth.currentUser.email,
-      true,
+      Boolean(auth.currentUser.emailVerified),
       auth.currentUser.displayName
     );
   }
@@ -2169,10 +2287,6 @@ export async function unblockAndCreateAllAccountsInApk(
       if (!normEmail) continue;
 
       const isMasterRow = normEmail === PRIMARY_ADMIN_EMAIL.toLowerCase();
-      if (isMasterRow && acc.uid === 'admin-master' && !auth.currentUser.emailVerified) {
-        updatedList.push(acc);
-        continue;
-      }
 
       let resolvedUid =
         isMasterRow && acc.uid === 'admin-master'

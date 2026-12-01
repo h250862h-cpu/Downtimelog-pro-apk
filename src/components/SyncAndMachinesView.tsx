@@ -9,6 +9,8 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   FileSpreadsheet,
   HardHat,
   Info,
@@ -16,9 +18,11 @@ import {
   Lock,
   LogIn,
   LogOut,
+  Package,
   Plus,
   RefreshCw,
   RotateCcw,
+  Search,
   ShieldAlert,
   ShieldCheck,
   Smartphone,
@@ -35,11 +39,13 @@ import {
   auth,
   deletePlantUserAccount,
   getActiveSessionUser,
+  getCurrentUserAuthProviders,
   getLocalPlantUsers,
   PRIMARY_ADMIN_EMAIL,
   refreshPrimaryAdminVerificationStatus,
   sendPrimaryAdminVerificationLink,
   sendUserPasswordReset,
+  setOrLinkCurrentUserPassword,
   subscribePlantUsers,
   unblockAndCreateAllAccountsInApk,
 } from '../firebase';
@@ -76,7 +82,18 @@ import {
   getCanonicalSharedAppUrl,
 } from '../services/appUpdateChecker';
 import {
-  DEFAULT_REPORTERS,
+  addCustomProduct,
+  addCustomStaffMember,
+  archiveProduct,
+  archiveStaffMember,
+  deleteCustomProductPermanent,
+  deleteStaffMemberPermanent,
+  restoreProduct,
+  restoreStaffMember,
+  STAFF_DESIGNATION_PRESETS,
+  usePlantCatalog,
+} from '../services/catalogConfigStore';
+import {
   DowntimeEntry,
   getDefaultPermissionsForRole,
   PlantRole,
@@ -117,9 +134,35 @@ export const SyncAndMachinesView: React.FC<SyncAndMachinesViewProps> = ({
   onOpenAuthModal,
   onOpenInstallModal,
 }) => {
+  const catalog = usePlantCatalog();
+
   const [newMachineName, setNewMachineName] = useState('');
   const [machineMessage, setMachineMessage] = useState<{ text: string; isError?: boolean } | null>(null);
   const [selectedRemoveMachine, setSelectedRemoveMachine] = useState<string>(machines[0] || '');
+
+  // Admin Product Catalogue State
+  const [newProductName, setNewProductName] = useState('');
+  const [productSearchFilter, setProductSearchFilter] = useState('');
+  const [selectedRemoveProduct, setSelectedRemoveProduct] = useState<string>(
+    catalog.products[0] || ''
+  );
+  const [productMsg, setProductMsg] = useState<{ text: string; isError?: boolean } | null>(null);
+  const [productBusy, setProductBusy] = useState(false);
+
+  // Admin Plant Staff Roster State
+  const [newStaffName, setNewStaffName] = useState('');
+  const [newStaffDesignation, setNewStaffDesignation] = useState(
+    STAFF_DESIGNATION_PRESETS[0].value
+  );
+  const [customStaffDesignation, setCustomStaffDesignation] = useState('');
+  const [newStaffIdInput, setNewStaffIdInput] = useState('');
+  const [staffSearchFilter, setStaffSearchFilter] = useState('');
+  const [selectedRemoveStaffKey, setSelectedRemoveStaffKey] = useState<string>(
+    catalog.staffRoster[0] ? `${catalog.staffRoster[0].id}::${catalog.staffRoster[0].name}` : ''
+  );
+  const [staffMsg, setStaffMsg] = useState<{ text: string; isError?: boolean } | null>(null);
+  const [staffBusy, setStaffBusy] = useState(false);
+
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
   const [isSyncingNow, setIsSyncingNow] = useState(false);
   const [pendingConfirm, setPendingConfirm] = useState<{
@@ -156,6 +199,15 @@ export const SyncAndMachinesView: React.FC<SyncAndMachinesViewProps> = ({
     Boolean(auth.currentUser?.emailVerified)
   );
   const [adminVerifyLoading, setAdminVerifyLoading] = useState(false);
+  const [linkedProviders, setLinkedProviders] = useState<string[]>(() =>
+    getCurrentUserAuthProviders()
+  );
+  const [curPwInput, setCurPwInput] = useState('');
+  const [newPwInput, setNewPwInput] = useState('');
+  const [confirmPwInput, setConfirmPwInput] = useState('');
+  const [showNewPw, setShowNewPw] = useState(false);
+  const [pwBusy, setPwBusy] = useState(false);
+  const [pwMsg, setPwMsg] = useState<{ text: string; isError?: boolean } | null>(null);
   const [createdCredentials, setCreatedCredentials] = useState<{
     displayName: string;
     email: string;
@@ -189,8 +241,10 @@ export const SyncAndMachinesView: React.FC<SyncAndMachinesViewProps> = ({
   const [regeneratingAllExcel, setRegeneratingAllExcel] = useState(false);
 
   useEffect(() => {
+    setLinkedProviders(getCurrentUserAuthProviders());
     const unsub = subscribePlantUsers((users) => {
       setPlantUsers(users);
+      setLinkedProviders(getCurrentUserAuthProviders());
     });
     const unsubBgExcel = userIsAdmin
       ? subscribeBackgroundExcelReports((list) => {
@@ -207,6 +261,59 @@ export const SyncAndMachinesView: React.FC<SyncAndMachinesViewProps> = ({
       clearInterval(refreshPending);
     };
   }, [userIsAdmin]);
+
+  const handleSaveAccountPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwMsg(null);
+    if (newPwInput.trim().length < 6) {
+      setPwMsg({ text: 'New password must be at least 6 characters long.', isError: true });
+      return;
+    }
+    if (newPwInput !== confirmPwInput) {
+      setPwMsg({ text: 'New password and confirmation do not match.', isError: true });
+      return;
+    }
+    setPwBusy(true);
+    try {
+      const res = await setOrLinkCurrentUserPassword(newPwInput, curPwInput);
+      setLinkedProviders(getCurrentUserAuthProviders());
+      setCurPwInput('');
+      setNewPwInput('');
+      setConfirmPwInput('');
+      setPwMsg({
+        text:
+          res.mode === 'linked'
+            ? `Email & Password login is now linked for ${res.email}. You can sign in on any device using Google OR Email & Password.`
+            : `Password updated for ${res.email}. Your new password is active across all devices.`,
+      });
+    } catch (err: unknown) {
+      setPwMsg({
+        text: err instanceof Error ? err.message : String(err),
+        isError: true,
+      });
+    } finally {
+      setPwBusy(false);
+    }
+  };
+
+  const handleSendOwnResetLink = async () => {
+    if (!currentUserEmail) return;
+    setPwMsg(null);
+    setPwBusy(true);
+    try {
+      const sentTo = await sendUserPasswordReset(currentUserEmail);
+      setPwMsg({
+        text: `Password reset email sent to ${sentTo}. Check your inbox or spam folder.`,
+      });
+    } catch (err: unknown) {
+      setPwMsg({
+        text: err instanceof Error ? err.message : String(err),
+        isError: true,
+      });
+    } finally {
+      setPwBusy(false);
+    }
+  };
 
   const applyRolePreset = (role: PlantRole) => {
     setNewOpRole(role);
@@ -800,6 +907,147 @@ export const SyncAndMachinesView: React.FC<SyncAndMachinesViewProps> = ({
         </div>
       </div>
 
+      {/* 1B. Account Sign-In Methods & Password Setup (Email / Password & Google) */}
+      {currentUserEmail && (
+        <div className="rounded-2xl border border-slate-700 bg-slate-900/90 p-4 sm:p-5 shadow-md space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-sky-500/15 text-sky-400 border border-sky-500/30">
+                <KeyRound className="h-4 w-4" />
+              </div>
+              <div>
+                <h3 className="text-sm sm:text-base font-bold text-white">
+                  Account Sign-In Methods &amp; Password Setup
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  Signed in as <b className="text-slate-200">{currentUserEmail}</b> — link or update your Email &amp; Password login for seamless sign-in on every phone or PC.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+              <span
+                className={`rounded-full px-2.5 py-0.5 border ${
+                  linkedProviders.includes('google.com')
+                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                    : 'border-slate-700 bg-slate-800 text-slate-400'
+                }`}
+              >
+                Google: {linkedProviders.includes('google.com') ? 'Linked' : 'Not Linked'}
+              </span>
+              <span
+                className={`rounded-full px-2.5 py-0.5 border ${
+                  linkedProviders.includes('password')
+                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                    : 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                }`}
+              >
+                Email/Password: {linkedProviders.includes('password') ? 'Active' : 'Set Password Below'}
+              </span>
+            </div>
+          </div>
+
+          {pwMsg && (
+            <div
+              className={`rounded-xl border p-2.5 text-xs flex items-start gap-2 ${
+                pwMsg.isError
+                  ? 'border-rose-500/35 bg-rose-500/10 text-rose-300'
+                  : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+              }`}
+            >
+              {pwMsg.isError ? (
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-rose-400" />
+              ) : (
+                <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5 text-emerald-400" />
+              )}
+              <span>{pwMsg.text}</span>
+            </div>
+          )}
+
+          <form onSubmit={handleSaveAccountPassword} className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end">
+            {linkedProviders.includes('password') && (
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                  Current Password
+                </label>
+                <input
+                  type={showNewPw ? 'text' : 'password'}
+                  value={curPwInput}
+                  onChange={(e) => setCurPwInput(e.target.value)}
+                  placeholder="Required if changing"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+                />
+              </div>
+            )}
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                {linkedProviders.includes('password') ? 'New Password (min 6)' : 'Set Password (min 6)'}
+              </label>
+              <div className="relative">
+                <input
+                  type={showNewPw ? 'text' : 'password'}
+                  required
+                  value={newPwInput}
+                  onChange={(e) => setNewPwInput(e.target.value)}
+                  placeholder="Min 6 characters"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 pr-8 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowNewPw((v) => !v)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200"
+                  aria-label={showNewPw ? 'Hide password' : 'Show password'}
+                >
+                  {showNewPw ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                Confirm Password
+              </label>
+              <input
+                type={showNewPw ? 'text' : 'password'}
+                required
+                value={confirmPwInput}
+                onChange={(e) => setConfirmPwInput(e.target.value)}
+                placeholder="Re-type password"
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="submit"
+                disabled={pwBusy}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 px-3.5 py-2 text-xs font-bold text-white transition disabled:opacity-50"
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                <span>
+                  {pwBusy
+                    ? 'Saving...'
+                    : linkedProviders.includes('password')
+                    ? 'Update Password'
+                    : 'Link Password'}
+                </span>
+              </button>
+              {currentUserEmail.includes('@') && (
+                <button
+                  type="button"
+                  disabled={pwBusy}
+                  onClick={handleSendOwnResetLink}
+                  className="rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 px-3 py-2 text-xs font-semibold text-slate-200 transition disabled:opacity-50"
+                >
+                  Email Reset Link
+                </button>
+              )}
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* 2. Direct Mobile App Link & APK Instructions */}
       <div className="rounded-2xl border border-emerald-500/40 bg-gradient-to-br from-emerald-950/40 via-slate-900 to-slate-900 p-4 sm:p-6 shadow-lg">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -1128,6 +1376,578 @@ git push -u origin main`}
         </div>
       )}
 
+      {/* 4B. Admin Product Dropdown Catalogue Management */}
+      <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-4 sm:p-6 shadow-md space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-800">
+          <div>
+            <h3 className="text-base font-bold text-white flex items-center gap-2">
+              <Package className="h-5 w-5 text-sky-400" />
+              <span>Products Dropdown Catalogue ({catalog.products.length} Active)</span>
+            </h3>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Products added here sync live to Downtime Logger, Machine Dashboard, Dispatch, SOP Floor, Planning, and Quality Trials across all devices.
+            </p>
+          </div>
+          <span
+            className={`text-[10px] font-bold px-2.5 py-1 rounded-full border self-start ${
+              userIsAdmin
+                ? 'bg-sky-500/20 text-sky-300 border-sky-500/30'
+                : 'bg-slate-800 text-slate-400 border-slate-700'
+            }`}
+          >
+            {userIsAdmin ? 'Admin Enabled' : 'Admin Only'}
+          </span>
+        </div>
+
+        {productMsg && (
+          <div
+            className={`flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
+              productMsg.isError
+                ? 'border-rose-500/40 bg-rose-950/60 text-rose-200'
+                : 'border-emerald-500/40 bg-emerald-950/60 text-emerald-200'
+            }`}
+          >
+            {productMsg.isError ? (
+              <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+            ) : (
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+            )}
+            <span>{productMsg.text}</span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {/* Add Product Card */}
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setProductMsg(null);
+              setProductBusy(true);
+              try {
+                const res = await addCustomProduct(newProductName, currentUserEmail);
+                setProductMsg({ text: res.message, isError: !res.ok });
+                if (res.ok) {
+                  setNewProductName('');
+                }
+              } finally {
+                setProductBusy(false);
+              }
+            }}
+            className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 space-y-3"
+          >
+            <div className="text-xs font-bold text-sky-300 flex items-center gap-1.5">
+              <Plus className="h-4 w-4" />
+              <span>Add Product to All Dropdowns</span>
+            </div>
+            <input
+              type="text"
+              disabled={!userIsAdmin || productBusy}
+              placeholder="e.g. 110MM UPVC CLASS 6 PIPE (6M)"
+              value={newProductName}
+              onChange={(e) => setNewProductName(e.target.value)}
+              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs sm:text-sm text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none disabled:opacity-50"
+            />
+            <button
+              type="submit"
+              disabled={!userIsAdmin || productBusy}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white px-4 py-2 text-xs font-bold transition shadow disabled:opacity-40"
+            >
+              <Plus className="h-4 w-4" />
+              <span>{productBusy ? 'Saving...' : 'Add Product'}</span>
+            </button>
+            {!userIsAdmin && (
+              <p className="text-[11px] text-amber-400/90 flex items-center gap-1.5">
+                <Lock className="h-3.5 w-3.5 shrink-0" />
+                <span>Only Plant Admin (h250862h@hit.ac.zw) can modify the product dropdown catalogue.</span>
+              </p>
+            )}
+          </form>
+
+          {/* Archive / Remove Product Card */}
+          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs font-bold text-rose-300 flex items-center gap-1.5">
+                <Trash2 className="h-4 w-4" />
+                <span>Hide / Remove Product</span>
+              </div>
+              <div className="relative w-36">
+                <Search className="h-3 w-3 text-slate-500 absolute left-2 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder="Filter..."
+                  value={productSearchFilter}
+                  onChange={(e) => {
+                    const q = e.target.value;
+                    setProductSearchFilter(q);
+                    const hit = catalog.products.find((p) =>
+                      p.toLowerCase().includes(q.toLowerCase())
+                    );
+                    if (hit) setSelectedRemoveProduct(hit);
+                  }}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 pl-6 pr-2 py-1 text-[11px] text-slate-200 placeholder:text-slate-500 focus:border-rose-500 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {(() => {
+              const filtered = catalog.products.filter((p) =>
+                p.toLowerCase().includes(productSearchFilter.toLowerCase())
+              );
+              const list = filtered.length > 0 ? filtered : catalog.products;
+              const targetProduct = list.includes(selectedRemoveProduct)
+                ? selectedRemoveProduct
+                : list[0] || '';
+              return (
+                <>
+                  <select
+                    disabled={!userIsAdmin || productBusy}
+                    value={targetProduct}
+                    onChange={(e) => setSelectedRemoveProduct(e.target.value)}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus:border-rose-500 focus:outline-none disabled:opacity-50"
+                  >
+                    {list.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={!userIsAdmin || productBusy || !targetProduct}
+                      onClick={async () => {
+                        setProductMsg(null);
+                        setProductBusy(true);
+                        try {
+                          const res = await archiveProduct(targetProduct, currentUserEmail);
+                          setProductMsg({ text: res.message, isError: !res.ok });
+                        } finally {
+                          setProductBusy(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 text-xs font-semibold transition disabled:opacity-40"
+                    >
+                      <Trash2 className="h-3.5 w-3.5 text-amber-400" />
+                      <span>Archive from Dropdown</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!userIsAdmin || productBusy || !targetProduct}
+                      onClick={() => {
+                        setPendingConfirm({
+                          title: 'Remove Product from Dropdowns',
+                          message: `Remove "${targetProduct}" from active dropdown menus? Past logs and historical PDFs remain intact.`,
+                          confirmLabel: 'Remove Product',
+                          danger: true,
+                          onConfirm: async () => {
+                            setProductBusy(true);
+                            try {
+                              const res = await deleteCustomProductPermanent(
+                                targetProduct,
+                                currentUserEmail
+                              );
+                              setProductMsg({ text: res.message, isError: !res.ok });
+                            } finally {
+                              setProductBusy(false);
+                            }
+                          },
+                        });
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 px-3 py-1.5 text-xs font-bold transition disabled:opacity-40"
+                    >
+                      <ShieldAlert className="h-3.5 w-3.5 text-rose-400" />
+                      <span>Remove</span>
+                    </button>
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+        </div>
+
+        {catalog.customProducts.length > 0 && (
+          <div className="rounded-xl border border-sky-500/20 bg-sky-950/20 p-3">
+            <div className="text-[11px] font-bold text-sky-300 mb-2">
+              Admin-Added Custom Products ({catalog.customProducts.length})
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {catalog.customProducts.map((cp) => (
+                <span
+                  key={cp}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/30 bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-sky-200"
+                >
+                  <span>{cp}</span>
+                  {userIsAdmin && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await deleteCustomProductPermanent(cp, currentUserEmail);
+                        setProductMsg({ text: res.message, isError: !res.ok });
+                      }}
+                      className="text-rose-400 hover:text-rose-300"
+                      title={`Remove ${cp}`}
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  )}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {catalog.archivedProducts.length > 0 && (
+          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+            <div className="text-[11px] font-bold text-slate-300 mb-2">
+              Archived Products ({catalog.archivedProducts.length})
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {catalog.archivedProducts.map((ap) => (
+                <button
+                  key={ap}
+                  type="button"
+                  disabled={!userIsAdmin || productBusy}
+                  onClick={async () => {
+                    const res = await restoreProduct(ap, currentUserEmail);
+                    setProductMsg({ text: res.message, isError: !res.ok });
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-300 hover:text-white hover:border-emerald-500/50 transition disabled:opacity-50"
+                >
+                  <RotateCcw className="h-3 w-3 text-emerald-400" />
+                  <span>Restore {ap}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 4C. Admin Plant Staff Roster Management (Operators, Assistants, Shift In Charge, WH, Maintenance, Recycling, Mixing) */}
+      <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-4 sm:p-6 shadow-md space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-800">
+          <div>
+            <h3 className="text-base font-bold text-white flex items-center gap-2">
+              <UserPlus className="h-5 w-5 text-emerald-400" />
+              <span>Plant Staff Dropdown Roster ({catalog.staffRoster.length} Active Staff)</span>
+            </h3>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Staff added here populate Operator, Assistant, Shift In Charge, WH Personnel, Maintenance, Recycling, and Mixing dropdowns across all devices.
+            </p>
+          </div>
+          <span
+            className={`text-[10px] font-bold px-2.5 py-1 rounded-full border self-start ${
+              userIsAdmin
+                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+                : 'bg-slate-800 text-slate-400 border-slate-700'
+            }`}
+          >
+            {userIsAdmin ? 'Admin Enabled' : 'Admin Only'}
+          </span>
+        </div>
+
+        {staffMsg && (
+          <div
+            className={`flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
+              staffMsg.isError
+                ? 'border-rose-500/40 bg-rose-950/60 text-rose-200'
+                : 'border-emerald-500/40 bg-emerald-950/60 text-emerald-200'
+            }`}
+          >
+            {staffMsg.isError ? (
+              <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+            ) : (
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+            )}
+            <span>{staffMsg.text}</span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {/* Add Staff Card */}
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setStaffMsg(null);
+              const resolvedDes =
+                newStaffDesignation === '__CUSTOM__'
+                  ? customStaffDesignation
+                  : newStaffDesignation;
+              const parsedId = newStaffIdInput.trim() ? Number(newStaffIdInput.trim()) : undefined;
+              setStaffBusy(true);
+              try {
+                const res = await addCustomStaffMember(
+                  newStaffName,
+                  resolvedDes,
+                  currentUserEmail,
+                  parsedId
+                );
+                setStaffMsg({ text: res.message, isError: !res.ok });
+                if (res.ok) {
+                  setNewStaffName('');
+                  setNewStaffIdInput('');
+                  if (newStaffDesignation === '__CUSTOM__') {
+                    setCustomStaffDesignation('');
+                  }
+                }
+              } finally {
+                setStaffBusy(false);
+              }
+            }}
+            className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 space-y-3"
+          >
+            <div className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
+              <UserPlus className="h-4 w-4" />
+              <span>Add Staff Member to Plant Dropdowns</span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div className="sm:col-span-2">
+                <label className="block text-[10px] font-semibold text-slate-400 mb-1">
+                  Full Name *
+                </label>
+                <input
+                  type="text"
+                  disabled={!userIsAdmin || staffBusy}
+                  placeholder="e.g. TAWANDA MOYO"
+                  value={newStaffName}
+                  onChange={(e) => setNewStaffName(e.target.value)}
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none disabled:opacity-50"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-semibold text-slate-400 mb-1">
+                  Clock ID (Optional)
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  disabled={!userIsAdmin || staffBusy}
+                  placeholder="Auto"
+                  value={newStaffIdInput}
+                  onChange={(e) => setNewStaffIdInput(e.target.value)}
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none disabled:opacity-50"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-semibold text-slate-400 mb-1">
+                Designation / Dropdown Group *
+              </label>
+              <select
+                disabled={!userIsAdmin || staffBusy}
+                value={newStaffDesignation}
+                onChange={(e) => setNewStaffDesignation(e.target.value)}
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none disabled:opacity-50"
+              >
+                {STAFF_DESIGNATION_PRESETS.map((preset) => (
+                  <option key={preset.value} value={preset.value}>
+                    {preset.label} ({preset.category})
+                  </option>
+                ))}
+                <option value="__CUSTOM__">+ Enter Custom Designation...</option>
+              </select>
+              {newStaffDesignation === '__CUSTOM__' && (
+                <input
+                  type="text"
+                  disabled={!userIsAdmin || staffBusy}
+                  placeholder="e.g. extruder operator, dispatch, recycling..."
+                  value={customStaffDesignation}
+                  onChange={(e) => setCustomStaffDesignation(e.target.value)}
+                  className="mt-2 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+                />
+              )}
+            </div>
+
+            <button
+              type="submit"
+              disabled={!userIsAdmin || staffBusy}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 text-xs font-bold transition shadow disabled:opacity-40"
+            >
+              <UserPlus className="h-4 w-4" />
+              <span>{staffBusy ? 'Adding...' : 'Add Staff Member'}</span>
+            </button>
+
+            {!userIsAdmin && (
+              <p className="text-[11px] text-amber-400/90 flex items-center gap-1.5">
+                <Lock className="h-3.5 w-3.5 shrink-0" />
+                <span>Only Plant Admin (h250862h@hit.ac.zw) is authorized to update the staff roster.</span>
+              </p>
+            )}
+          </form>
+
+          {/* Archive / Remove Staff Card */}
+          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs font-bold text-rose-300 flex items-center gap-1.5">
+                <Trash2 className="h-4 w-4" />
+                <span>Archive / Remove Staff</span>
+              </div>
+              <div className="relative w-36">
+                <Search className="h-3 w-3 text-slate-500 absolute left-2 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder="Search staff..."
+                  value={staffSearchFilter}
+                  onChange={(e) => {
+                    const q = e.target.value;
+                    setStaffSearchFilter(q);
+                    const hit = catalog.staffRoster.find(
+                      (s) =>
+                        s.name.toLowerCase().includes(q.toLowerCase()) ||
+                        s.designation.toLowerCase().includes(q.toLowerCase())
+                    );
+                    if (hit) setSelectedRemoveStaffKey(`${hit.id}::${hit.name}`);
+                  }}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 pl-6 pr-2 py-1 text-[11px] text-slate-200 placeholder:text-slate-500 focus:border-rose-500 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {(() => {
+              const q = staffSearchFilter.toLowerCase();
+              const sorted = [...catalog.staffRoster].sort((a, b) => a.name.localeCompare(b.name));
+              const filtered = q
+                ? sorted.filter(
+                    (s) =>
+                      s.name.toLowerCase().includes(q) || s.designation.toLowerCase().includes(q)
+                  )
+                : sorted;
+              const list = filtered.length > 0 ? filtered : sorted;
+              const selectedObj =
+                list.find((s) => `${s.id}::${s.name}` === selectedRemoveStaffKey) || list[0];
+              const activeKey = selectedObj ? `${selectedObj.id}::${selectedObj.name}` : '';
+              return (
+                <>
+                  <select
+                    disabled={!userIsAdmin || staffBusy}
+                    value={activeKey}
+                    onChange={(e) => setSelectedRemoveStaffKey(e.target.value)}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus:border-rose-500 focus:outline-none disabled:opacity-50"
+                  >
+                    {list.map((s) => (
+                      <option key={`${s.id}::${s.name}`} value={`${s.id}::${s.name}`}>
+                        {s.name} ({s.designation}) [ID: {s.id}]
+                      </option>
+                    ))}
+                  </select>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={!userIsAdmin || staffBusy || !selectedObj}
+                      onClick={async () => {
+                        if (!selectedObj) return;
+                        setStaffMsg(null);
+                        setStaffBusy(true);
+                        try {
+                          const res = await archiveStaffMember(selectedObj, currentUserEmail);
+                          setStaffMsg({ text: res.message, isError: !res.ok });
+                        } finally {
+                          setStaffBusy(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 text-xs font-semibold transition disabled:opacity-40"
+                    >
+                      <Trash2 className="h-3.5 w-3.5 text-amber-400" />
+                      <span>Archive from Dropdowns</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!userIsAdmin || staffBusy || !selectedObj}
+                      onClick={() => {
+                        if (!selectedObj) return;
+                        setPendingConfirm({
+                          title: 'Remove Staff Member',
+                          message: `Remove "${selectedObj.name}" (${selectedObj.designation}) from active plant staff dropdowns? Historical logs remain untouched.`,
+                          confirmLabel: 'Remove Staff',
+                          danger: true,
+                          onConfirm: async () => {
+                            setStaffBusy(true);
+                            try {
+                              const res = await deleteStaffMemberPermanent(
+                                selectedObj,
+                                currentUserEmail
+                              );
+                              setStaffMsg({ text: res.message, isError: !res.ok });
+                            } finally {
+                              setStaffBusy(false);
+                            }
+                          },
+                        });
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 px-3 py-1.5 text-xs font-bold transition disabled:opacity-40"
+                    >
+                      <ShieldAlert className="h-3.5 w-3.5 text-rose-400" />
+                      <span>Remove</span>
+                    </button>
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+        </div>
+
+        {catalog.customStaff.length > 0 && (
+          <div className="rounded-xl border border-emerald-500/20 bg-emerald-950/20 p-3">
+            <div className="text-[11px] font-bold text-emerald-300 mb-2">
+              Admin-Added Staff ({catalog.customStaff.length})
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {catalog.customStaff.map((cs) => (
+                <span
+                  key={`${cs.id}::${cs.name}`}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-emerald-200"
+                >
+                  <span>
+                    {cs.name} ({cs.designation}) #{cs.id}
+                  </span>
+                  {userIsAdmin && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await deleteStaffMemberPermanent(cs, currentUserEmail);
+                        setStaffMsg({ text: res.message, isError: !res.ok });
+                      }}
+                      className="text-rose-400 hover:text-rose-300"
+                      title={`Remove ${cs.name}`}
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  )}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {catalog.archivedStaff.length > 0 && (
+          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+            <div className="text-[11px] font-bold text-slate-300 mb-2">
+              Archived Staff ({catalog.archivedStaff.length})
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {catalog.archivedStaff.map((as) => (
+                <button
+                  key={`${as.id}::${as.name}`}
+                  type="button"
+                  disabled={!userIsAdmin || staffBusy}
+                  onClick={async () => {
+                    const res = await restoreStaffMember(as, currentUserEmail);
+                    setStaffMsg({ text: res.message, isError: !res.ok });
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-300 hover:text-white hover:border-emerald-500/50 transition disabled:opacity-50"
+                >
+                  <RotateCcw className="h-3 w-3 text-emerald-400" />
+                  <span>
+                    Restore {as.name} ({as.designation})
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
       {/* 5. Plant Staff & Operator Accounts Management (Admin Exclusive) */}
       <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-4 sm:p-6 shadow-md">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-800">
@@ -1161,7 +1981,7 @@ git push -u origin main`}
           </div>
         </div>
 
-        {/* Admin Verification Utility (if Firebase Auth emailVerified is still false) */}
+        {/* Optional Primary Admin Verification Status */}
         {userIsAdmin &&
           auth.currentUser?.email?.toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase() &&
           !adminEmailVerified && (
@@ -1169,10 +1989,10 @@ git push -u origin main`}
               <div className="space-y-0.5">
                 <div className="font-semibold text-slate-200 flex items-center gap-1.5">
                   <CheckCircle2 className="h-4 w-4 text-sky-400 shrink-0" />
-                  <span>Primary Admin Email Verification</span>
+                  <span>Primary Admin Full Cloud Access Active (Optional Email Badge)</span>
                 </div>
                 <p className="text-[11px] text-slate-400">
-                  Verify <code className="text-slate-200">{PRIMARY_ADMIN_EMAIL}</code> via Firebase email to enable direct cloud rule provisioning for all staff accounts.
+                  <code className="text-slate-200">{PRIMARY_ADMIN_EMAIL}</code> already has full Plant Administrator cloud read/write access on both Email/Password and Google Sign-In. You can optionally send a verification email below.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -2065,7 +2885,7 @@ git push -u origin main`}
               onChange={(e) => onReporterChange(e.target.value)}
               className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs sm:text-sm text-slate-100 focus:border-blue-500 focus:outline-none"
             >
-              {DEFAULT_REPORTERS.map((name) => (
+              {catalog.reporterNames.map((name) => (
                 <option key={name} value={name}>
                   {name}
                 </option>

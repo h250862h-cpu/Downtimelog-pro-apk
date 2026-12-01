@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -28,7 +28,9 @@ import {
   QualityTrialReport,
   QualityTrialVerdict,
 } from '../types';
-import { MASTER_JOB_CARDS } from '../types/jobCards';
+import { getActiveProducts, usePlantCatalog } from '../services/catalogConfigStore';
+
+export type QualityTrialSubTab = 'conduct' | 'register';
 
 interface QualityTrialViewProps {
   machines: string[];
@@ -36,6 +38,8 @@ interface QualityTrialViewProps {
   isAdmin: boolean;
   currentUserName: string;
   currentUserEmail: string;
+  requestedSubTab?: QualityTrialSubTab | null;
+  onSubTabHandled?: () => void;
 }
 
 const TRIAL_CATEGORIES: QualityTrialCategory[] = [
@@ -50,7 +54,7 @@ const TRIAL_CATEGORIES: QualityTrialCategory[] = [
 function createEmptyTrial(
   userName: string,
   userEmail: string,
-  defaultProduct = MASTER_JOB_CARDS[0]
+  defaultProduct = getActiveProducts()[0] || ''
 ): QualityTrialReport {
   const tpl = generateQualityTrialTemplate(defaultProduct, 'Additive / Formula Change');
   return {
@@ -91,8 +95,18 @@ export const QualityTrialView: React.FC<QualityTrialViewProps> = ({
   isAdmin,
   currentUserName,
   currentUserEmail,
+  requestedSubTab,
+  onSubTabHandled,
 }) => {
-  const [subTab, setSubTab] = useState<'conduct' | 'register'>('conduct');
+  const { products: dynamicProducts } = usePlantCatalog();
+  const [subTab, setSubTab] = useState<QualityTrialSubTab>('conduct');
+
+  useEffect(() => {
+    if (requestedSubTab) {
+      setSubTab(requestedSubTab);
+      onSubTabHandled?.();
+    }
+  }, [requestedSubTab, onSubTabHandled]);
   const [trial, setTrial] = useState<QualityTrialReport>(() =>
     createEmptyTrial(currentUserName, currentUserEmail)
   );
@@ -495,7 +509,7 @@ export const QualityTrialView: React.FC<QualityTrialViewProps> = ({
                     />
                   ) : (
                     <select
-                      value={MASTER_JOB_CARDS.includes(trial.product) ? trial.product : MASTER_JOB_CARDS[0]}
+                      value={dynamicProducts.includes(trial.product) ? trial.product : dynamicProducts[0] || ''}
                       onChange={(e) =>
                         applyProductAndCategoryTemplate(
                           e.target.value,
@@ -505,7 +519,7 @@ export const QualityTrialView: React.FC<QualityTrialViewProps> = ({
                       }
                       className="flex-1 rounded-lg border border-slate-300 px-3 py-2 font-semibold"
                     >
-                      {MASTER_JOB_CARDS.map((prod) => (
+                      {dynamicProducts.map((prod) => (
                         <option key={prod} value={prod}>
                           {prod}
                         </option>
@@ -1159,7 +1173,7 @@ export const QualityTrialView: React.FC<QualityTrialViewProps> = ({
                         type="button"
                         onClick={() => {
                           setTrial(item);
-                          setCustomProductMode(!MASTER_JOB_CARDS.includes(item.product));
+                          setCustomProductMode(!dynamicProducts.includes(item.product));
                           setSubTab('conduct');
                         }}
                         className="rounded-lg border border-slate-300 bg-white hover:bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-800"

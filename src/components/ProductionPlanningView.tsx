@@ -29,7 +29,7 @@ import {
   saveUploadedBackgroundDispatchesBatch,
 } from '../services/productionPlanStore';
 import { DispatchEntry, ProductionPlanItem } from '../types';
-import { MASTER_JOB_CARDS } from '../types/jobCards';
+import { usePlantCatalog } from '../services/catalogConfigStore';
 import { LgplastLogo } from './LgplastLogo';
 
 const AdminPlanSignaturePad: React.FC<{
@@ -225,6 +225,8 @@ export const ProductionPlanningView: React.FC<ProductionPlanningViewProps> = ({
   } | null>(null);
   const [adminPlanSig, setAdminPlanSig] = useState('');
   const [committingPlan, setCommittingPlan] = useState(false);
+
+  const { products: MASTER_JOB_CARDS } = usePlantCatalog();
 
   // Manual Plan Item form state (Admin Only)
   const [showAddForm, setShowAddForm] = useState(false);

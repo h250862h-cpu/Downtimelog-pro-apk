@@ -3,15 +3,22 @@ import { getActiveWeightOutputSlot } from '../components/ShiftWeightOutputPopupA
 import { ymd } from './downtimeCalc';
 import {
   DieselFuelRequest,
+  DieselGrnRecord,
   DispatchEntry,
   DowntimeEntry,
+  PowerCutLog,
+  QualityTrialReport,
+  ScrapSalesInvoice,
   SopMixingReport,
+  SopQcRecord,
   SopScrapRecord,
   SpecialOrderFactoryProduction,
   SpecialOrderWhDispatch,
+  TqmCapaRecord,
   UserPermissions,
   normalizeMachineName,
 } from '../types';
+import { QCInspectionRecord } from '../types/attendance';
 
 export interface OsPushNavigationPayload {
   tag: string;
@@ -21,6 +28,9 @@ export interface OsPushNavigationPayload {
   dispatchStage?: 'shift' | 'wh' | 'hod' | 'ledger';
   dieselSubTab?: 'request' | 'hod_approve' | 'dispense' | 'grn' | 'ledger';
   specialOrderSubTab?: 'stock' | 'factory_prod' | 'wh_dispatch' | 'reports';
+  powerGenSubTab?: 'power_cuts' | 'generator';
+  qualityTrialSubTab?: 'conduct' | 'register';
+  tqmSubTab?: 'executive' | 'machines' | 'products' | 'loop_shifts' | 'capa' | 'reports';
   openWeightCheck?: boolean;
   urgent?: boolean;
 }
@@ -142,6 +152,10 @@ export async function sendOsPushNotification(
           targetTab: payload.targetTab,
           dispatchStage: payload.dispatchStage,
           dieselSubTab: payload.dieselSubTab,
+          specialOrderSubTab: payload.specialOrderSubTab,
+          powerGenSubTab: payload.powerGenSubTab,
+          qualityTrialSubTab: payload.qualityTrialSubTab,
+          tqmSubTab: payload.tqmSubTab,
           openWeightCheck: payload.openWeightCheck,
         },
       };
@@ -289,6 +303,13 @@ export interface EvaluatePushInputs {
   sopScrapPipeline: SopScrapRecord[];
   sopMixingReports: SopMixingReport[];
   dieselRequests: DieselFuelRequest[];
+  dieselGrns?: DieselGrnRecord[];
+  powerCutLogs?: PowerCutLog[];
+  scrapSalesInvoices?: ScrapSalesInvoice[];
+  qualityTrials?: QualityTrialReport[];
+  tqmCapas?: TqmCapaRecord[];
+  qcLogs?: QCInspectionRecord[];
+  sopQcChecks?: SopQcRecord[];
   specialOrderProductions?: SpecialOrderFactoryProduction[];
   specialOrderWhDispatches?: SpecialOrderWhDispatch[];
   entries: DowntimeEntry[];
@@ -313,6 +334,13 @@ export async function evaluateAndDispatchPushNotifications(
     sopScrapPipeline,
     sopMixingReports,
     dieselRequests,
+    dieselGrns = [],
+    powerCutLogs = [],
+    scrapSalesInvoices = [],
+    qualityTrials = [],
+    tqmCapas = [],
+    qcLogs = [],
+    sopQcChecks = [],
     specialOrderProductions = [],
     specialOrderWhDispatches = [],
     entries,
@@ -565,6 +593,136 @@ export async function evaluateAndDispatchPushNotifications(
       });
   }
 
+  // 12. Ongoing Power Cuts
+  if (isAdmin || permissions.powerGenAccess) {
+    powerCutLogs
+      .filter((p) => p.status === 'ONGOING' || !p.timeBack)
+      .forEach((p) => {
+        candidates.push({
+          tag: `PUSH_PWR_${p.id}_ONGOING`,
+          title: `Power Cut Alert: ${p.affectedArea}`,
+          body: `Out since ${p.timeOut?.slice(11, 16) || p.date} (${p.shift}) · Generator: ${
+            p.generatorUsed ? 'Yes' : 'No'
+          }. Logged by ${p.loggedBy}.`,
+          targetTab: 'power_gen',
+          powerGenSubTab: 'power_cuts',
+          urgent: true,
+        });
+      });
+  }
+
+  // 13. Recycling Scrap Sale Issued -> HOD Payment & Signature Confirmation
+  if (isAdmin || (permissions.scrapSalesAccess && permissions.dispatchHODConfirm)) {
+    scrapSalesInvoices
+      .filter((inv) => inv.status === 'ISSUED')
+      .forEach((inv) => {
+        candidates.push({
+          tag: `PUSH_SCRAP_SALE_${inv.id}_ISSUED`,
+          title: `Scrap Sale HOD Confirm (${inv.invoiceNo})`,
+          body: `Buyer: ${inv.buyerName} · Net ${inv.totalNetKg.toFixed(1)} kg · $${inv.totalCost.toFixed(
+            2
+          )} awaiting HOD sign-off.`,
+          targetTab: 'scrap_sales',
+          urgent: true,
+        });
+      });
+  }
+
+  // 14. Quality Trial Reports Awaiting HOD Review
+  if (isAdmin || (permissions.qualityTrialsAccess && permissions.dispatchHODConfirm)) {
+    qualityTrials
+      .filter((t) => !t.hodSignature && !t.trialApprovals?.productionHod?.signature)
+      .forEach((t) => {
+        candidates.push({
+          tag: `PUSH_QTRL_${t.id}`,
+          title: `Quality Trial HOD Review: ${t.trialNo}`,
+          body: `${normalizeMachineName(t.machine)} / ${t.product} (${t.trialCategory}) conducted by ${
+            t.conductedByName
+          }.`,
+          targetTab: 'quality_trials',
+          qualityTrialSubTab: 'register',
+          urgent: true,
+        });
+      });
+  }
+
+  // 15. Open TQM CAPA Actions (Critical/High or Open HOD Review)
+  if (isAdmin || permissions.tqmAccess) {
+    tqmCapas
+      .filter(
+        (c) =>
+          c.status !== 'VERIFIED_CLOSED' &&
+          (c.severity === 'CRITICAL' ||
+            c.severity === 'HIGH' ||
+            isAdmin ||
+            Boolean(permissions.dispatchHODConfirm))
+      )
+      .slice(0, 5)
+      .forEach((c) => {
+        candidates.push({
+          tag: `PUSH_TQM_CAPA_${c.id}_${c.status}`,
+          title: `TQM CAPA (${c.severity}): ${c.capaNo}`,
+          body: `${c.title} · ${normalizeMachineName(c.machine)} (Due ${c.targetDueDate}).`,
+          targetTab: 'tqm',
+          tqmSubTab: 'capa',
+          urgent: c.severity === 'CRITICAL' || c.severity === 'HIGH',
+        });
+      });
+  }
+
+  // 16. Today's Diesel GRN Synced Online
+  if (isAdmin || permissions.dieselHODApprove || permissions.dieselGRN) {
+    dieselGrns
+      .filter((g) => !g.isHistoricalCsv && g.date === todayStr)
+      .slice(0, 4)
+      .forEach((g) => {
+        candidates.push({
+          tag: `PUSH_DSL_GRN_${g.id}_${g.upd || 0}`,
+          title: `Diesel GRN Logged (${g.grnNo})`,
+          body: `+${g.litresAdded.toFixed(1)} L from ${g.supplierName} received by ${
+            g.receiverName
+          }. Tank: ${g.tankLevelAfter.toFixed(1)} L.`,
+          targetTab: 'diesel',
+          dieselSubTab: 'grn',
+          urgent: false,
+        });
+      });
+  }
+
+  // 17. Today's QC Inspection Fails / Holds
+  if (isAdmin || permissions.sopFloorAccess || permissions.tqmAccess) {
+    const qcRouteTab = permissions.sopFloorAccess || isAdmin ? 'sop_qc' : 'tqm';
+    sopQcChecks
+      .filter(
+        (c) =>
+          c.date === todayStr &&
+          (c.dropBend === 'Fail' || c.fitting === 'Fail' || c.color === 'Fail')
+      )
+      .slice(0, 4)
+      .forEach((c) => {
+        candidates.push({
+          tag: `PUSH_SOPQC_${c.id}`,
+          title: `QC Fail Notice: ${normalizeMachineName(c.machine)}`,
+          body: `${c.product} — Drop/Bend: ${c.dropBend}, Fitting: ${c.fitting}, Colour: ${c.color}.`,
+          targetTab: qcRouteTab,
+          urgent: true,
+        });
+      });
+
+    qcLogs
+      .filter((q) => q.date === todayStr && (q.status === 'Rejected' || q.status === 'Hold'))
+      .slice(0, 4)
+      .forEach((q) => {
+        candidates.push({
+          tag: `PUSH_QC_${q.id}`,
+          title: `QC ${q.status}: ${normalizeMachineName(q.machineOrLine)}`,
+          body: `${q.product} (${q.defectReason || 'Inspection Hold'}) — ${q.inspector}.`,
+          targetTab: qcRouteTab,
+          urgent: true,
+        });
+      });
+  }
+
   // Update phone launcher badge & tab title count even before OS notifications permission
   updateAppBadgeCount(candidates.length);
 
@@ -598,6 +756,10 @@ export async function evaluateAndDispatchPushNotifications(
       targetTab: first.targetTab,
       dispatchStage: first.dispatchStage,
       dieselSubTab: first.dieselSubTab,
+      specialOrderSubTab: first.specialOrderSubTab,
+      powerGenSubTab: first.powerGenSubTab,
+      qualityTrialSubTab: first.qualityTrialSubTab,
+      tqmSubTab: first.tqmSubTab,
       openWeightCheck: first.openWeightCheck,
       urgent: true,
     });

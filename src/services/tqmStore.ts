@@ -1,4 +1,4 @@
-import { collection, doc, onSnapshot } from 'firebase/firestore';
+import { collection, onSnapshot } from 'firebase/firestore';
 import * as XLSX from '../utils/xlsxCompat';
 import {
   canAccessFirestorePath,
@@ -7,13 +7,15 @@ import {
   deepSanitizeForFirestore,
   ensureFirebaseAuth,
   getCollectionDocsServerFirst,
+  getSafeMonotonicUpd,
   isFirestorePathBlockedByRules,
   isNonRetryableFirestoreError,
   isPermissionDeniedError,
   isValidFirestoreDocId,
   markFirestorePathBlockedByRules,
   notifyCloudSyncBus,
-  setDocWithTimeout,
+  notifyFirestoreServerAlive,
+  setDocOnlineWithAutoHeal,
   subscribeCloudSyncBus,
 } from '../firebase';
 import {
@@ -198,13 +200,15 @@ export async function saveTqmCapaToFirebase(
   capa: TqmCapaRecord,
   options?: { preserveUpd?: boolean }
 ): Promise<{ ok: boolean; error?: string }> {
+  const existingCapas = readLocalCapas();
+  const prevCapa = existingCapas.find((c) => c.id === capa.id);
   const updated: TqmCapaRecord = {
     ...capa,
-    upd: options?.preserveUpd && capa.upd ? capa.upd : Date.now(),
+    upd: options?.preserveUpd && capa.upd ? capa.upd : getSafeMonotonicUpd(prevCapa?.upd),
     sy: 0,
   };
 
-  const mergedLocal = mergeCapas(readLocalCapas(), [updated]);
+  const mergedLocal = mergeCapas(existingCapas, [updated]);
   saveLocalCapas(mergedLocal);
   addPendingId(updated.id);
   notifyCloudSyncBus('tqm_capas');
@@ -215,10 +219,9 @@ export async function saveTqmCapaToFirebase(
   }
 
   try {
-    await ensureFirebaseAuth();
     const syncTs = Math.max(Date.now(), updated.upd || 0);
     const payload = deepSanitizeForFirestore({ ...updated, sy: syncTs });
-    await setDocWithTimeout(doc(db, TQM_CAPA_COLLECTION, updated.id), payload, { merge: true });
+    await setDocOnlineWithAutoHeal(TQM_CAPA_COLLECTION, updated.id, payload);
     clearFirestorePathBlockedByRules(TQM_CAPA_COLLECTION);
     removePendingId(updated.id);
     const latest = readLocalCapas().map((c) =>
@@ -336,6 +339,7 @@ export function subscribeTqmCapas(cb: (items: TqmCapaRecord[]) => void): () => v
             clearSyncedFromQueue(local, remote);
             cb(checked);
             if (!snap.metadata.fromCache) {
+              notifyFirestoreServerAlive();
               flushPendingTqmCapas().catch(() => {});
             }
           },

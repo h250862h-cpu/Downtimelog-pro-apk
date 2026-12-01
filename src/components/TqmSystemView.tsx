@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -95,9 +95,11 @@ export interface TqmSystemViewProps {
   isAdmin: boolean;
   currentUserName: string;
   currentUserEmail: string;
+  requestedSubTab?: TqmSubTab | null;
+  onSubTabHandled?: () => void;
 }
 
-type TqmSubTab = 'executive' | 'machines' | 'products' | 'loop_shifts' | 'capa' | 'reports';
+export type TqmSubTab = 'executive' | 'machines' | 'products' | 'loop_shifts' | 'capa' | 'reports';
 
 const ISHIKAWA_CATEGORIES: TqmIshikawaCategory[] = [
   'Machine',
@@ -135,11 +137,20 @@ export const TqmSystemView: React.FC<TqmSystemViewProps> = ({
   isAdmin,
   currentUserName,
   currentUserEmail,
+  requestedSubTab,
+  onSubTabHandled,
 }) => {
   const todayStr = ymd(new Date());
   const firstOfMonth = `${todayStr.slice(0, 7)}-01`;
 
   const [subTab, setSubTab] = useState<TqmSubTab>('executive');
+
+  useEffect(() => {
+    if (requestedSubTab) {
+      setSubTab(requestedSubTab);
+      onSubTabHandled?.();
+    }
+  }, [requestedSubTab, onSubTabHandled]);
   const [fromDate, setFromDate] = useState<string>(firstOfMonth);
   const [toDate, setToDate] = useState<string>(todayStr);
   const [searchQuery, setSearchQuery] = useState<string>('');

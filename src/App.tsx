@@ -37,7 +37,9 @@ import { DispatchPopupAlert, DispatchSubStage } from './components/DispatchPopup
 import { LgplastLogo } from './components/LgplastLogo';
 import { LoginGate } from './components/LoginGate';
 import { MachineStatusBoard } from './components/MachineStatusBoard';
+import { OperationsPopupAlert } from './components/OperationsPopupAlert';
 import { PWAInstallModal } from './components/PWAInstallModal';
+import type { QualityTrialSubTab } from './components/QualityTrialView';
 import {
   ActiveScheduleSlot,
   getActiveWeightOutputSlot,
@@ -48,6 +50,7 @@ import { SignedCertificateModal } from './components/SignedCertificateModal';
 import { SopPopupAlert, SopSubTab } from './components/SopPopupAlert';
 import { SpecialOrderPopupAlert } from './components/SpecialOrderPopupAlert';
 import type { SpecialOrderSubTab } from './components/SpecialOrdersView';
+import type { TqmSubTab } from './components/TqmSystemView';
 import polymerWatermarkImg from './assets/images/polymer_3d_watermark_1795109115357.jpg';
 
 const AttendanceLoggerApp = lazy(() =>
@@ -102,6 +105,7 @@ const TqmSystemView = lazy(() =>
 import {
   auth,
   completeGoogleRedirectSignIn,
+  ensureActiveStaffCloudClaim,
   ensureFirebaseAuth,
   fetchPlantUsersDirectory,
   getActiveSessionUser,
@@ -150,6 +154,10 @@ import {
   subscribeMachineryConfig,
   syncEntryToFirebase,
 } from './services/downtimeStore';
+import {
+  subscribeProductsConfig,
+  subscribeStaffConfig,
+} from './services/catalogConfigStore';
 import {
   getLocalProductionPlans,
   getLocalUploadedBackgroundDispatches,
@@ -316,6 +324,10 @@ export default function App() {
   );
   const [requestedSpecialOrderSubTab, setRequestedSpecialOrderSubTab] =
     useState<SpecialOrderSubTab | null>(null);
+  const [requestedQualityTrialSubTab, setRequestedQualityTrialSubTab] =
+    useState<QualityTrialSubTab | null>(null);
+  const [requestedTqmSubTab, setRequestedTqmSubTab] =
+    useState<TqmSubTab | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // Core Data State - Machinery Downtime, Dispatch, Special Orders, Quality Trials, Planning, Diesel, Power Cut & Generator, SOP Floor & Attendance
@@ -763,12 +775,24 @@ export default function App() {
       const isCurrentlyOnline =
         typeof navigator === 'undefined' || navigator.onLine !== false;
       if (currentUser) {
+        const isPrimaryEmail =
+          (currentUser.email || '').trim().toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase();
         const resolvedUser = localSession
           ? {
               uid: currentUser.uid,
               email: localSession.email || currentUser.email,
-              displayName: localSession.displayName || currentUser.displayName,
-              role: localSession.role,
+              displayName:
+                localSession.displayName ||
+                currentUser.displayName ||
+                (isPrimaryEmail ? 'PLANT ADMINISTRATOR' : null),
+              role: isPrimaryEmail ? 'Plant Administrator' : localSession.role,
+            }
+          : isPrimaryEmail
+          ? {
+              uid: currentUser.uid,
+              email: PRIMARY_ADMIN_EMAIL,
+              displayName: currentUser.displayName || 'PLANT ADMINISTRATOR',
+              role: 'Plant Administrator',
             }
           : currentUser;
         setUser(resolvedUser);
@@ -777,6 +801,16 @@ export default function App() {
           resolvedUser.displayName || resolvedUser.email?.split('@')[0].toUpperCase() || 'OPERATOR';
         setCurrentReporter(namePart);
         setCurrentReporterName(namePart);
+        if ((!localSession || isPrimaryEmail) && isCurrentlyOnline) {
+          ensureActiveStaffCloudClaim()
+            .then(() => fetchPlantUsersDirectory())
+            .then((users) => {
+              if (mounted && Array.isArray(users)) {
+                setPlantUsers(users);
+              }
+            })
+            .catch(() => {});
+        }
       } else if (localSession && !isCurrentlyOnline) {
         setUser(localSession);
         const namePart = localSession.displayName || localSession.email.split('@')[0].toUpperCase();
@@ -838,6 +872,8 @@ export default function App() {
     const unsubMachinery = subscribeMachineryConfig((newMachines) => {
       setMachines(newMachines);
     });
+    const unsubProducts = subscribeProductsConfig();
+    const unsubStaff = subscribeStaffConfig();
 
     const unsubDispatch = subscribeDispatchEntries((dispatches) => {
       setDispatchEntries(dispatches);
@@ -1088,6 +1124,8 @@ export default function App() {
     return () => {
       unsubEntries();
       unsubMachinery();
+      unsubProducts();
+      unsubStaff();
       unsubDispatch();
       unsubAttendance();
       unsubQcLogs();
@@ -1435,6 +1473,15 @@ export default function App() {
       if (payload.specialOrderSubTab && allowedTabsRef.current.includes('special_orders')) {
         setRequestedSpecialOrderSubTab(payload.specialOrderSubTab);
       }
+      if (payload.powerGenSubTab && allowedTabsRef.current.includes('power_gen')) {
+        setRequestedPowerGenSubTab(payload.powerGenSubTab);
+      }
+      if (payload.qualityTrialSubTab && allowedTabsRef.current.includes('quality_trials')) {
+        setRequestedQualityTrialSubTab(payload.qualityTrialSubTab);
+      }
+      if (payload.tqmSubTab && allowedTabsRef.current.includes('tqm')) {
+        setRequestedTqmSubTab(payload.tqmSubTab);
+      }
       if (payload.openWeightCheck && allowedTabsRef.current.includes('status')) {
         const now = new Date();
         const active = getActiveWeightOutputSlot(now);
@@ -1453,6 +1500,13 @@ export default function App() {
           targetTab: openTab,
           dispatchStage: (params.get('dispatchStage') as DispatchSubStage) || undefined,
           dieselSubTab: (params.get('dieselSubTab') as DieselSubTab) || undefined,
+          specialOrderSubTab:
+            (params.get('specialOrderSubTab') as SpecialOrderSubTab) || undefined,
+          powerGenSubTab:
+            (params.get('powerGenSubTab') as 'power_cuts' | 'generator') || undefined,
+          qualityTrialSubTab:
+            (params.get('qualityTrialSubTab') as QualityTrialSubTab) || undefined,
+          tqmSubTab: (params.get('tqmSubTab') as TqmSubTab) || undefined,
           openWeightCheck: params.get('weightCheck') === '1',
         });
         window.history.replaceState({}, '', window.location.pathname);
@@ -1514,6 +1568,13 @@ export default function App() {
       sopScrapPipeline,
       sopMixingReports,
       dieselRequests,
+      dieselGrns,
+      powerCutLogs,
+      scrapSalesInvoices,
+      qualityTrials,
+      tqmCapas,
+      qcLogs,
+      sopQcChecks,
       specialOrderProductions,
       specialOrderWhDispatches,
       entries,
@@ -1530,6 +1591,13 @@ export default function App() {
     sopScrapPipeline,
     sopMixingReports,
     dieselRequests,
+    dieselGrns,
+    powerCutLogs,
+    scrapSalesInvoices,
+    qualityTrials,
+    tqmCapas,
+    qcLogs,
+    sopQcChecks,
     specialOrderProductions,
     specialOrderWhDispatches,
     entries,
@@ -2018,6 +2086,12 @@ export default function App() {
       label: 'Quality Trial Reports',
       subtitle: 'ISO · QMS · ASTM · SAZ PDF',
       icon: <FlaskConical className="h-4 w-4" />,
+      badge:
+        isAdmin || effectivePermissions.dispatchHODConfirm
+          ? qualityTrials.filter(
+              (t) => !t.hodSignature && !t.trialApprovals?.productionHod?.signature
+            ).length
+          : 0,
     },
     {
       id: 'tqm',
@@ -2048,6 +2122,10 @@ export default function App() {
       label: 'Scrap Sales & Invoice',
       subtitle: 'Colour · White · Empty Bags PDF',
       icon: <FileSpreadsheet className="h-4 w-4" />,
+      badge:
+        isAdmin || effectivePermissions.dispatchHODConfirm
+          ? scrapSalesInvoices.filter((s) => s.status === 'ISSUED').length
+          : 0,
     },
     {
       id: 'sop_mixing',
@@ -2190,6 +2268,24 @@ export default function App() {
                 <span>{actionableDispatchCount}</span>
               </button>
             )}
+
+            {(isAdmin || effectivePermissions.powerGenAccess) &&
+              powerCutLogs.some((p) => p.status === 'ONGOING' || !p.timeBack) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRequestedPowerGenSubTab('power_cuts');
+                    setActiveDowntimeTab('power_gen');
+                  }}
+                  className="flex items-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-900 hover:bg-rose-100 transition tabular-nums"
+                >
+                  <Zap className="h-3.5 w-3.5 text-rose-600" />
+                  <span className="hidden md:inline">Power Outage:</span>
+                  <span>
+                    {powerCutLogs.filter((p) => p.status === 'ONGOING' || !p.timeBack).length}
+                  </span>
+                </button>
+              )}
 
             {/* Phone OS Push Notification Controls */}
             {pushPermission !== 'unsupported' && pushPermission !== 'denied' && (
@@ -2760,6 +2856,8 @@ export default function App() {
                     isAdmin={isAdmin}
                     currentUserName={user.displayName || currentReporter}
                     currentUserEmail={user.email || ''}
+                    requestedSubTab={requestedQualityTrialSubTab}
+                    onSubTabHandled={() => setRequestedQualityTrialSubTab(null)}
                   />
                 )}
 
@@ -2791,6 +2889,8 @@ export default function App() {
                     isAdmin={isAdmin}
                     currentUserName={user.displayName || currentReporter}
                     currentUserEmail={user.email || ''}
+                    requestedSubTab={requestedTqmSubTab}
+                    onSubTabHandled={() => setRequestedTqmSubTab(null)}
                   />
                 )}
 
@@ -2942,6 +3042,44 @@ export default function App() {
             onNavigateToSpecialOrders={(subTab) => {
               setActiveDowntimeTab('special_orders');
               setRequestedSpecialOrderSubTab(subTab);
+            }}
+          />
+        )}
+
+        {!isSuspendedAccount && (
+          <OperationsPopupAlert
+            powerCutLogs={powerCutLogs}
+            scrapSalesInvoices={scrapSalesInvoices}
+            qualityTrials={qualityTrials}
+            tqmCapas={tqmCapas}
+            dieselGrns={dieselGrns}
+            qcLogs={qcLogs}
+            sopQcChecks={sopQcChecks}
+            permissions={effectivePermissions}
+            isAdmin={isAdmin}
+            dismissedKeys={dismissedPopupKeys}
+            onDismissKey={snoozePopupKey}
+            onNavigateToPowerGen={(subTab) => {
+              setActiveDowntimeTab('power_gen');
+              setRequestedPowerGenSubTab(subTab);
+            }}
+            onNavigateToScrapSales={() => {
+              setActiveDowntimeTab('scrap_sales');
+            }}
+            onNavigateToQualityTrials={(subTab) => {
+              setActiveDowntimeTab('quality_trials');
+              setRequestedQualityTrialSubTab(subTab);
+            }}
+            onNavigateToTqm={(subTab) => {
+              setActiveDowntimeTab('tqm');
+              setRequestedTqmSubTab(subTab);
+            }}
+            onNavigateToDiesel={(subTab) => {
+              setActiveDowntimeTab('diesel');
+              setRequestedDieselSubTab(subTab);
+            }}
+            onNavigateToSopQc={() => {
+              setActiveDowntimeTab('sop_qc');
             }}
           />
         )}

@@ -1,6 +1,5 @@
 import {
   collection,
-  doc,
   onSnapshot,
 } from 'firebase/firestore';
 import { jsPDF } from 'jspdf';
@@ -13,13 +12,15 @@ import {
   deepSanitizeForFirestore,
   ensureFirebaseAuth,
   getCollectionDocsServerFirst,
+  getSafeMonotonicUpd,
   isFirestorePathBlockedByRules,
   isNonRetryableFirestoreError,
   isPermissionDeniedError,
   isValidFirestoreDocId,
   markFirestorePathBlockedByRules,
   notifyCloudSyncBus,
-  setDocWithTimeout,
+  notifyFirestoreServerAlive,
+  setDocOnlineWithAutoHeal,
   subscribeCloudSyncBus,
 } from '../firebase';
 import {
@@ -309,8 +310,7 @@ async function commitDocWithUiTimeout(
     return { ok: false, error: err.message };
   }
   try {
-    await ensureFirebaseAuth();
-    await setDocWithTimeout(doc(db, colName, docId), payload, { merge: true }, FIRESTORE_WRITE_TIMEOUT_MS);
+    await setDocOnlineWithAutoHeal(colName, docId, payload, FIRESTORE_WRITE_TIMEOUT_MS);
     clearFirestorePathBlockedByRules(colName);
     onCommitSuccess();
     return { ok: true };
@@ -331,12 +331,13 @@ export async function saveSpecialOrderToFirebase(
   order: SpecialOrder,
   options?: { preserveUpd?: boolean }
 ): Promise<{ ok: boolean; error?: string }> {
+  const current = getLocalSpecialOrders();
+  const prev = current.find((x) => x.id === order.id);
   const updated: SpecialOrder = {
     ...order,
     machine: normalizeMachineName(order.machine || 'Gumboot Machine'),
-    upd: options?.preserveUpd && order.upd ? order.upd : Date.now(),
+    upd: options?.preserveUpd && order.upd ? order.upd : getSafeMonotonicUpd(prev?.upd),
   };
-  const current = getLocalSpecialOrders();
   const next = mergeById(current, [updated]);
   saveLocalList(ORDERS_STORAGE_KEY, next);
   addPendingId(ORDERS_PENDING_KEY, updated.id);
@@ -377,15 +378,16 @@ export async function saveSpecialOrderProductionToFirebase(
   entry: SpecialOrderFactoryProduction,
   options?: { preserveUpd?: boolean }
 ): Promise<{ ok: boolean; error?: string }> {
+  const current = readRawSpecialOrderProductions();
+  const prev = current.find((x) => x.id === entry.id);
   const updated: SpecialOrderFactoryProduction = {
     ...entry,
     machine: normalizeMachineName(entry.machine),
-    upd: options?.preserveUpd && entry.upd ? entry.upd : Date.now(),
+    upd: options?.preserveUpd && entry.upd ? entry.upd : getSafeMonotonicUpd(prev?.upd),
   };
   if (updated.deleted) {
     markIdsDeletedLocally([updated.id]);
   }
-  const current = readRawSpecialOrderProductions();
   const next = mergeById(current, [updated], true, true);
   saveLocalList(PROD_STORAGE_KEY, next);
   addPendingId(PROD_PENDING_KEY, updated.id);
@@ -426,15 +428,16 @@ export async function saveSpecialOrderWhDispatchToFirebase(
   entry: SpecialOrderWhDispatch,
   options?: { preserveUpd?: boolean }
 ): Promise<{ ok: boolean; error?: string }> {
+  const current = readRawSpecialOrderWhDispatches();
+  const prev = current.find((x) => x.id === entry.id);
   const updated: SpecialOrderWhDispatch = {
     ...entry,
     machine: normalizeMachineName(entry.machine),
-    upd: options?.preserveUpd && entry.upd ? entry.upd : Date.now(),
+    upd: options?.preserveUpd && entry.upd ? entry.upd : getSafeMonotonicUpd(prev?.upd),
   };
   if (updated.deleted) {
     markIdsDeletedLocally([updated.id]);
   }
-  const current = readRawSpecialOrderWhDispatches();
   const next = mergeById(current, [updated], true, true);
   saveLocalList(WH_DISPATCH_STORAGE_KEY, next);
   addPendingId(WH_DISPATCH_PENDING_KEY, updated.id);
@@ -691,6 +694,8 @@ export function subscribeSpecialOrders(onUpdate: (rows: SpecialOrder[]) => void)
           clearSyncedIdsFromQueue(ORDERS_PENDING_KEY, local, remote);
           onUpdate(merged);
           if (!snap.metadata.fromCache) {
+            clearFirestorePathBlockedByRules(ORDERS_COL);
+            notifyFirestoreServerAlive();
             flushPendingSpecialOrderData().catch(() => {});
           }
         },
@@ -803,6 +808,8 @@ export function subscribeSpecialOrderProductions(
           clearSyncedIdsFromQueue(PROD_PENDING_KEY, local, remote);
           onUpdate(filterActiveRecords(merged));
           if (!snap.metadata.fromCache) {
+            clearFirestorePathBlockedByRules(PROD_COL);
+            notifyFirestoreServerAlive();
             flushPendingSpecialOrderData().catch(() => {});
           }
         },
@@ -915,6 +922,8 @@ export function subscribeSpecialOrderWhDispatches(
           clearSyncedIdsFromQueue(WH_DISPATCH_PENDING_KEY, local, remote);
           onUpdate(filterActiveRecords(merged));
           if (!snap.metadata.fromCache) {
+            clearFirestorePathBlockedByRules(WH_DISPATCH_COL);
+            notifyFirestoreServerAlive();
             flushPendingSpecialOrderData().catch(() => {});
           }
         },

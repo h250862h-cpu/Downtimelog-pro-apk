@@ -2,7 +2,6 @@ import {
   collection,
   doc,
   onSnapshot,
-  setDoc,
 } from 'firebase/firestore';
 import {
   auth,
@@ -14,11 +13,13 @@ import {
   getActiveSessionUser,
   getCollectionDocsServerFirst,
   getDocServerFirst,
+  getSafeMonotonicUpd,
   isPermissionDeniedError,
   markFirestorePathBlockedByRules,
   notifyCloudSyncBus,
   notifyFirestoreServerAlive,
   reconnectFirestoreNetwork,
+  setDocOnlineWithAutoHeal,
   setDocWithTimeout,
   subscribeCloudSyncBus,
 } from '../firebase';
@@ -28,6 +29,7 @@ import {
   DowntimeEntry,
   normalizeMachineName,
 } from '../types';
+import { getActiveReporters } from './catalogConfigStore';
 import { dtl, ymd } from './downtimeCalc';
 
 const LOG_KEY = 'dtlog';
@@ -380,15 +382,17 @@ export function subscribeMachineryConfig(onUpdate: (machines: string[]) => void)
 
 // User / Device identity
 export function getCurrentReporterName(): string {
+  const reporters = getActiveReporters();
+  const fallback = reporters[0] || DEFAULT_REPORTERS[0];
   try {
     return (
       localStorage.getItem(USER_KEY) ||
       auth.currentUser?.displayName ||
       auth.currentUser?.email?.split('@')[0].toUpperCase() ||
-      DEFAULT_REPORTERS[0]
+      fallback
     );
   } catch {
-    return DEFAULT_REPORTERS[0];
+    return fallback;
   }
 }
 
@@ -689,10 +693,9 @@ export async function flushPendingSyncQueue(): Promise<number> {
   let updatedLocalMetadata = false;
   for (const entry of Array.from(toSyncMap.values())) {
     try {
-      const docRef = doc(db, 'downtime_entries', entry.id);
       const syncTs = Math.max(Date.now(), entry.upd || 0);
       const payload = sanitizeForFirestore({ ...entry, sy: syncTs });
-      await setDocWithTimeout(docRef, payload, { merge: true });
+      await setDocOnlineWithAutoHeal('downtime_entries', entry.id, payload);
       clearFirestorePathBlockedByRules('downtime_entries');
       entry.sy = syncTs;
       updatedLocalMetadata = true;
@@ -979,20 +982,17 @@ export async function syncEntryToFirebase(
   entry: DowntimeEntry
 ): Promise<{ ok: boolean; error?: string }> {
   entry.m = normalizeMachineName(entry.m);
-  const now = Date.now();
+  const now = getSafeMonotonicUpd(entry.upd);
   entry.upd = now;
   entry.sy = 0;
   addToPendingSyncQueue(entry.id);
   notifyCloudSyncBus('downtime');
 
   try {
-    await ensureFirebaseAuth().catch(() => false);
-
-    const docRef = doc(db, 'downtime_entries', entry.id);
     const syncTs = Math.max(Date.now(), entry.upd);
     const payload = sanitizeForFirestore({ ...entry, sy: syncTs });
 
-    await setDocWithTimeout(docRef, payload, { merge: true });
+    await setDocOnlineWithAutoHeal('downtime_entries', entry.id, payload);
 
     entry.sy = syncTs;
     lastSyncError = null;
@@ -1021,10 +1021,9 @@ export async function syncAllLocalToFirebase(entries: DowntimeEntry[]): Promise<
   for (const entry of entries) {
     if (entry.id.startsWith('SEED-')) continue;
     try {
-      const docRef = doc(db, 'downtime_entries', entry.id);
       const syncTs = Math.max(Date.now(), entry.upd || 0);
       const payload = sanitizeForFirestore({ ...entry, sy: syncTs });
-      await setDocWithTimeout(docRef, payload, { merge: true });
+      await setDocOnlineWithAutoHeal('downtime_entries', entry.id, payload);
       entry.sy = syncTs;
       removeFromPendingSyncQueue(entry.id);
       count++;
