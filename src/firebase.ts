@@ -324,13 +324,14 @@ export async function setDocWithTimeout(
   docRef: DocumentReference<DocumentData>,
   data: Record<string, any>,
   options: { merge?: boolean } = { merge: true },
-  timeoutMs: number = 20000
+  timeoutMs: number = 25000
 ): Promise<void> {
   await withTimeout(
     setDoc(docRef, data, options),
     timeoutMs,
-    'Saved locally — queued for cloud sync'
+    'Cloud server did not confirm write within 25s — queued for automatic retry'
   );
+  notifyFirestoreServerAlive();
 }
 
 let lastServerAliveEmitAt = 0;
@@ -693,6 +694,60 @@ async function tryClaimPlantUserInviteDoc(
   } catch {
     return null;
   }
+}
+
+let inFlightStaffClaim: Promise<boolean> | null = null;
+
+/**
+ * Self-heals an authenticated user's Firestore `plant_users/{uid}` clearance document
+ * if it was missing due to an offline login or slow network during sign-in.
+ */
+export async function ensureActiveStaffCloudClaim(): Promise<boolean> {
+  if (inFlightStaffClaim) return inFlightStaffClaim;
+  inFlightStaffClaim = (async () => {
+    try {
+      const authed = await ensureFirebaseAuth().catch(() => false);
+      const current = auth.currentUser;
+      if (!authed || !current) return false;
+      const normEmail = (current.email || '').trim().toLowerCase();
+      if (!normEmail) return false;
+
+      if (normEmail === PRIMARY_ADMIN_EMAIL.toLowerCase()) {
+        if (current.emailVerified) {
+          await ensurePrimaryAdminPlantUserDoc(current.uid, normEmail, true, current.displayName);
+          resetFirestorePathAccessCache();
+          return true;
+        }
+        return false;
+      }
+
+      const ownSnap = await getDocFromServer(doc(db, 'plant_users', current.uid)).catch(() => null);
+      if (ownSnap && ownSnap.exists()) {
+        resetFirestorePathAccessCache();
+        return true;
+      }
+
+      const isPasswordLogin = Boolean(
+        current.providerData?.some((p) => p.providerId === 'password')
+      );
+      const claimed = await tryClaimPlantUserInviteDoc(
+        current.uid,
+        normEmail,
+        Boolean(current.emailVerified),
+        isPasswordLogin ? 'password' : 'google'
+      );
+      if (claimed) {
+        resetFirestorePathAccessCache();
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    } finally {
+      inFlightStaffClaim = null;
+    }
+  })();
+  return inFlightStaffClaim;
 }
 
 export async function refreshPrimaryAdminVerificationStatus(): Promise<{

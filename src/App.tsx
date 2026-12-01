@@ -443,6 +443,18 @@ export default function App() {
       swatchClass: 'bg-slate-50 border-slate-300',
       bgClass: 'bg-[#F8FAFC] text-slate-900',
       isDarkCanvas: false,
+      headerBg: 'bg-[#E8EEF6]/95 border-[#C4D4E6] text-slate-900',
+      headerTitleText: 'text-[#0F1E36]',
+      headerSubtleText: 'text-slate-600',
+      headerDivider: 'border-[#B4C6DC]',
+      headerBtnClass: 'border-[#B4C6DC] bg-[#DCE6F3] hover:bg-[#D0DDEE] text-slate-800',
+      headerLogoutBtnClass: 'text-slate-700 hover:bg-[#D3DFEE] hover:text-rose-700',
+      displayBarClass: 'border-[#BDD0E4] bg-[#E8EEF6]/95 text-slate-800',
+      displayLabelText: 'text-slate-700',
+      selectClass: 'border-[#B4C6DC] bg-[#F4F7FB] text-slate-900 focus:border-[#0F1E36] focus:ring-[#0F1E36]',
+      mobileNavIdleClass: 'border-[#B4C6DC] bg-[#E8EEF6] text-slate-800 hover:bg-[#DCE6F3]',
+      bannerClass: 'border-[#BDD0E4] bg-[#E8EEF6]/95 text-slate-900',
+      bannerSubText: 'text-slate-700',
       sidebarBg: 'bg-[#E2EAF4] border-[#BDD0E4] text-slate-900',
       sidebarCard: 'border-[#B4C6DC] bg-[#D3DFEE]',
       sidebarGroupText: 'text-slate-700',
@@ -459,6 +471,18 @@ export default function App() {
       swatchClass: 'bg-[#FAF6EE] border-amber-200',
       bgClass: 'bg-[#FAF6EE] text-slate-900',
       isDarkCanvas: false,
+      headerBg: 'bg-[#EFE5D2]/95 border-[#D2C19E] text-stone-900',
+      headerTitleText: 'text-[#1C160C]',
+      headerSubtleText: 'text-stone-700',
+      headerDivider: 'border-[#C2AE85]',
+      headerBtnClass: 'border-[#C2AE85] bg-[#E6DAC0] hover:bg-[#DDD0B2] text-stone-900',
+      headerLogoutBtnClass: 'text-stone-700 hover:bg-[#DFD0B2] hover:text-rose-700',
+      displayBarClass: 'border-[#CBB994] bg-[#EFE5D2]/95 text-stone-900',
+      displayLabelText: 'text-stone-700',
+      selectClass: 'border-[#C2AE85] bg-[#F7F1E4] text-stone-900 focus:border-[#0F1E36] focus:ring-[#0F1E36]',
+      mobileNavIdleClass: 'border-[#C2AE85] bg-[#EFE5D2] text-stone-900 hover:bg-[#E6DAC0]',
+      bannerClass: 'border-[#CBB994] bg-[#EFE5D2]/95 text-stone-900',
+      bannerSubText: 'text-stone-700',
       sidebarBg: 'bg-[#EBE0C9] border-[#CBB994] text-slate-900',
       sidebarCard: 'border-[#C2AE85] bg-[#DFD0B2]',
       sidebarGroupText: 'text-slate-800',
@@ -475,6 +499,18 @@ export default function App() {
       swatchClass: 'bg-slate-200 border-slate-300',
       bgClass: 'bg-[#E2E8F0] text-slate-900',
       isDarkCanvas: false,
+      headerBg: 'bg-[#D2DCE9]/95 border-[#ACBBD0] text-slate-900',
+      headerTitleText: 'text-[#0F1E36]',
+      headerSubtleText: 'text-slate-700',
+      headerDivider: 'border-[#9BB0C7]',
+      headerBtnClass: 'border-[#9BB0C7] bg-[#C5D2E2] hover:bg-[#B8C7DA] text-slate-900',
+      headerLogoutBtnClass: 'text-slate-700 hover:bg-[#BCC9DA] hover:text-rose-700',
+      displayBarClass: 'border-[#A6B7CC] bg-[#D2DCE9]/95 text-slate-900',
+      displayLabelText: 'text-slate-700',
+      selectClass: 'border-[#9BB0C7] bg-[#E8EEF5] text-slate-900 focus:border-[#0F1E36] focus:ring-[#0F1E36]',
+      mobileNavIdleClass: 'border-[#9BB0C7] bg-[#D2DCE9] text-slate-900 hover:bg-[#C5D2E2]',
+      bannerClass: 'border-[#A6B7CC] bg-[#D2DCE9]/95 text-slate-900',
+      bannerSubText: 'text-slate-700',
       sidebarBg: 'bg-[#CAD5E3] border-[#A6B7CC] text-slate-900',
       sidebarCard: 'border-[#9BB0C7] bg-[#BCC9DA]',
       sidebarGroupText: 'text-slate-700',
@@ -491,6 +527,18 @@ export default function App() {
       swatchClass: 'bg-[#D8E1EC] border-slate-400',
       bgClass: 'bg-[#D8E1EC] text-slate-900',
       isDarkCanvas: false,
+      headerBg: 'bg-[#C6D3E4]/95 border-[#A0B4CE] text-slate-900',
+      headerTitleText: 'text-[#0F1E36]',
+      headerSubtleText: 'text-slate-700',
+      headerDivider: 'border-[#8FA5C2]',
+      headerBtnClass: 'border-[#8FA5C2] bg-[#B9C8DC] hover:bg-[#ACC0D7] text-slate-900',
+      headerLogoutBtnClass: 'text-slate-800 hover:bg-[#B1C1D7] hover:text-rose-700',
+      displayBarClass: 'border-[#9BB0CA] bg-[#C6D3E4]/95 text-slate-900',
+      displayLabelText: 'text-slate-800',
+      selectClass: 'border-[#8FA5C2] bg-[#DCE4F0] text-slate-900 focus:border-[#0F1E36] focus:ring-[#0F1E36]',
+      mobileNavIdleClass: 'border-[#8FA5C2] bg-[#C6D3E4] text-slate-900 hover:bg-[#B9C8DC]',
+      bannerClass: 'border-[#9BB0CA] bg-[#C6D3E4]/95 text-slate-900',
+      bannerSubText: 'text-slate-800',
       sidebarBg: 'bg-[#C0CDE0] border-[#9BB0CA] text-slate-900',
       sidebarCard: 'border-[#8FA5C2] bg-[#B1C1D7]',
       sidebarGroupText: 'text-slate-800',
@@ -507,6 +555,18 @@ export default function App() {
       swatchClass: 'bg-[#CBD5E1] border-slate-400',
       bgClass: 'bg-[#CBD5E1] text-slate-900',
       isDarkCanvas: false,
+      headerBg: 'bg-[#BAC7D8]/95 border-[#93A6BD] text-slate-900',
+      headerTitleText: 'text-[#0F1E36]',
+      headerSubtleText: 'text-slate-800',
+      headerDivider: 'border-[#8297B0]',
+      headerBtnClass: 'border-[#8297B0] bg-[#ACBBD0] hover:bg-[#9FB0C7] text-slate-900',
+      headerLogoutBtnClass: 'text-slate-800 hover:bg-[#A3B3C7] hover:text-rose-700',
+      displayBarClass: 'border-[#8EA1B8] bg-[#BAC7D8]/95 text-slate-900',
+      displayLabelText: 'text-slate-800',
+      selectClass: 'border-[#8297B0] bg-[#D1DBE7] text-slate-900 focus:border-[#0F1E36] focus:ring-[#0F1E36]',
+      mobileNavIdleClass: 'border-[#8297B0] bg-[#BAC7D8] text-slate-900 hover:bg-[#ACBBD0]',
+      bannerClass: 'border-[#8EA1B8] bg-[#BAC7D8]/95 text-slate-900',
+      bannerSubText: 'text-slate-800',
       sidebarBg: 'bg-[#B2C0D2] border-[#8EA1B8] text-slate-900',
       sidebarCard: 'border-[#8297B0] bg-[#A3B3C7]',
       sidebarGroupText: 'text-slate-800',
@@ -523,6 +583,18 @@ export default function App() {
       swatchClass: 'bg-[#F5F1E8] border-stone-300',
       bgClass: 'bg-[#F5F1E8] text-slate-900',
       isDarkCanvas: false,
+      headerBg: 'bg-[#E8E1D3]/95 border-[#C7BCA6] text-stone-900',
+      headerTitleText: 'text-[#1C160C]',
+      headerSubtleText: 'text-stone-700',
+      headerDivider: 'border-[#B6A98F]',
+      headerBtnClass: 'border-[#B6A98F] bg-[#DED5C4] hover:bg-[#D3C9B5] text-stone-900',
+      headerLogoutBtnClass: 'text-stone-700 hover:bg-[#D6CCB8] hover:text-rose-700',
+      displayBarClass: 'border-[#C1B69F] bg-[#E8E1D3]/95 text-stone-900',
+      displayLabelText: 'text-stone-700',
+      selectClass: 'border-[#B6A98F] bg-[#F2ECE0] text-stone-900 focus:border-[#0F1E36] focus:ring-[#0F1E36]',
+      mobileNavIdleClass: 'border-[#B6A98F] bg-[#E8E1D3] text-stone-900 hover:bg-[#DED5C4]',
+      bannerClass: 'border-[#C1B69F] bg-[#E8E1D3]/95 text-stone-900',
+      bannerSubText: 'text-stone-700',
       sidebarBg: 'bg-[#E2DACA] border-[#C1B69F] text-slate-900',
       sidebarCard: 'border-[#B6A98F] bg-[#D6CCB8]',
       sidebarGroupText: 'text-slate-800',
@@ -539,6 +611,18 @@ export default function App() {
       swatchClass: 'bg-[#0F1E36] border-slate-600',
       bgClass: 'bg-[#0F172A] text-slate-100',
       isDarkCanvas: true,
+      headerBg: 'bg-[#0A1426]/95 border-[#1E3A5F] text-slate-100',
+      headerTitleText: 'text-white',
+      headerSubtleText: 'text-slate-300',
+      headerDivider: 'border-[#1E3A5F]',
+      headerBtnClass: 'border-[#264673] bg-[#122442] hover:bg-[#193054] text-slate-100',
+      headerLogoutBtnClass: 'text-slate-300 hover:bg-[#162947] hover:text-rose-400',
+      displayBarClass: 'border-[#1E3A5F] bg-[#0A1426]/95 text-slate-100',
+      displayLabelText: 'text-slate-300',
+      selectClass: 'border-[#264673] bg-[#060D1B] text-slate-100 focus:border-sky-400 focus:ring-sky-400',
+      mobileNavIdleClass: 'border-[#1E3A5F] bg-[#0A1426] text-slate-200 hover:bg-[#122442]',
+      bannerClass: 'border-[#1E3A5F] bg-[#0A1426]/95 text-slate-100',
+      bannerSubText: 'text-slate-300',
       sidebarBg: 'bg-[#0A1426] border-[#1E3A5F] text-slate-100',
       sidebarCard: 'border-[#1E3A5F] bg-[#122442]',
       sidebarGroupText: 'text-slate-400',
@@ -555,6 +639,18 @@ export default function App() {
       swatchClass: 'bg-zinc-900 border-zinc-600',
       bgClass: 'bg-[#18181B] text-slate-100',
       isDarkCanvas: true,
+      headerBg: 'bg-[#111114]/95 border-zinc-800 text-slate-100',
+      headerTitleText: 'text-white',
+      headerSubtleText: 'text-zinc-300',
+      headerDivider: 'border-zinc-700',
+      headerBtnClass: 'border-zinc-700 bg-[#1A1A20] hover:bg-zinc-800 text-zinc-100',
+      headerLogoutBtnClass: 'text-zinc-300 hover:bg-zinc-800 hover:text-rose-400',
+      displayBarClass: 'border-zinc-800 bg-[#111114]/95 text-zinc-100',
+      displayLabelText: 'text-zinc-300',
+      selectClass: 'border-zinc-700 bg-[#09090C] text-zinc-100 focus:border-sky-400 focus:ring-sky-400',
+      mobileNavIdleClass: 'border-zinc-800 bg-[#111114] text-zinc-200 hover:bg-[#1A1A20]',
+      bannerClass: 'border-zinc-800 bg-[#111114]/95 text-zinc-100',
+      bannerSubText: 'text-zinc-300',
       sidebarBg: 'bg-[#111114] border-zinc-800 text-slate-100',
       sidebarCard: 'border-zinc-700 bg-[#1A1A20]',
       sidebarGroupText: 'text-zinc-400',
@@ -814,7 +910,7 @@ export default function App() {
       const pendingTotal = getUnifiedPendingQueueBreakdown().totalPending;
       setPendingSyncCount(pendingTotal);
       tickCount++;
-      if (pendingTotal > 0 && tickCount % 4 === 0 && typeof navigator !== 'undefined' && navigator.onLine !== false) {
+      if (pendingTotal > 0 && tickCount % 2 === 0 && typeof navigator !== 'undefined' && navigator.onLine !== false) {
         void runLightweightHeartbeat();
       }
       const err = getLastSyncError();
@@ -823,12 +919,17 @@ export default function App() {
       }
     }, 4000);
 
-    // Only trigger React state setters when collection length or top-item signature changed
+    // Trigger React state updates whenever collection size, top/bottom item, or any row's upd/status timestamp changes
     const listSig = <T extends Record<string, any>>(arr: T[] | undefined): string => {
       if (!arr || arr.length === 0) return '0';
+      let maxUpd = 0;
+      for (let i = 0; i < arr.length; i++) {
+        const u = Number(arr[i]?.upd || arr[i]?.createdAt || 0);
+        if (u > maxUpd) maxUpd = u;
+      }
       const first = arr[0];
       const last = arr[arr.length - 1];
-      return `${arr.length}:${first?.id || first?.uid || ''}:${first?.upd || first?.sy || first?.createdAt || first?.status || ''}:${last?.id || last?.uid || ''}:${last?.upd || last?.status || ''}`;
+      return `${arr.length}:${maxUpd}:${first?.id || first?.uid || ''}:${first?.upd || first?.sy || first?.createdAt || first?.status || ''}:${last?.id || last?.uid || ''}:${last?.upd || last?.status || ''}`;
     };
 
     const setListIfChanged = <T extends Record<string, any>>(
@@ -2019,46 +2120,50 @@ export default function App() {
   ];
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex flex-col font-sans">
-      {/* Formal Corporate Header */}
-      <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur-md">
+    <div className={`min-h-screen flex flex-col font-sans transition-colors duration-300 ${activeDisplayTheme.bgClass}`}>
+      {/* Formal Corporate Header (Coordinated with Active Display Theme) */}
+      <header className={`sticky top-0 z-40 border-b backdrop-blur-md transition-colors duration-200 ${activeDisplayTheme.headerBg}`}>
         <div className="flex items-center justify-between px-3 py-2 sm:px-5">
           <div className="flex items-center gap-2.5">
             {/* Mobile Left Drawer Toggle */}
             <button
               type="button"
               onClick={() => setMobileMenuOpen((v) => !v)}
-              className="md:hidden rounded-lg border border-slate-300 bg-white p-2 text-slate-700 hover:bg-slate-100"
+              className={`md:hidden rounded-lg border p-2 transition ${activeDisplayTheme.headerBtnClass}`}
               aria-label="Toggle navigation menu"
             >
               {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
             </button>
 
-            <LgplastLogo size="md" variant="light" showSubtitle={false} />
+            <LgplastLogo
+              size="md"
+              variant={activeDisplayTheme.isDarkCanvas ? 'dark' : 'light'}
+              showSubtitle={false}
+            />
 
-            <div className="border-l border-slate-200 pl-2.5">
+            <div className={`border-l pl-2.5 ${activeDisplayTheme.headerDivider}`}>
               <div className="flex items-center gap-2">
-                <span className="text-sm sm:text-base font-bold tracking-tight text-[#0F1E36]">
+                <span className={`text-sm sm:text-base font-bold tracking-tight ${activeDisplayTheme.headerTitleText}`}>
                   LG PLAST
                 </span>
-                <span className="hidden sm:inline text-xs font-medium text-slate-500">
+                <span className={`hidden sm:inline text-xs font-medium ${activeDisplayTheme.headerSubtleText}`}>
                   Plant Operations
                 </span>
               </div>
-              <div className="flex items-center gap-2 text-[11px] text-slate-500 tabular-nums">
+              <div className={`flex items-center gap-2 text-[11px] tabular-nums ${activeDisplayTheme.headerSubtleText}`}>
                 <span className="flex items-center gap-1.5 font-medium">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 animate-pulse" />
-                  <span className="text-slate-600">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                  <span>
                     {`Always Online · ${lastLiveHeartbeat}`}
                   </span>
                 </span>
 
                 {pendingSyncCount > 0 ? (
-                  <span className="text-[10px] font-medium text-sky-700">
+                  <span className={`text-[10px] font-medium ${activeDisplayTheme.isDarkCanvas ? 'text-sky-400' : 'text-sky-700'}`}>
                     · Auto-Syncing ({pendingSyncCount})
                   </span>
                 ) : (
-                  <span className="hidden sm:inline text-[10px] font-medium text-emerald-700">
+                  <span className={`hidden sm:inline text-[10px] font-medium ${activeDisplayTheme.isDarkCanvas ? 'text-emerald-400' : 'text-emerald-700'}`}>
                     · Live Stream
                   </span>
                 )}
@@ -2094,10 +2199,10 @@ export default function App() {
                     <button
                       type="button"
                       onClick={handleTestPhonePush}
-                      className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition"
+                      className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${activeDisplayTheme.headerBtnClass}`}
                       title="Device push notifications active — click to send test alert"
                     >
-                      <BellRing className="h-3.5 w-3.5 text-emerald-700" />
+                      <BellRing className={`h-3.5 w-3.5 ${activeDisplayTheme.isDarkCanvas ? 'text-emerald-400' : 'text-emerald-700'}`} />
                       <span className="hidden md:inline">
                         {pushTestStatus || 'Push Active'}
                       </span>
@@ -2105,13 +2210,13 @@ export default function App() {
                     <button
                       type="button"
                       onClick={handleTogglePushSound}
-                      className="rounded-lg border border-slate-200 bg-white hover:bg-slate-50 p-1.5 text-slate-600 transition"
+                      className={`rounded-lg border p-1.5 transition ${activeDisplayTheme.headerBtnClass}`}
                       title={pushSoundOn ? 'Mute alert tone' : 'Unmute alert tone'}
                     >
                       {pushSoundOn ? (
-                        <Volume2 className="h-3.5 w-3.5 text-[#0F1E36]" />
+                        <Volume2 className={`h-3.5 w-3.5 ${activeDisplayTheme.isDarkCanvas ? 'text-sky-300' : 'text-[#0F1E36]'}`} />
                       ) : (
-                        <VolumeX className="h-3.5 w-3.5 text-slate-400" />
+                        <VolumeX className={`h-3.5 w-3.5 ${activeDisplayTheme.isDarkCanvas ? 'text-slate-400' : 'text-slate-500'}`} />
                       )}
                     </button>
                   </>
@@ -2119,7 +2224,11 @@ export default function App() {
                   <button
                     type="button"
                     onClick={handleEnablePhonePush}
-                    className="flex items-center gap-1 rounded-lg border border-[#0F1E36] bg-[#0F1E36] text-white hover:bg-[#193054] px-2.5 py-1.5 text-xs font-semibold transition"
+                    className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition border ${
+                      activeDisplayTheme.isDarkCanvas
+                        ? 'border-sky-400/35 bg-[#193054] text-white hover:bg-[#224172]'
+                        : 'border-[#0F1E36] bg-[#0F1E36] text-white hover:bg-[#193054]'
+                    }`}
                     title="Enable live device push notifications"
                   >
                     <BellRing className="h-3.5 w-3.5" />
@@ -2133,17 +2242,21 @@ export default function App() {
 
             <button
               onClick={handleCopyDirectLink}
-              className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition"
+              className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${activeDisplayTheme.headerBtnClass}`}
               title="Copy Application Link"
             >
-              <Share2 className="h-3.5 w-3.5 text-[#0F1E36]" />
+              <Share2 className={`h-3.5 w-3.5 ${activeDisplayTheme.isDarkCanvas ? 'text-sky-300' : 'text-[#0F1E36]'}`} />
               <span className="hidden lg:inline">{copiedLink ? 'Link Copied' : 'Share'}</span>
             </button>
 
             {isInstallable && !isInstalled ? (
               <button
                 onClick={() => install()}
-                className="flex items-center gap-1 rounded-lg bg-[#0F1E36] hover:bg-[#193054] px-2.5 py-1.5 text-xs font-semibold text-white transition shadow-2xs"
+                className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white transition shadow-2xs border ${
+                  activeDisplayTheme.isDarkCanvas
+                    ? 'border-sky-400/35 bg-[#193054] hover:bg-[#224172]'
+                    : 'border-[#0F1E36] bg-[#0F1E36] hover:bg-[#193054]'
+                }`}
               >
                 <Smartphone className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Install App</span>
@@ -2151,28 +2264,32 @@ export default function App() {
             ) : (
               <button
                 onClick={() => setIsInstallModalOpen(true)}
-                className="hidden sm:flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 transition"
+                className={`hidden sm:flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${activeDisplayTheme.headerBtnClass}`}
               >
-                <Smartphone className="h-3.5 w-3.5 text-[#0F1E36]" />
+                <Smartphone className={`h-3.5 w-3.5 ${activeDisplayTheme.isDarkCanvas ? 'text-sky-300' : 'text-[#0F1E36]'}`} />
                 <span className="hidden lg:inline">Install App</span>
               </button>
             )}
 
-            <div className="flex items-center gap-2 pl-2 border-l border-slate-200">
-              <div className="flex h-7 w-7 items-center justify-center rounded-full bg-[#0F1E36] text-xs font-semibold text-white uppercase">
+            <div className={`flex items-center gap-2 pl-2 border-l ${activeDisplayTheme.headerDivider}`}>
+              <div className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-semibold text-white uppercase border ${
+                activeDisplayTheme.isDarkCanvas
+                  ? 'bg-[#193054] border-sky-400/35'
+                  : 'bg-[#0F1E36] border-[#0F1E36]'
+              }`}>
                 {user.displayName?.slice(0, 1) || user.email?.slice(0, 1) || 'U'}
               </div>
               <div className="hidden sm:flex flex-col text-left">
-                <span className="text-[11px] font-semibold text-slate-900 leading-tight truncate max-w-[130px]">
+                <span className={`text-[11px] font-semibold leading-tight truncate max-w-[130px] ${activeDisplayTheme.headerTitleText}`}>
                   {user.displayName || user.email?.split('@')[0]}
                 </span>
-                <span className="text-[9px] font-medium text-slate-500 uppercase leading-none">
+                <span className={`text-[9px] font-medium uppercase leading-none ${activeDisplayTheme.headerSubtleText}`}>
                   {effectiveRoleLabel}
                 </span>
               </div>
               <button
                 onClick={handleLogout}
-                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-rose-700 transition"
+                className={`rounded-lg p-1.5 transition ${activeDisplayTheme.headerLogoutBtnClass}`}
                 title="Sign Out"
               >
                 <LogOut className="h-3.5 w-3.5" />
@@ -2331,19 +2448,13 @@ export default function App() {
           <div className="relative z-10 mx-auto max-w-6xl space-y-4">
             {/* Compact Display Bar: Formal Dropdown Colour Selector Only + Screen Awake Toggle */}
             <div
-              className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-[11px] shadow-2xs print:hidden transition-colors ${
-                activeDisplayTheme.isDarkCanvas
-                  ? 'border-slate-700 bg-slate-900/95 text-slate-200'
-                  : 'border-slate-300/90 bg-white/95 text-slate-700'
-              }`}
+              className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-[11px] shadow-2xs print:hidden transition-colors ${activeDisplayTheme.displayBarClass}`}
             >
               <div className="flex items-center gap-2 font-medium">
                 <span className={`inline-block h-3 w-3 rounded border ${activeDisplayTheme.swatchClass}`} />
                 <label
                   htmlFor="lgplast-theme-select"
-                  className={`font-semibold ${
-                    activeDisplayTheme.isDarkCanvas ? 'text-slate-300' : 'text-slate-600'
-                  }`}
+                  className={`font-semibold ${activeDisplayTheme.displayLabelText}`}
                 >
                   Display Theme:
                 </label>
@@ -2352,11 +2463,7 @@ export default function App() {
                   aria-label="Select display background colour"
                   value={activeDisplayTheme.id}
                   onChange={(e) => handleSelectDisplayTheme(e.target.value)}
-                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold focus:outline-none focus:ring-1 ${
-                    activeDisplayTheme.isDarkCanvas
-                      ? 'border-slate-700 bg-slate-950 text-slate-100 focus:border-sky-400 focus:ring-sky-400'
-                      : 'border-slate-300 bg-white text-slate-900 focus:border-[#0F1E36] focus:ring-[#0F1E36]'
-                  }`}
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold focus:outline-none focus:ring-1 ${activeDisplayTheme.selectClass}`}
                 >
                   {DISPLAY_THEMES.map((theme) => (
                     <option key={theme.id} value={theme.id}>
@@ -2377,8 +2484,10 @@ export default function App() {
                 }}
                 className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold border transition ${
                   keepAwakeEnabled
-                    ? 'bg-[#0F1E36] text-white border-[#0F1E36]'
-                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                    ? activeDisplayTheme.isDarkCanvas
+                      ? 'bg-[#193054] text-white border-sky-400/35 hover:bg-[#224172]'
+                      : 'bg-[#0F1E36] text-white border-[#0F1E36] hover:bg-[#193054]'
+                    : activeDisplayTheme.headerBtnClass
                 }`}
                 title="Prevents device screen from sleeping so dashboard stays active continuously"
               >
@@ -2392,16 +2501,18 @@ export default function App() {
 
             {/* One-Tap Phone Push Notification Opt-In Banner */}
             {pushPermission === 'default' && !pushBannerDismissed && (
-              <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-200 bg-white/95 px-4 py-3 text-xs shadow-2xs print:hidden">
+              <div className={`flex flex-wrap items-center justify-between gap-2.5 rounded-xl border px-4 py-3 text-xs shadow-2xs print:hidden transition-colors ${activeDisplayTheme.bannerClass}`}>
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#0F1E36] text-white">
+                  <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white ${
+                    activeDisplayTheme.isDarkCanvas ? 'bg-[#193054] border border-sky-400/30' : 'bg-[#0F1E36]'
+                  }`}>
                     <BellRing className="h-4 w-4" />
                   </div>
                   <div className="min-w-0">
-                    <div className="font-semibold text-slate-900">
+                    <div className={`font-semibold ${activeDisplayTheme.headerTitleText}`}>
                       Enable Device Push Notifications
                     </div>
-                    <div className="text-[11px] text-slate-600">
+                    <div className={`text-[11px] ${activeDisplayTheme.bannerSubText}`}>
                       Receive instant phone and desktop notifications for Dispatch, Diesel approvals, SOP handovers, shift weight updates, and stoppages.
                     </div>
                   </div>
@@ -2410,7 +2521,11 @@ export default function App() {
                   <button
                     type="button"
                     onClick={handleEnablePhonePush}
-                    className="rounded-lg bg-[#0F1E36] hover:bg-[#193054] px-3.5 py-1.5 text-xs font-semibold text-white transition"
+                    className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold text-white transition ${
+                      activeDisplayTheme.isDarkCanvas
+                        ? 'bg-[#193054] border border-sky-400/35 hover:bg-[#224172]'
+                        : 'bg-[#0F1E36] hover:bg-[#193054]'
+                    }`}
                   >
                     Enable Notifications
                   </button>
@@ -2422,7 +2537,7 @@ export default function App() {
                         localStorage.setItem('lgplast_push_banner_dismissed_v1', '1');
                       } catch {}
                     }}
-                    className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition"
+                    className={`rounded-lg p-1 transition ${activeDisplayTheme.headerLogoutBtnClass}`}
                     title="Dismiss banner"
                   >
                     <X className="h-4 w-4" />
@@ -2440,8 +2555,10 @@ export default function App() {
                   onClick={() => handleSelectNavTab(item.id)}
                   className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition ${
                     activeDowntimeTab === item.id
-                      ? 'bg-[#0F1E36] text-white'
-                      : 'border border-slate-300 bg-white text-slate-700'
+                      ? activeDisplayTheme.isDarkCanvas
+                        ? 'bg-[#1E3A5F] text-white border border-[#3E6396]'
+                        : 'bg-[#0F1E36] text-white border border-[#0F1E36]'
+                      : `border ${activeDisplayTheme.mobileNavIdleClass}`
                   }`}
                 >
                   {item.icon}
@@ -2456,11 +2573,11 @@ export default function App() {
             </div>
 
             {allowedTabs.length === 0 ? (
-              <div className="rounded-xl border border-rose-200 bg-white/95 p-8 text-center space-y-2 shadow-xs">
-                <Lock className="h-9 w-9 text-rose-600 mx-auto" />
-                <h3 className="text-base font-semibold text-slate-900">Account Access Restricted</h3>
-                <p className="text-xs text-slate-600 max-w-md mx-auto">
-                  Your account is currently restricted or has no modules assigned. Contact the Plant Administrator (<span className="font-mono font-semibold text-[#0F1E36]">h250862h@hit.ac.zw</span>).
+              <div className={`rounded-xl border p-8 text-center space-y-2 shadow-xs ${activeDisplayTheme.displayBarClass}`}>
+                <Lock className="h-9 w-9 text-rose-500 mx-auto" />
+                <h3 className={`text-base font-semibold ${activeDisplayTheme.headerTitleText}`}>Account Access Restricted</h3>
+                <p className={`text-xs max-w-md mx-auto ${activeDisplayTheme.bannerSubText}`}>
+                  Your account is currently restricted or has no modules assigned. Contact the Plant Administrator (<span className={`font-mono font-semibold ${activeDisplayTheme.headerTitleText}`}>h250862h@hit.ac.zw</span>).
                 </p>
               </div>
             ) : (

@@ -6,10 +6,12 @@ import {
   SEEDED_DIESEL_REQUESTS,
 } from '../data/dieselCsvSeed';
 import {
+  auth,
   canAccessFirestorePath,
   clearFirestorePathBlockedByRules,
   db,
   deepSanitizeForFirestore,
+  ensureActiveStaffCloudClaim,
   ensureFirebaseAuth,
   getCollectionDocsServerFirst,
   getDocServerFirst,
@@ -258,6 +260,44 @@ function sanitizeObj<T extends Record<string, any>>(obj: T): T {
   return deepSanitizeForFirestore(obj);
 }
 
+function getSafeMonotonicUpd(existingUpd?: number, list?: Array<{ upd?: number }>): number {
+  let maxUpd = existingUpd || 0;
+  if (list && list.length > 0) {
+    for (let i = 0; i < list.length; i++) {
+      const u = Number(list[i]?.upd || 0);
+      if (u > maxUpd) maxUpd = u;
+    }
+  }
+  return Math.max(Date.now(), maxUpd + 1);
+}
+
+async function writeDieselDocOnlineWithAutoHeal(
+  colName: string,
+  docId: string,
+  payload: Record<string, any>
+): Promise<void> {
+  await ensureFirebaseAuth();
+  if (!auth.currentUser) {
+    throw new Error('Cloud session not active on this device yet — sign in again to save online.');
+  }
+  const ref = doc(db, colName, docId);
+  const clean = sanitizeObj(payload);
+  try {
+    await setDocWithTimeout(ref, clean, { merge: true });
+    clearFirestorePathBlockedByRules(colName);
+  } catch (err: any) {
+    if (isPermissionDeniedError(err)) {
+      const healed = await ensureActiveStaffCloudClaim().catch(() => false);
+      if (healed) {
+        clearFirestorePathBlockedByRules(colName);
+        await setDocWithTimeout(ref, clean, { merge: true });
+        return;
+      }
+    }
+    throw err;
+  }
+}
+
 function mergeById<T extends { id: string; upd?: number }>(local: T[], remote: T[]): T[] {
   const map: Record<string, T> = {};
   local.forEach((x) => {
@@ -303,27 +343,26 @@ export function saveLocalDieselTank(tank: DieselTankConfig) {
 export async function saveDieselTankConfig(
   tank: DieselTankConfig
 ): Promise<{ ok: boolean; error?: string }> {
+  const existing = getLocalDieselTank();
+  const nextUpd = getSafeMonotonicUpd(Math.max(tank.upd || 0, existing.upd || 0));
   const next: DieselTankConfig = {
     ...tank,
     id: 'main_bowser',
-    upd: Date.now(),
+    upd: nextUpd,
     lastUpdatedAt: new Date().toISOString(),
   };
-  saveLocalDieselTank(next);
+  saveLocalDieselTank({ ...next, sy: 0 } as DieselTankConfig);
   try {
     localStorage.setItem(TANK_PENDING_KEY, '1');
   } catch {}
   notifyCloudSyncBus('diesel');
 
   try {
-    await ensureFirebaseAuth();
     const syncTs = Math.max(Date.now(), next.upd || 0);
-    await setDocWithTimeout(
-      doc(db, TANK_COLLECTION, 'main_bowser'),
-      sanitizeObj({ ...next, sy: syncTs }),
-      { merge: true }
-    );
-    clearFirestorePathBlockedByRules(TANK_COLLECTION);
+    await writeDieselDocOnlineWithAutoHeal(TANK_COLLECTION, 'main_bowser', {
+      ...next,
+      sy: syncTs,
+    });
     saveLocalDieselTank({ ...next, sy: syncTs } as DieselTankConfig);
     localStorage.removeItem(TANK_PENDING_KEY);
     notifyCloudSyncBus('diesel');
@@ -335,7 +374,7 @@ export async function saveDieselTankConfig(
     try {
       localStorage.setItem(TANK_PENDING_KEY, '1');
     } catch {}
-    return { ok: false, error: err?.message || 'Saved tank level locally; cloud sync queued' };
+    return { ok: false, error: err?.message || 'Cloud sync failed — queued for automatic retry' };
   }
 }
 
@@ -413,6 +452,7 @@ export function subscribeDieselTank(onUpdate: (tank: DieselTankConfig) => void) 
             }
           }
           if (!snap.metadata.fromCache) {
+            clearFirestorePathBlockedByRules(TANK_COLLECTION);
             flushPendingDieselData().catch(() => {});
           }
         },
@@ -489,24 +529,28 @@ export async function saveDieselRequest(
   req: DieselFuelRequest,
   options?: { preserveUpd?: boolean }
 ): Promise<{ ok: boolean; error?: string }> {
+  const existingReqs = getLocalDieselRequests();
+  const prevItem = existingReqs.find((x) => x.id === req.id);
+  const nextUpd =
+    options?.preserveUpd && req.upd
+      ? req.upd
+      : getSafeMonotonicUpd(prevItem?.upd, existingReqs);
   const updated: DieselFuelRequest = {
     ...req,
-    upd: options?.preserveUpd && req.upd ? req.upd : Date.now(),
+    upd: nextUpd,
+    sy: 0,
   };
-  const merged = mergeById(getLocalDieselRequests(), [updated]);
+  const merged = mergeById(existingReqs, [updated]);
   writeLocalList(REQ_KEY, merged);
   addToQueue(REQ_PENDING_KEY, updated.id);
   notifyCloudSyncBus('diesel');
 
   try {
-    await ensureFirebaseAuth();
     const syncTs = Math.max(Date.now(), updated.upd || 0);
-    await setDocWithTimeout(
-      doc(db, REQ_COLLECTION, updated.id),
-      sanitizeObj({ ...updated, sy: syncTs }),
-      { merge: true }
-    );
-    clearFirestorePathBlockedByRules(REQ_COLLECTION);
+    await writeDieselDocOnlineWithAutoHeal(REQ_COLLECTION, updated.id, {
+      ...updated,
+      sy: syncTs,
+    });
     removeFromQueue(REQ_PENDING_KEY, updated.id);
     const latest = mergeById(getLocalDieselRequests(), [{ ...updated, sy: syncTs } as DieselFuelRequest]);
     writeLocalList(REQ_KEY, latest);
@@ -517,7 +561,7 @@ export async function saveDieselRequest(
       markFirestorePathBlockedByRules(REQ_COLLECTION);
     }
     addToQueue(REQ_PENDING_KEY, updated.id);
-    return { ok: false, error: err?.message || 'Offline cached; queued for sync' };
+    return { ok: false, error: err?.message || 'Cloud sync failed — queued for automatic retry' };
   }
 }
 
@@ -595,6 +639,7 @@ export function subscribeDieselRequests(onUpdate: (reqs: DieselFuelRequest[]) =>
           clearSyncedIdsFromQueue(REQ_PENDING_KEY, local, remote);
           onUpdate(merged);
           if (!snap.metadata.fromCache) {
+            clearFirestorePathBlockedByRules(REQ_COLLECTION);
             flushPendingDieselData().catch(() => {});
           }
         },
@@ -670,24 +715,28 @@ export async function saveDieselGrn(
   grn: DieselGrnRecord,
   options?: { preserveUpd?: boolean }
 ): Promise<{ ok: boolean; error?: string }> {
+  const existingGrns = getLocalDieselGrns();
+  const prevItem = existingGrns.find((x) => x.id === grn.id);
+  const nextUpd =
+    options?.preserveUpd && grn.upd
+      ? grn.upd
+      : getSafeMonotonicUpd(prevItem?.upd, existingGrns);
   const updated: DieselGrnRecord = {
     ...grn,
-    upd: options?.preserveUpd && grn.upd ? grn.upd : Date.now(),
+    upd: nextUpd,
+    sy: 0,
   };
-  const merged = mergeById(getLocalDieselGrns(), [updated]);
+  const merged = mergeById(existingGrns, [updated]);
   writeLocalList(GRN_KEY, merged);
   addToQueue(GRN_PENDING_KEY, updated.id);
   notifyCloudSyncBus('diesel');
 
   try {
-    await ensureFirebaseAuth();
     const syncTs = Math.max(Date.now(), updated.upd || 0);
-    await setDocWithTimeout(
-      doc(db, GRN_COLLECTION, updated.id),
-      sanitizeObj({ ...updated, sy: syncTs }),
-      { merge: true }
-    );
-    clearFirestorePathBlockedByRules(GRN_COLLECTION);
+    await writeDieselDocOnlineWithAutoHeal(GRN_COLLECTION, updated.id, {
+      ...updated,
+      sy: syncTs,
+    });
     removeFromQueue(GRN_PENDING_KEY, updated.id);
     const latest = mergeById(getLocalDieselGrns(), [{ ...updated, sy: syncTs } as DieselGrnRecord]);
     writeLocalList(GRN_KEY, latest);
@@ -698,7 +747,7 @@ export async function saveDieselGrn(
       markFirestorePathBlockedByRules(GRN_COLLECTION);
     }
     addToQueue(GRN_PENDING_KEY, updated.id);
-    return { ok: false, error: err?.message || 'Offline cached; queued for sync' };
+    return { ok: false, error: err?.message || 'Cloud sync failed — queued for automatic retry' };
   }
 }
 
@@ -776,6 +825,7 @@ export function subscribeDieselGrns(onUpdate: (grns: DieselGrnRecord[]) => void)
           clearSyncedIdsFromQueue(GRN_PENDING_KEY, local, remote);
           onUpdate(merged);
           if (!snap.metadata.fromCache) {
+            clearFirestorePathBlockedByRules(GRN_COLLECTION);
             flushPendingDieselData().catch(() => {});
           }
         },
@@ -872,11 +922,29 @@ export function getPendingDieselCount(): number {
   return getDieselPendingBreakdown().active;
 }
 
+export function getPendingDieselGrnIds(): string[] {
+  return readQueue(GRN_PENDING_KEY);
+}
+
+export function getPendingDieselRequestIds(): string[] {
+  return readQueue(REQ_PENDING_KEY);
+}
+
+export function hasPendingDieselTankSync(): boolean {
+  try {
+    return localStorage.getItem(TANK_PENDING_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 export async function flushPendingDieselData(): Promise<number> {
   repairPendingDieselQueues();
   let flushed = 0;
   try {
     await ensureFirebaseAuth();
+    if (!auth.currentUser) return 0;
+
     if (
       localStorage.getItem(TANK_PENDING_KEY) === '1' &&
       (await canAccessFirestorePath(`${TANK_COLLECTION}/main_bowser`, true))
@@ -884,12 +952,10 @@ export async function flushPendingDieselData(): Promise<number> {
       const tank = getLocalDieselTank();
       try {
         const syncTs = Math.max(Date.now(), tank.upd || 0);
-        await setDocWithTimeout(
-          doc(db, TANK_COLLECTION, 'main_bowser'),
-          sanitizeObj({ ...tank, sy: syncTs }),
-          { merge: true }
-        );
-        clearFirestorePathBlockedByRules(TANK_COLLECTION);
+        await writeDieselDocOnlineWithAutoHeal(TANK_COLLECTION, 'main_bowser', {
+          ...tank,
+          sy: syncTs,
+        });
         saveLocalDieselTank({ ...tank, sy: syncTs } as DieselTankConfig);
         localStorage.removeItem(TANK_PENDING_KEY);
         flushed++;
@@ -912,12 +978,10 @@ export async function flushPendingDieselData(): Promise<number> {
         }
         try {
           const syncTs = Math.max(Date.now(), found.upd || 0);
-          await setDocWithTimeout(
-            doc(db, REQ_COLLECTION, found.id),
-            sanitizeObj({ ...found, sy: syncTs }),
-            { merge: true }
-          );
-          clearFirestorePathBlockedByRules(REQ_COLLECTION);
+          await writeDieselDocOnlineWithAutoHeal(REQ_COLLECTION, found.id, {
+            ...found,
+            sy: syncTs,
+          });
           removeFromQueue(REQ_PENDING_KEY, found.id);
           updatedReqs.push({ ...found, sy: syncTs } as DieselFuelRequest);
           flushed++;
@@ -948,12 +1012,10 @@ export async function flushPendingDieselData(): Promise<number> {
         }
         try {
           const syncTs = Math.max(Date.now(), found.upd || 0);
-          await setDocWithTimeout(
-            doc(db, GRN_COLLECTION, found.id),
-            sanitizeObj({ ...found, sy: syncTs }),
-            { merge: true }
-          );
-          clearFirestorePathBlockedByRules(GRN_COLLECTION);
+          await writeDieselDocOnlineWithAutoHeal(GRN_COLLECTION, found.id, {
+            ...found,
+            sy: syncTs,
+          });
           removeFromQueue(GRN_PENDING_KEY, found.id);
           updatedGrns.push({ ...found, sy: syncTs } as DieselGrnRecord);
           flushed++;
@@ -971,8 +1033,54 @@ export async function flushPendingDieselData(): Promise<number> {
         writeLocalList(GRN_KEY, mergeById(getLocalDieselGrns(), updatedGrns));
       }
     }
+    if (flushed > 0) {
+      notifyCloudSyncBus('diesel');
+    }
   } catch {}
   return flushed;
+}
+
+/**
+ * Forces immediate server sync for Diesel Bowser Tank, Requests, and GRNs:
+ * clears transient permission cooldowns, self-heals staff account claim if needed,
+ * flushes all queued items to Firestore, and pulls latest records from server.
+ */
+export async function syncAllPendingDieselNow(): Promise<{
+  flushed: number;
+  remainingPending: number;
+  online: boolean;
+  error?: string;
+}> {
+  clearFirestorePathBlockedByRules(TANK_COLLECTION);
+  clearFirestorePathBlockedByRules(REQ_COLLECTION);
+  clearFirestorePathBlockedByRules(GRN_COLLECTION);
+  await ensureFirebaseAuth().catch(() => false);
+  if (!auth.currentUser) {
+    return {
+      flushed: 0,
+      remainingPending: getPendingDieselCount(),
+      online: false,
+      error: 'Cloud authentication session not active — sign in online.',
+    };
+  }
+  await ensureActiveStaffCloudClaim().catch(() => false);
+  const flushed = await flushPendingDieselData().catch(() => 0);
+  await Promise.all([
+    pollDieselTank().catch(() => null),
+    pollDieselRequests().catch(() => []),
+    pollDieselGrns().catch(() => []),
+  ]);
+  notifyCloudSyncBus('diesel');
+  const remainingPending = getPendingDieselCount();
+  return {
+    flushed,
+    remainingPending,
+    online: remainingPending === 0,
+    error:
+      remainingPending > 0
+        ? `${remainingPending} diesel record(s) still waiting to upload — check internet connection or account clearance.`
+        : undefined,
+  };
 }
 
 // ======================================================
@@ -1275,6 +1383,99 @@ export async function recordFuelGrnAndTopUpTank(params: {
   const grnSave = await saveDieselGrn(grn);
   const tankSave = await saveDieselTankConfig(updatedTank);
   await generateFuelGrnPdf(grn);
+
+  return {
+    ok: grnSave.ok && tankSave.ok,
+    grn,
+    updatedTank,
+    error: grnSave.error || tankSave.error,
+  };
+}
+
+/**
+ * Updates an existing Fuel GRN record (supplier, delivery note, date, shift, meter readings, unit price, remarks)
+ * and persists BOTH the updated GRN and recomputed Bowser Tank directly online to Firestore.
+ */
+export async function updateFuelGrnRecord(params: {
+  existingGrn: DieselGrnRecord;
+  tank: DieselTankConfig;
+  date: string;
+  shift: 'Day' | 'Night';
+  supplierName: string;
+  deliveryNoteNo: string;
+  receiverName: string;
+  firstMeterReading: number;
+  secondMeterReading: number;
+  unitPrice?: number;
+  notes: string;
+  updatedByName: string;
+}): Promise<{
+  ok: boolean;
+  grn?: DieselGrnRecord;
+  updatedTank?: DieselTankConfig;
+  error?: string;
+}> {
+  const { existingGrn } = params;
+  if (!params.supplierName.trim()) {
+    return { ok: false, error: 'Fuel Supplier name is required.' };
+  }
+  if (
+    Number.isNaN(params.firstMeterReading) ||
+    Number.isNaN(params.secondMeterReading) ||
+    params.secondMeterReading <= params.firstMeterReading
+  ) {
+    return {
+      ok: false,
+      error: 'GRN Second Meter Reading must be greater than First Meter Reading.',
+    };
+  }
+
+  const litresAdded = r2(params.secondMeterReading - params.firstMeterReading);
+  const unitPriceNum =
+    typeof params.unitPrice === 'number' && params.unitPrice > 0 ? r2(params.unitPrice) : undefined;
+  const totalCost = unitPriceNum ? r2(unitPriceNum * litresAdded) : undefined;
+  const allGrns = getLocalDieselGrns();
+  const baseTank = getLocalDieselTank();
+
+  const updatedDraft: DieselGrnRecord = {
+    ...existingGrn,
+    date: params.date,
+    dateRequested: existingGrn.dateRequested || params.date,
+    shift: params.shift,
+    supplierName: params.supplierName.trim(),
+    deliveryNoteNo: params.deliveryNoteNo.trim() || undefined,
+    receiverName: params.receiverName.trim() || existingGrn.receiverName,
+    firstMeterReading: r2(params.firstMeterReading),
+    secondMeterReading: r2(params.secondMeterReading),
+    litresAdded,
+    requestedLitres: litresAdded,
+    unitPrice: unitPriceNum,
+    totalCost,
+    notes: params.notes.trim() || undefined,
+    hodVerifiedBy: params.updatedByName.trim() || existingGrn.hodVerifiedBy,
+    upd: getSafeMonotonicUpd(existingGrn.upd, allGrns),
+  };
+
+  const nextGrns = mergeById(allGrns, [updatedDraft]);
+  const updatedTank = recomputeDieselTankFromLedger(
+    {
+      ...baseTank,
+      currentMeterReading: Math.max(baseTank.currentMeterReading || 0, r2(params.secondMeterReading)),
+      lastUpdatedAt: new Date().toISOString(),
+      upd: getSafeMonotonicUpd(baseTank.upd),
+    },
+    getLocalDieselRequests(),
+    nextGrns,
+    `Updated GRN ${existingGrn.grnNo} (${params.updatedByName.trim()})`
+  );
+
+  const grn: DieselGrnRecord = {
+    ...updatedDraft,
+    tankLevelAfter: updatedTank.currentLevelLitres,
+  };
+
+  const grnSave = await saveDieselGrn(grn);
+  const tankSave = await saveDieselTankConfig(updatedTank);
 
   return {
     ok: grnSave.ok && tankSave.ok,

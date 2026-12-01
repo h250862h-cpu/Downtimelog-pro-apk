@@ -3,6 +3,7 @@ import {
   AlertCircle,
   CheckCircle2,
   Download,
+  Edit3,
   Eraser,
   FileSpreadsheet,
   FileText,
@@ -11,22 +12,29 @@ import {
   Lock,
   PackagePlus,
   PenTool,
+  RefreshCw,
   Send,
   Settings,
   ShieldCheck,
   Truck,
   Unlock,
+  UploadCloud,
   XCircle,
 } from 'lucide-react';
 import {
   approveFuelRequestAndUnlockPdf,
   dispenseFuelWithMeterReadings,
   exportDieselExcelWorkbook,
+  getPendingDieselGrnIds,
+  getPendingDieselRequestIds,
+  hasPendingDieselTankSync,
   recomputeDieselTankFromLedger,
   recordFuelGrnAndTopUpTank,
   rejectFuelRequest,
   saveDieselTankConfig,
   submitFuelRequest,
+  syncAllPendingDieselNow,
+  updateFuelGrnRecord,
 } from '../services/dieselStore';
 import { generateFuelGrnPdf, generateFuelRequestApprovalPdf } from '../services/dieselPdf';
 import { getCurrentShift, r2, ymd } from '../services/downtimeCalc';
@@ -244,6 +252,61 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
   const shiftInfo = getCurrentShift();
   const todayStr = ymd(new Date());
 
+  const [syncingCloud, setSyncingCloud] = useState(false);
+  const [cloudBanner, setCloudBanner] = useState<{ text: string; isError?: boolean } | null>(null);
+
+  const pendingGrnIds = useMemo(() => {
+    const queueSet = new Set(getPendingDieselGrnIds());
+    grns.forEach((g) => {
+      if (!g.isHistoricalCsv && (!g.sy || (g.upd && g.upd > g.sy))) {
+        queueSet.add(g.id);
+      }
+    });
+    return Array.from(queueSet);
+  }, [grns]);
+
+  const pendingReqIds = useMemo(() => {
+    const queueSet = new Set(getPendingDieselRequestIds());
+    requests.forEach((r) => {
+      if (!r.isHistoricalCsv && (!r.sy || (r.upd && r.upd > r.sy))) {
+        queueSet.add(r.id);
+      }
+    });
+    return Array.from(queueSet);
+  }, [requests]);
+
+  const pendingTankUpload = useMemo(() => hasPendingDieselTankSync(), [tank, grns, requests]);
+  const totalDieselPending = pendingGrnIds.length + pendingReqIds.length + (pendingTankUpload ? 1 : 0);
+
+  const runDieselCloudSync = async (showConfirmation = false) => {
+    setSyncingCloud(true);
+    try {
+      const res = await syncAllPendingDieselNow();
+      if (showConfirmation) {
+        if (res.online) {
+          setCloudBanner({
+            text:
+              res.flushed > 0
+                ? `Uploaded ${res.flushed} queued diesel record(s) online & refreshed latest GRNs/Requests from Cloud.`
+                : 'Diesel Bowser, Fuel Requests, and GRN records are 100% synced online across all devices.',
+            isError: false,
+          });
+        } else {
+          setCloudBanner({
+            text: res.error || 'Could not finish uploading all diesel records to Cloud.',
+            isError: true,
+          });
+        }
+      }
+    } finally {
+      setSyncingCloud(false);
+    }
+  };
+
+  useEffect(() => {
+    void runDieselCloudSync(false);
+  }, []);
+
   // Tank calibration modal/card (Admin only)
   const [showCalibrate, setShowCalibrate] = useState(false);
   const [calCap, setCalCap] = useState(String(liveTank.capacityLitres));
@@ -307,7 +370,7 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
       null,
     [unlockedDispenseList, selectedDispenseId]
   );
-  const [firstMeterInput, setFirstMeterInput] = useState(String(tank.currentMeterReading));
+  const [firstMeterInput, setFirstMeterInput] = useState(String(liveTank.currentMeterReading));
   const [secondMeterInput, setSecondMeterInput] = useState('');
   const [dispenseSignature, setDispenseSignature] = useState('');
   const [dispenseBanner, setDispenseBanner] = useState<{ text: string; isError?: boolean } | null>(
@@ -316,10 +379,10 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
   const [savingDispense, setSavingDispense] = useState(false);
 
   useEffect(() => {
-    setFirstMeterInput(String(tank.currentMeterReading));
+    setFirstMeterInput(String(liveTank.currentMeterReading));
     setSecondMeterInput('');
     setDispenseSignature('');
-  }, [activeDispenseReq?.id, tank.currentMeterReading]);
+  }, [activeDispenseReq?.id, liveTank.currentMeterReading]);
 
   const liveDispenseTaken = useMemo(() => {
     const f = Number(firstMeterInput);
@@ -334,7 +397,7 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
   const [grnSupplier, setGrnSupplier] = useState('');
   const [grnDeliveryNote, setGrnDeliveryNote] = useState('');
   const [grnReceiver, setGrnReceiver] = useState(currentUserName || 'Receiving Officer');
-  const [grnFirstMeter, setGrnFirstMeter] = useState(String(tank.currentMeterReading));
+  const [grnFirstMeter, setGrnFirstMeter] = useState(String(liveTank.currentMeterReading));
   const [grnSecondMeter, setGrnSecondMeter] = useState('');
   const [grnUnitPrice, setGrnUnitPrice] = useState('');
   const [grnNotes, setGrnNotes] = useState('');
@@ -343,9 +406,22 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
   const [grnBanner, setGrnBanner] = useState<{ text: string; isError?: boolean } | null>(null);
   const [savingGrn, setSavingGrn] = useState(false);
 
+  // Edit / Update Existing Fuel GRN State (syncs updates directly online to Firestore)
+  const [editingGrn, setEditingGrn] = useState<DieselGrnRecord | null>(null);
+  const [editGrnDate, setEditGrnDate] = useState('');
+  const [editGrnShift, setEditGrnShift] = useState<'Day' | 'Night'>('Day');
+  const [editGrnSupplier, setEditGrnSupplier] = useState('');
+  const [editGrnDeliveryNote, setEditGrnDeliveryNote] = useState('');
+  const [editGrnReceiver, setEditGrnReceiver] = useState('');
+  const [editGrnFirstMeter, setEditGrnFirstMeter] = useState('');
+  const [editGrnSecondMeter, setEditGrnSecondMeter] = useState('');
+  const [editGrnUnitPrice, setEditGrnUnitPrice] = useState('');
+  const [editGrnNotes, setEditGrnNotes] = useState('');
+  const [savingEditGrn, setSavingEditGrn] = useState(false);
+
   useEffect(() => {
-    setGrnFirstMeter(String(tank.currentMeterReading));
-  }, [tank.currentMeterReading]);
+    setGrnFirstMeter(String(liveTank.currentMeterReading));
+  }, [liveTank.currentMeterReading]);
 
   const liveGrnLitresAdded = useMemo(() => {
     const f = Number(grnFirstMeter);
@@ -406,7 +482,7 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
       const cap = Math.max(100, Number(calCap) || 10000);
       const lvl = Math.max(0, Number(calLevel) || 0);
       const mtr = Math.max(0, Number(calMeter) || 0);
-      await saveDieselTankConfig({
+      const res = await saveDieselTankConfig({
         ...tank,
         capacityLitres: cap,
         currentLevelLitres: lvl,
@@ -414,6 +490,12 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
         lastUpdatedBy: `Admin Calibrated (${currentUserName})`,
       });
       setShowCalibrate(false);
+      setCloudBanner({
+        text: res.ok
+          ? 'Tank calibration saved online across all devices.'
+          : `Calibration queued locally only — cloud sync failed (${res.error || 'offline'}). Tap "Upload Pending" once online.`,
+        isError: !res.ok,
+      });
     } finally {
       setSavingCal(false);
     }
@@ -465,9 +547,9 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
       setReqCustomVehicle('');
       setReqBanner({
         text: res.ok
-          ? `Fuel Request ${res.request.requestNo} (${res.request.requestedLitres} L) submitted! Pop-up alert sent to Production HOD.`
-          : `Request ${res.request.requestNo} saved locally; cloud sync pending.`,
-        isError: false,
+          ? `Fuel Request ${res.request.requestNo} (${res.request.requestedLitres} L) saved ONLINE & live alert sent to Production HOD.`
+          : `Warning: Request ${res.request.requestNo} could NOT upload to Cloud (${res.error || 'offline'}). Queued for retry — tap "Upload Pending" so HOD sees it on other devices.`,
+        isError: !res.ok,
       });
     } finally {
       setSavingReq(false);
@@ -511,8 +593,10 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
       setHodSignature('');
       setHodNotesInput('');
       setHodBanner({
-        text: `Approved ${res.updated.requestNo} & Generated Portrait PDF Voucher (1-Time Issue)! Bowser Meter Dispense section is now UNLOCKED for ${res.updated.driverName}.`,
-        isError: false,
+        text: res.ok
+          ? `Approved ${res.updated.requestNo} ONLINE & Generated Portrait PDF Voucher (1-Time Issue)! Bowser Meter Dispense section is now UNLOCKED for ${res.updated.driverName}.`
+          : `Warning: Approved ${res.updated.requestNo} locally, but Cloud upload did not finish (${res.error || 'offline'}). Tap "Upload Pending" so other devices see the approval.`,
+        isError: !res.ok,
       });
     } finally {
       setSavingHod(false);
@@ -523,14 +607,19 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
     if (!activeHodReq) return;
     setSavingHod(true);
     try {
-      await rejectFuelRequest({
+      const res = await rejectFuelRequest({
         request: activeHodReq,
         hodName: hodNameInput || currentUserName,
         hodNotes: hodNotesInput || 'Declined by Production HOD',
       });
       setSelectedHodId(null);
       setHodSignature('');
-      setHodBanner({ text: `Declined fuel request ${activeHodReq.requestNo}.`, isError: false });
+      setHodBanner({
+        text: res.ok
+          ? `Declined fuel request ${activeHodReq.requestNo} online.`
+          : `Declined ${activeHodReq.requestNo} locally only — cloud retry queued (${res.error || 'offline'}).`,
+        isError: !res.ok,
+      });
     } finally {
       setSavingHod(false);
     }
@@ -573,16 +662,18 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
         secondMeterReading: secondNum,
         driverDispenseSignature: dispenseSignature,
       });
-      if (res.error && !res.updatedRequest) {
-        setDispenseBanner({ text: res.error, isError: true });
+      if (!res.updatedRequest) {
+        setDispenseBanner({ text: res.error || 'Could not record dispense reading.', isError: true });
         return;
       }
       setSelectedDispenseId(null);
       setSecondMeterInput('');
       setDispenseSignature('');
       setDispenseBanner({
-        text: `Recorded ${res.updatedRequest?.actualLitresTaken} L dispensed (${firstNum} → ${secondNum})! Bowser tank level reduced to ${res.updatedTank?.currentLevelLitres.toLocaleString()} L.`,
-        isError: false,
+        text: res.ok
+          ? `Recorded ${res.updatedRequest.actualLitresTaken} L dispensed ONLINE (${firstNum} -> ${secondNum})! Bowser tank level reduced to ${res.updatedTank?.currentLevelLitres.toLocaleString()} L across all devices.`
+          : `Warning: Recorded ${res.updatedRequest.actualLitresTaken} L on this device ONLY — Cloud upload failed (${res.error || 'offline'}). Tap "Upload Pending" to share with other devices.`,
+        isError: !res.ok,
       });
     } finally {
       setSavingDispense(false);
@@ -649,12 +740,70 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
       setGrnNotes('');
       setGrnSupplierSig('');
       setGrnReceiverSig('');
-      setGrnBanner({
-        text: `GRN ${res.grn.grnNo} Recorded (+${res.grn.litresAdded} L from ${res.grn.supplierName}) & Portrait PDF Generated! Tank Level now ${res.updatedTank?.currentLevelLitres.toLocaleString()} L.`,
-        isError: false,
-      });
+      if (res.ok) {
+        setGrnBanner({
+          text: `GRN ${res.grn.grnNo} SAVED ONLINE (+${res.grn.litresAdded} L from ${res.grn.supplierName}) & Portrait PDF Generated! Live Tank Balance (${res.updatedTank?.currentLevelLitres.toLocaleString()} L) is now visible on all devices.`,
+          isError: false,
+        });
+      } else {
+        setGrnBanner({
+          text: `WARNING: GRN ${res.grn.grnNo} was created on this device ONLY — Cloud upload did NOT complete (${res.error || 'check network or login clearance'}). Other devices will NOT see it until uploaded. Tap "Upload Pending Records Online Now" above.`,
+          isError: true,
+        });
+        void runDieselCloudSync(false);
+      }
     } finally {
       setSavingGrn(false);
+    }
+  };
+
+  const openEditGrn = (g: DieselGrnRecord) => {
+    setEditingGrn(g);
+    setEditGrnDate(g.date || todayStr);
+    setEditGrnShift(g.shift || 'Day');
+    setEditGrnSupplier(g.supplierName || '');
+    setEditGrnDeliveryNote(g.deliveryNoteNo || '');
+    setEditGrnReceiver(g.receiverName || '');
+    setEditGrnFirstMeter(String(g.firstMeterReading ?? 0));
+    setEditGrnSecondMeter(String(g.secondMeterReading ?? 0));
+    setEditGrnUnitPrice(g.unitPrice !== undefined ? String(g.unitPrice) : '');
+    setEditGrnNotes(g.notes || '');
+  };
+
+  const handleSaveEditGrn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingGrn) return;
+    setSavingEditGrn(true);
+    try {
+      const res = await updateFuelGrnRecord({
+        existingGrn: editingGrn,
+        tank,
+        date: editGrnDate,
+        shift: editGrnShift,
+        supplierName: editGrnSupplier,
+        deliveryNoteNo: editGrnDeliveryNote,
+        receiverName: editGrnReceiver,
+        firstMeterReading: Number(editGrnFirstMeter),
+        secondMeterReading: Number(editGrnSecondMeter),
+        unitPrice: editGrnUnitPrice ? Number(editGrnUnitPrice) : undefined,
+        notes: editGrnNotes,
+        updatedByName: currentUserName,
+      });
+      if (!res.grn) {
+        setCloudBanner({ text: res.error || 'Could not update Fuel GRN.', isError: true });
+        return;
+      }
+      setEditingGrn(null);
+      setLedgerBanner(
+        res.ok
+          ? `GRN ${res.grn.grnNo} updated ONLINE (+${res.grn.litresAdded} L) & synced across all devices.`
+          : `GRN ${res.grn.grnNo} updated locally only — Cloud upload failed (${res.error || 'offline'}). Tap "Upload Pending Records Online Now".`
+      );
+      if (!res.ok) {
+        void runDieselCloudSync(false);
+      }
+    } finally {
+      setSavingEditGrn(false);
     }
   };
 
@@ -690,22 +839,82 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
             </div>
           </div>
 
-          {isAdmin && (
+          <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto">
             <button
               type="button"
-              onClick={() => {
-                setCalCap(String(tank.capacityLitres));
-                setCalLevel(String(tank.currentLevelLitres));
-                setCalMeter(String(tank.currentMeterReading));
-                setShowCalibrate((v) => !v);
-              }}
-              className="flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950 hover:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-300 transition self-start lg:self-auto"
+              onClick={() => void runDieselCloudSync(true)}
+              disabled={syncingCloud}
+              className={`flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                totalDieselPending > 0
+                  ? 'border-amber-500/60 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                  : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
+              }`}
+              title="Upload any pending GRN/Request records and pull latest updates from Cloud"
             >
-              <Settings className="h-3.5 w-3.5 text-amber-400" />
-              <span>Calibrate Tank / Meter</span>
+              {totalDieselPending > 0 ? (
+                <UploadCloud className={`h-3.5 w-3.5 ${syncingCloud ? 'animate-pulse' : ''}`} />
+              ) : (
+                <RefreshCw className={`h-3.5 w-3.5 ${syncingCloud ? 'animate-spin' : ''}`} />
+              )}
+              <span>
+                {syncingCloud
+                  ? 'Syncing Cloud...'
+                  : totalDieselPending > 0
+                  ? `Upload Pending Online (${totalDieselPending})`
+                  : 'Sync Cloud Now'}
+              </span>
             </button>
-          )}
+
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCalCap(String(liveTank.capacityLitres));
+                  setCalLevel(String(liveTank.currentLevelLitres));
+                  setCalMeter(String(liveTank.currentMeterReading));
+                  setShowCalibrate((v) => !v);
+                }}
+                className="flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950 hover:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-300 transition"
+              >
+                <Settings className="h-3.5 w-3.5 text-amber-400" />
+                <span>Calibrate Tank / Meter</span>
+              </button>
+            )}
+          </div>
         </div>
+
+        {(cloudBanner || totalDieselPending > 0) && (
+          <div
+            className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
+              cloudBanner?.isError || totalDieselPending > 0
+                ? 'border-amber-500/50 bg-amber-500/10 text-amber-200'
+                : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              {cloudBanner?.isError || totalDieselPending > 0 ? (
+                <AlertCircle className="h-4 w-4 shrink-0 text-amber-400" />
+              ) : (
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+              )}
+              <span>
+                {totalDieselPending > 0
+                  ? `${totalDieselPending} Diesel record(s) are cached on this device waiting to upload online (GRNs: ${pendingGrnIds.length}, Requests: ${pendingReqIds.length}). Other devices will see them once uploaded.`
+                  : cloudBanner?.text}
+              </span>
+            </div>
+            {totalDieselPending > 0 && (
+              <button
+                type="button"
+                onClick={() => void runDieselCloudSync(true)}
+                disabled={syncingCloud}
+                className="rounded-lg bg-amber-500 hover:bg-amber-400 px-3 py-1 text-[11px] font-black text-slate-950 transition"
+              >
+                {syncingCloud ? 'Uploading...' : 'Upload Pending Records Online Now'}
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Live Bowser Tank Telemetry Bar */}
         <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
@@ -1804,6 +2013,153 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
             <h4 className="text-xs font-black uppercase tracking-wider text-sky-300">
               Bulk Fuel GRN Receipts ({filteredGrns.length})
             </h4>
+
+            {editingGrn && (
+              <form
+                onSubmit={handleSaveEditGrn}
+                className="rounded-xl border border-sky-500/40 bg-slate-950 p-4 space-y-3"
+              >
+                <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                  <div className="text-xs font-black text-sky-300">
+                    Update Fuel GRN Online — {editingGrn.grnNo}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setEditingGrn(null)}
+                    className="text-xs text-slate-400 hover:text-white"
+                  >
+                    Close
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                      GRN Date
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={editGrnDate}
+                      onChange={(e) => setEditGrnDate(e.target.value)}
+                      className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                      Shift
+                    </label>
+                    <select
+                      value={editGrnShift}
+                      onChange={(e) => setEditGrnShift(e.target.value as 'Day' | 'Night')}
+                      className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
+                    >
+                      <option value="Day">Day</option>
+                      <option value="Night">Night</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                      Supplier Name *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={editGrnSupplier}
+                      onChange={(e) => setEditGrnSupplier(e.target.value)}
+                      className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                      Delivery Note / Inv No.
+                    </label>
+                    <input
+                      type="text"
+                      value={editGrnDeliveryNote}
+                      onChange={(e) => setEditGrnDeliveryNote(e.target.value)}
+                      className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                      Receiver Name *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={editGrnReceiver}
+                      onChange={(e) => setEditGrnReceiver(e.target.value)}
+                      className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                      1st Meter Reading *
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      required
+                      value={editGrnFirstMeter}
+                      onChange={(e) => setEditGrnFirstMeter(e.target.value)}
+                      className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white font-mono tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                      2nd Meter Reading *
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      required
+                      value={editGrnSecondMeter}
+                      onChange={(e) => setEditGrnSecondMeter(e.target.value)}
+                      className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white font-mono tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                      Unit Price ($/L)
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      value={editGrnUnitPrice}
+                      onChange={(e) => setEditGrnUnitPrice(e.target.value)}
+                      className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white tabular-nums"
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                  <input
+                    type="text"
+                    placeholder="Delivery inspection remarks / update note"
+                    value={editGrnNotes}
+                    onChange={(e) => setEditGrnNotes(e.target.value)}
+                    className="flex-1 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
+                  />
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setEditingGrn(null)}
+                      className="rounded-xl border border-slate-700 px-3 py-1.5 text-xs font-bold text-slate-300"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingEditGrn}
+                      className="rounded-xl bg-sky-600 hover:bg-sky-500 px-4 py-1.5 text-xs font-black text-white disabled:opacity-50"
+                    >
+                      {savingEditGrn ? 'Saving Online...' : 'Save GRN Update Online'}
+                    </button>
+                  </div>
+                </div>
+              </form>
+            )}
+
             <div className="overflow-x-auto rounded-xl border border-slate-800">
               <table className="w-full text-left text-xs tabular-nums">
                 <thead className="bg-slate-950 text-[10px] font-black uppercase text-slate-400 border-b border-slate-800">
@@ -1816,45 +2172,83 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
                     <th className="px-2.5 py-2 text-right">2nd Meter</th>
                     <th className="px-2.5 py-2 text-right">Added (+L)</th>
                     <th className="px-2.5 py-2 text-right">Tank After</th>
-                    <th className="px-2.5 py-2 text-center">GRN PDF</th>
+                    <th className="px-2.5 py-2 text-center">Cloud</th>
+                    <th className="px-2.5 py-2 text-center">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800 bg-slate-900/50">
                   {filteredGrns.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="px-4 py-6 text-center text-slate-500">
+                      <td colSpan={10} className="px-4 py-6 text-center text-slate-500">
                         No Fuel GRN deliveries recorded in selected period.
                       </td>
                     </tr>
                   ) : (
-                    filteredGrns.map((g) => (
-                      <tr key={g.id} className="hover:bg-slate-800/40">
-                        <td className="px-2.5 py-2 font-mono font-bold text-sky-300">{g.grnNo}</td>
-                        <td className="px-2.5 py-2 text-slate-300">
-                          {g.date} ({g.shift})
-                        </td>
-                        <td className="px-2.5 py-2 font-bold text-white">{g.supplierName}</td>
-                        <td className="px-2.5 py-2 text-slate-200">{g.receiverName}</td>
-                        <td className="px-2.5 py-2 text-right font-mono">{g.firstMeterReading}</td>
-                        <td className="px-2.5 py-2 text-right font-mono">{g.secondMeterReading}</td>
-                        <td className="px-2.5 py-2 text-right font-black text-emerald-400">
-                          +{g.litresAdded} L
-                        </td>
-                        <td className="px-2.5 py-2 text-right font-bold text-white">
-                          {g.tankLevelAfter.toLocaleString()} L
-                        </td>
-                        <td className="px-2.5 py-2 text-center">
-                          <button
-                            type="button"
-                            onClick={() => generateFuelGrnPdf(g)}
-                            className="inline-flex items-center gap-1 rounded border border-sky-500/40 bg-sky-500/15 px-2 py-1 text-[10px] font-bold text-sky-300 hover:bg-sky-500/25"
-                          >
-                            <FileText className="h-3 w-3" />
-                            <span>Portrait PDF</span>
-                          </button>
-                        </td>
-                      </tr>
-                    ))
+                    filteredGrns.map((g) => {
+                      const isPendingGrn =
+                        !g.isHistoricalCsv &&
+                        (pendingGrnIds.includes(g.id) || !g.sy || (g.upd && g.upd > g.sy));
+                      const canModifyGrn =
+                        !g.isHistoricalCsv && (isAdmin || canGrn || canHodApprove);
+                      return (
+                        <tr key={g.id} className="hover:bg-slate-800/40">
+                          <td className="px-2.5 py-2 font-mono font-bold text-sky-300">{g.grnNo}</td>
+                          <td className="px-2.5 py-2 text-slate-300">
+                            {g.date} ({g.shift})
+                          </td>
+                          <td className="px-2.5 py-2 font-bold text-white">{g.supplierName}</td>
+                          <td className="px-2.5 py-2 text-slate-200">{g.receiverName}</td>
+                          <td className="px-2.5 py-2 text-right font-mono">{g.firstMeterReading}</td>
+                          <td className="px-2.5 py-2 text-right font-mono">{g.secondMeterReading}</td>
+                          <td className="px-2.5 py-2 text-right font-black text-emerald-400">
+                            +{g.litresAdded} L
+                          </td>
+                          <td className="px-2.5 py-2 text-right font-bold text-white">
+                            {g.tankLevelAfter.toLocaleString()} L
+                          </td>
+                          <td className="px-2.5 py-2 text-center">
+                            {isPendingGrn ? (
+                              <button
+                                type="button"
+                                onClick={() => void runDieselCloudSync(true)}
+                                className="inline-flex items-center gap-1 rounded border border-amber-500/50 bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-black text-amber-300 hover:bg-amber-500/30"
+                                title="Not synced online yet — click to upload now"
+                              >
+                                <UploadCloud className="h-2.5 w-2.5" />
+                                <span>Local Only</span>
+                              </button>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 rounded border border-emerald-500/35 bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold text-emerald-300">
+                                Online
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-2.5 py-2 text-center">
+                            <div className="inline-flex items-center gap-1.5">
+                              {canModifyGrn && (
+                                <button
+                                  type="button"
+                                  onClick={() => openEditGrn(g)}
+                                  className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[10px] font-bold text-slate-200 hover:bg-slate-700"
+                                  title="Update GRN & sync online"
+                                >
+                                  <Edit3 className="h-3 w-3" />
+                                  <span>Update</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => generateFuelGrnPdf(g)}
+                                className="inline-flex items-center gap-1 rounded border border-sky-500/40 bg-sky-500/15 px-2 py-1 text-[10px] font-bold text-sky-300 hover:bg-sky-500/25"
+                              >
+                                <FileText className="h-3 w-3" />
+                                <span>Portrait PDF</span>
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
