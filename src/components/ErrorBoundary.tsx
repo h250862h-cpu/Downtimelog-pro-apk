@@ -6,6 +6,57 @@ interface ErrorBoundaryState {
   errorMessage: string;
 }
 
+function cleanTempFirestoreStorageKeys(forceAll: boolean = false) {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    const keys = Object.keys(window.localStorage);
+    const now = Date.now();
+    const STALE_CLIENT_MS = 2 * 60 * 1000;
+    let hasLiveActiveClient = false;
+
+    for (const k of keys) {
+      if (!k.startsWith('firestore_clients_')) continue;
+      let isStale = forceAll;
+      if (!isStale) {
+        try {
+          const raw = window.localStorage.getItem(k);
+          const parsed = raw ? (JSON.parse(raw) as { updateTimeMs?: number }) : null;
+          const updatedAt = typeof parsed?.updateTimeMs === 'number' ? parsed.updateTimeMs : 0;
+          if (!updatedAt || now - updatedAt > STALE_CLIENT_MS) {
+            isStale = true;
+          } else {
+            hasLiveActiveClient = true;
+          }
+        } catch {
+          isStale = true;
+        }
+      }
+      if (isStale) {
+        window.localStorage.removeItem(k);
+      }
+    }
+
+    for (const k of keys) {
+      if (k.startsWith('lgplast_push_notified_keys_')) {
+        window.localStorage.removeItem(k);
+      } else if (
+        (forceAll || !hasLiveActiveClient) &&
+        !k.startsWith('firestore_clients_') &&
+        (k.startsWith('firestore_') ||
+          k.startsWith('firestore/') ||
+          k.startsWith('lgplast_fs_meta_'))
+      ) {
+        window.localStorage.removeItem(k);
+      }
+    }
+    const histPendingRaw = window.localStorage.getItem('lgplast_hist_dispatch_pending_v1');
+    const hasHistPending = Boolean(histPendingRaw && histPendingRaw !== '[]' && histPendingRaw !== 'null');
+    if (!hasHistPending) {
+      window.localStorage.removeItem('lgplast_hist_dispatch_uploads_v1');
+    }
+  } catch {}
+}
+
 export class ErrorBoundary extends React.Component<
   { children: React.ReactNode },
   ErrorBoundaryState
@@ -31,9 +82,19 @@ export class ErrorBoundary extends React.Component<
 
   componentDidCatch(error: unknown, errorInfo: React.ErrorInfo) {
     console.error('LG PLAST Runtime Boundary caught error:', error, errorInfo);
+    const msg = error instanceof Error ? error.message : String(error || '');
+    if (
+      msg.includes('QuotaExceededError') ||
+      msg.includes('firestore_clients_') ||
+      msg.includes('INTERNAL ASSERTION FAILED') ||
+      msg.includes('b815')
+    ) {
+      cleanTempFirestoreStorageKeys(true);
+    }
   }
 
   handleReload = () => {
+    cleanTempFirestoreStorageKeys(false);
     this.setState({ hasError: false, errorMessage: '' });
     if (typeof window !== 'undefined') {
       window.location.reload();
@@ -68,7 +129,10 @@ export class ErrorBoundary extends React.Component<
             <div className="flex items-center justify-end gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => this.setState({ hasError: false, errorMessage: '' })}
+                onClick={() => {
+                  cleanTempFirestoreStorageKeys();
+                  this.setState({ hasError: false, errorMessage: '' });
+                }}
                 className="rounded-lg border border-slate-300 bg-white hover:bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700"
               >
                 Try Recovering View

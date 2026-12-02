@@ -32,7 +32,7 @@ service cloud.firestore {
     function isVerifiedPrimaryAdmin() {
       return isSignedIn()
         && request.auth.token.email is string
-        && request.auth.token.email.lower() == 'h250862h@hit.ac.zw'
+        && request.auth.token.email.lower() in ['h250862h@hit.ac.zw', 'farooq@lg.com']
         && (
           request.auth.token.email_verified == true
           || request.auth.token.firebase.sign_in_provider in ['password', 'google.com']

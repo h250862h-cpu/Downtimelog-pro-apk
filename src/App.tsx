@@ -112,6 +112,7 @@ import {
   getActiveSessionUser,
   getLocalPlantUsers,
   hasPlantUsersServerLoaded,
+  isPrimaryAdminEmail,
   PRIMARY_ADMIN_EMAIL,
   probeFirestoreCloudHealth,
   reconnectFirestoreNetwork,
@@ -774,8 +775,7 @@ export default function App() {
       const isCurrentlyOnline =
         typeof navigator === 'undefined' || navigator.onLine !== false;
       if (currentUser) {
-        const isPrimaryEmail =
-          (currentUser.email || '').trim().toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase();
+        const isPrimaryEmail = isPrimaryAdminEmail(currentUser.email);
         const resolvedUser = localSession
           ? {
               uid: currentUser.uid,
@@ -789,7 +789,7 @@ export default function App() {
           : isPrimaryEmail
           ? {
               uid: currentUser.uid,
-              email: PRIMARY_ADMIN_EMAIL,
+              email: (currentUser.email || PRIMARY_ADMIN_EMAIL).trim().toLowerCase(),
               displayName: currentUser.displayName || 'PLANT ADMINISTRATOR',
               role: 'Plant Administrator',
             }
@@ -833,7 +833,7 @@ export default function App() {
   const isUserSignedIn = Boolean(user);
   const isSuspendedNow = Boolean(
     user?.email &&
-      user.email.trim().toLowerCase() !== PRIMARY_ADMIN_EMAIL.toLowerCase() &&
+      !isPrimaryAdminEmail(user.email) &&
       plantUsers.some(
         (u) =>
           u.email.trim().toLowerCase() === user.email!.trim().toLowerCase() &&
@@ -857,7 +857,7 @@ export default function App() {
     const email = (user?.email || '').trim().toLowerCase();
     if (!email) return;
     const isAdminSession =
-      email === PRIMARY_ADMIN_EMAIL.toLowerCase() ||
+      isPrimaryAdminEmail(email) ||
       plantUsers.some(
         (u) =>
           u.email.trim().toLowerCase() === email &&
@@ -882,7 +882,7 @@ export default function App() {
 
     const needsAdminHeal = plantUsers.some(
       (u) =>
-        (u.email.trim().toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase() ||
+        (isPrimaryAdminEmail(u.email) ||
           u.role === 'Plant Administrator' ||
           u.role === 'Production HOD') &&
         (u.status === 'suspended' ||
@@ -1258,8 +1258,7 @@ export default function App() {
     );
   }, [plantUsers, user?.email]);
 
-  const isPrimaryAdmin =
-    (user?.email || '').trim().toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase();
+  const isPrimaryAdmin = isPrimaryAdminEmail(user?.email);
 
   const isSuspendedAccount = Boolean(
     matchedUserRecord && !isPrimaryAdmin && (matchedUserRecord.status === 'suspended' || matchedUserRecord.revoked)
@@ -1935,7 +1934,7 @@ export default function App() {
               Access for <span className="font-mono font-semibold text-slate-800">{user.email}</span> has been revoked or suspended by the Plant Administrator.
             </p>
             <p className="text-[11px] text-slate-500">
-              Ask <span className="font-mono font-semibold text-[#0F1E36]">{PRIMARY_ADMIN_EMAIL}</span> to tap <b>Unblock &amp; Create All in APK</b> under Admin Access &amp; Sync, then tap Retry below.
+              Ask <span className="font-mono font-semibold text-[#0F1E36]">{PRIMARY_ADMIN_EMAIL}</span> or <span className="font-mono font-semibold text-[#0F1E36]">farooq@lg.com</span> to tap <b>Unblock &amp; Create All in APK</b> under Admin Access &amp; Sync, then tap Retry below.
             </p>
           </div>
           <div className="flex flex-col gap-2">
@@ -2642,7 +2641,7 @@ export default function App() {
                 <Lock className="h-9 w-9 text-rose-500 mx-auto" />
                 <h3 className={`text-base font-semibold ${activeDisplayTheme.headerTitleText}`}>Account Access Restricted</h3>
                 <p className={`text-xs max-w-md mx-auto ${activeDisplayTheme.bannerSubText}`}>
-                  Your account is currently restricted or has no modules assigned. Contact the Plant Administrator (<span className={`font-mono font-semibold ${activeDisplayTheme.headerTitleText}`}>h250862h@hit.ac.zw</span>).
+                  Your account is currently restricted or has no modules assigned. Contact the Plant Administrator (<span className={`font-mono font-semibold ${activeDisplayTheme.headerTitleText}`}>h250862h@hit.ac.zw</span> / <span className={`font-mono font-semibold ${activeDisplayTheme.headerTitleText}`}>farooq@lg.com</span>).
                 </p>
               </div>
             ) : (

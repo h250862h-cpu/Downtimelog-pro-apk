@@ -40,6 +40,7 @@ const USER_KEY = 'dtuser';
 // Primary Default Admin email from user prompt / system identity
 export const DEFAULT_ADMIN_EMAILS = [
   'h250862h@hit.ac.zw',
+  'farooq@lg.com',
 ];
 
 export function getAdminEmails(): string[] {

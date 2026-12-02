@@ -575,7 +575,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onLoginSuccess }) => {
                     />
                   </div>
                   <span className="text-[10px] text-slate-500 mt-1 block">
-                    Accepts Primary Admin (<code className="font-mono text-[#0F1E36] font-semibold">h250862h@hit.ac.zw</code>) or any created Plant Administrator / Production HOD.
+                    Accepts Primary Admins (<code className="font-mono text-[#0F1E36] font-semibold">h250862h@hit.ac.zw</code> / <code className="font-mono text-[#0F1E36] font-semibold">farooq@lg.com</code>) or any created Plant Administrator / Production HOD.
                   </span>
                 </div>
 
@@ -873,7 +873,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onLoginSuccess }) => {
           {/* Plant Admin Contact Footer */}
           <div className="mt-5 border-t border-slate-200 pt-4 text-center">
             <p className="text-[11px] text-slate-500">
-              Plant Administrator: <span className="font-mono text-[#0F1E36] font-semibold">{PRIMARY_ADMIN_EMAIL}</span>
+              Plant Administrators: <span className="font-mono text-[#0F1E36] font-semibold">{PRIMARY_ADMIN_EMAIL}</span> · <span className="font-mono text-[#0F1E36] font-semibold">farooq@lg.com</span>
             </p>
           </div>
         </div>

@@ -42,6 +42,8 @@ import {
   getActiveSessionUser,
   getCurrentUserAuthProviders,
   getLocalPlantUsers,
+  isPrimaryAdminEmail,
+  isSystemMasterUid,
   PRIMARY_ADMIN_EMAIL,
   refreshPrimaryAdminVerificationStatus,
   sendPrimaryAdminVerificationLink,
@@ -439,7 +441,7 @@ export const SyncAndMachinesView: React.FC<SyncAndMachinesViewProps> = ({
   };
 
   const blockedOrPendingAccounts = plantUsers.filter((u) => {
-    const isMasterRow = u.uid === 'admin-master' || u.email.trim().toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase();
+    const isMasterRow = isSystemMasterUid(u.uid) || isPrimaryAdminEmail(u.email);
     return (
       u.status === 'suspended' ||
       Boolean(u.revoked) ||
@@ -668,7 +670,7 @@ export const SyncAndMachinesView: React.FC<SyncAndMachinesViewProps> = ({
 
     if (!userIsAdmin) {
       setMachineMessage({
-        text: 'Access Denied: Only designated Plant Admins (h250862h@hit.ac.zw) can add machinery.',
+        text: 'Access Denied: Only designated Plant Admins (h250862h@hit.ac.zw / farooq@lg.com) can add machinery.',
         isError: true,
       });
       return;
@@ -923,7 +925,7 @@ export const SyncAndMachinesView: React.FC<SyncAndMachinesViewProps> = ({
                 Logged in as: <b className="text-slate-100">{currentUserEmail || 'Guest'}</b> •{' '}
                 {userIsAdmin
                   ? 'Authorized to Add, Archive, and Permanently Delete machinery.'
-                  : 'Machinery catalog changes are restricted to Plant Admin (h250862h@hit.ac.zw).'}
+                  : 'Machinery catalog changes are restricted to Plant Admin (h250862h@hit.ac.zw / farooq@lg.com).'}
               </p>
             </div>
           </div>
@@ -1303,7 +1305,7 @@ git push -u origin main`}
           {!userIsAdmin && (
             <p className="text-[11px] text-amber-400/90 mt-3 flex items-center gap-1.5">
               <Lock className="h-3.5 w-3.5 shrink-0" />
-              <span>Only Plant Admin (h250862h@hit.ac.zw) is authorized to add machines.</span>
+              <span>Only Plant Admin (h250862h@hit.ac.zw / farooq@lg.com) is authorized to add machines.</span>
             </p>
           )}
         </div>
@@ -1373,7 +1375,7 @@ git push -u origin main`}
           {!userIsAdmin && (
             <p className="text-[11px] text-amber-400/90 mt-3 flex items-center gap-1.5">
               <Lock className="h-3.5 w-3.5 shrink-0" />
-              <span>Only Plant Admin (h250862h@hit.ac.zw) is authorized to delete machines.</span>
+              <span>Only Plant Admin (h250862h@hit.ac.zw / farooq@lg.com) is authorized to delete machines.</span>
             </p>
           )}
         </div>
@@ -1493,7 +1495,7 @@ git push -u origin main`}
             {!userIsAdmin && (
               <p className="text-[11px] text-amber-400/90 flex items-center gap-1.5">
                 <Lock className="h-3.5 w-3.5 shrink-0" />
-                <span>Only Plant Admin (h250862h@hit.ac.zw) can modify the product dropdown catalogue.</span>
+                <span>Only Plant Admin (h250862h@hit.ac.zw / farooq@lg.com) can modify the product dropdown catalogue.</span>
               </p>
             )}
           </form>
@@ -1806,7 +1808,7 @@ git push -u origin main`}
             {!userIsAdmin && (
               <p className="text-[11px] text-amber-400/90 flex items-center gap-1.5">
                 <Lock className="h-3.5 w-3.5 shrink-0" />
-                <span>Only Plant Admin (h250862h@hit.ac.zw) is authorized to update the staff roster.</span>
+                <span>Only Plant Admin (h250862h@hit.ac.zw / farooq@lg.com) is authorized to update the staff roster.</span>
               </p>
             )}
           </form>
@@ -2007,7 +2009,7 @@ git push -u origin main`}
             <p className="text-xs text-slate-400 mt-1">
               {userIsAdmin
                 ? 'Only administrators can provision new login accounts. Operators use these credentials to sign in.'
-                : 'Account registration is managed strictly by Plant Administration (h250862h@hit.ac.zw).'}
+                : 'Account registration is managed strictly by Plant Administration (h250862h@hit.ac.zw / farooq@lg.com).'}
             </p>
           </div>
 
@@ -2018,7 +2020,7 @@ git push -u origin main`}
 
         {/* Optional Primary Admin Verification Status */}
         {userIsAdmin &&
-          auth.currentUser?.email?.toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase() &&
+          isPrimaryAdminEmail(auth.currentUser?.email) &&
           !adminEmailVerified && (
             <div className="mt-4 rounded-xl border border-slate-700 bg-slate-950/60 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
               <div className="space-y-0.5">
@@ -2027,7 +2029,7 @@ git push -u origin main`}
                   <span>Primary Admin Full Cloud Access Active (Optional Email Badge)</span>
                 </div>
                 <p className="text-[11px] text-slate-400">
-                  <code className="text-slate-200">{PRIMARY_ADMIN_EMAIL}</code> already has full Plant Administrator cloud read/write access on both Email/Password and Google Sign-In. You can optionally send a verification email below.
+                  <code className="text-slate-200">{auth.currentUser?.email || PRIMARY_ADMIN_EMAIL}</code> already has full Plant Administrator cloud read/write access on both Email/Password and Google Sign-In. You can optionally send a verification email below.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -2460,7 +2462,7 @@ git push -u origin main`}
             <div>
               <span className="font-semibold text-slate-200 block">Registration Protected:</span>
               <span>
-                Only the designated Plant Administrator (<code className="text-amber-400">h250862h@hit.ac.zw</code>) is authorized to register and configure confidential user access.
+                Only the designated Plant Administrators (<code className="text-amber-400">h250862h@hit.ac.zw</code> / <code className="text-amber-400">farooq@lg.com</code>) are authorized to register and configure confidential user access.
               </span>
             </div>
           </div>
@@ -2617,7 +2619,7 @@ git push -u origin main`}
           </h4>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
             {plantUsers.map((u) => {
-              const isItemAdmin = u.email.toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase();
+              const isItemAdmin = isPrimaryAdminEmail(u.email);
               const isSuspended = u.status === 'suspended' || Boolean(u.revoked);
               const resolvedPerms: UserPermissions = isSuspended
                 ? { ...ZERO_PERMISSIONS }

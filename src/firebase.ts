@@ -30,9 +30,8 @@ import {
   getDocsFromServer,
   getFirestore,
   initializeFirestore,
+  memoryLocalCache,
   onSnapshot,
-  persistentLocalCache,
-  persistentMultipleTabManager,
   query,
   Query,
   QuerySnapshot,
@@ -52,6 +51,102 @@ import {
   ZERO_PERMISSIONS,
 } from './types';
 
+/**
+ * Purges stale Firestore SDK multi-tab/query-target localStorage keys (`firestore_*`)
+ * that otherwise fill mobile WebView 5MB storage quotas and trigger `b815` crashes.
+ * Never deletes active plant records or pending outbox sync queues.
+ */
+export function purgeStaleFirestoreLocalStorageKeys(forceAll: boolean = false): number {
+  if (typeof window === 'undefined' || !window.localStorage) return 0;
+  let cleared = 0;
+  try {
+    const keys = Object.keys(window.localStorage);
+    const now = Date.now();
+    const STALE_CLIENT_MS = 2 * 60 * 1000;
+    let hasLiveActiveClient = false;
+
+    for (const key of keys) {
+      if (!key.startsWith('firestore_clients_')) continue;
+      let isStale = forceAll;
+      if (!isStale) {
+        try {
+          const raw = window.localStorage.getItem(key);
+          const parsed = raw ? (JSON.parse(raw) as { updateTimeMs?: number }) : null;
+          const updatedAt = typeof parsed?.updateTimeMs === 'number' ? parsed.updateTimeMs : 0;
+          if (!updatedAt || now - updatedAt > STALE_CLIENT_MS) {
+            isStale = true;
+          } else {
+            hasLiveActiveClient = true;
+          }
+        } catch {
+          isStale = true;
+        }
+      }
+      if (isStale) {
+        window.localStorage.removeItem(key);
+        cleared++;
+      }
+    }
+
+    if (forceAll || !hasLiveActiveClient) {
+      for (const key of keys) {
+        if (
+          !key.startsWith('firestore_clients_') &&
+          (key.startsWith('firestore_') ||
+            key.startsWith('firestore/') ||
+            key.startsWith('lgplast_fs_meta_'))
+        ) {
+          window.localStorage.removeItem(key);
+          cleared++;
+        }
+      }
+    }
+  } catch {}
+  return cleared;
+}
+
+/**
+ * Frees strictly non-critical/read-only cache headroom before auth or login when
+ * localStorage is near the mobile ~5MB limit, without removing unsynced plant entries.
+ */
+export function ensureLocalStorageHeadroomForAuth(): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  purgeStaleFirestoreLocalStorageKeys();
+  try {
+    let totalChars = 0;
+    const entries: { key: string; len: number }[] = [];
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const k = window.localStorage.key(i);
+      if (!k) continue;
+      const v = window.localStorage.getItem(k) || '';
+      const len = k.length + v.length;
+      totalChars += len;
+      entries.push({ key: k, len });
+    }
+    if (totalChars > 1_900_000) {
+      for (const item of entries) {
+        if (item.key.startsWith('lgplast_push_notified_keys_') && item.len > 8_000) {
+          window.localStorage.removeItem(item.key);
+          totalChars -= item.len;
+        }
+      }
+    }
+    if (totalChars > 2_000_000) {
+      const histPendingRaw = window.localStorage.getItem('lgplast_hist_dispatch_pending_v1');
+      const hasHistPending = Boolean(histPendingRaw && histPendingRaw !== '[]' && histPendingRaw !== 'null');
+      if (!hasHistPending) {
+        const histRaw = window.localStorage.getItem('lgplast_hist_dispatch_uploads_v1');
+        if (histRaw) {
+          window.localStorage.removeItem('lgplast_hist_dispatch_uploads_v1');
+          totalChars -= 'lgplast_hist_dispatch_uploads_v1'.length + histRaw.length;
+        }
+      }
+    }
+  } catch {}
+}
+
+ensureLocalStorageHeadroomForAuth();
+
 const app = initializeApp(firebaseConfig);
 const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
 
@@ -62,9 +157,7 @@ function createFirestoreInstance() {
       {
         ignoreUndefinedProperties: true,
         experimentalAutoDetectLongPolling: true,
-        localCache: persistentLocalCache({
-          tabManager: persistentMultipleTabManager(),
-        }),
+        localCache: memoryLocalCache(),
       },
       dbId
     );
@@ -91,6 +184,30 @@ export const storage = getStorage(app);
 export const googleProvider = new GoogleAuthProvider();
 
 export const PRIMARY_ADMIN_EMAIL = 'h250862h@hit.ac.zw';
+export const SECONDARY_ROOT_ADMIN_EMAIL = 'farooq@lg.com';
+export const PRIMARY_ADMIN_EMAILS = [
+  PRIMARY_ADMIN_EMAIL,
+  SECONDARY_ROOT_ADMIN_EMAIL,
+] as const;
+
+export function isPrimaryAdminEmail(email?: string | null): boolean {
+  const norm = (email || '').trim().toLowerCase();
+  if (!norm) return false;
+  return PRIMARY_ADMIN_EMAILS.some((adminEmail) => adminEmail.toLowerCase() === norm);
+}
+
+function getCanonicalPrimaryAdminEmail(email?: string | null): string {
+  const norm = (email || '').trim().toLowerCase();
+  return (
+    PRIMARY_ADMIN_EMAILS.find((adminEmail) => adminEmail.toLowerCase() === norm) ||
+    norm ||
+    PRIMARY_ADMIN_EMAIL
+  );
+}
+
+export function isSystemMasterUid(uid?: string | null): boolean {
+  return uid === 'admin-master' || uid === 'admin-master-farooq';
+}
 
 let pendingAuthPromise: Promise<boolean> | null = null;
 
@@ -592,7 +709,7 @@ export function isCreatedPlantAccountEmail(
 ): boolean {
   const normEmail = (email || '').trim().toLowerCase();
   if (!normEmail) return false;
-  if (normEmail === PRIMARY_ADMIN_EMAIL.toLowerCase()) return true;
+  if (isPrimaryAdminEmail(normEmail)) return true;
 
   const users = plantUsersList || getLocalPlantUsers();
   const matched = users.find((u) => u.email.trim().toLowerCase() === normEmail);
@@ -641,7 +758,7 @@ async function syncMatchedPlantUserDocsByEmailServerSide(
     const qSnap = await getDocsFromServer(q).catch(() => getDocs(q));
     const writes: Promise<void>[] = [];
     qSnap.forEach((d) => {
-      if (d.id === 'admin-master') return;
+      if (isSystemMasterUid(d.id)) return;
       writes.push(
         setDocWithTimeout(
           doc(targetDb, 'plant_users', d.id),
@@ -663,12 +780,17 @@ async function ensurePrimaryAdminPlantUserDoc(
   displayName?: string | null
 ) {
   const normEmail = email.trim().toLowerCase();
-  if (normEmail !== PRIMARY_ADMIN_EMAIL.toLowerCase() || !uid) return;
+  if (!isPrimaryAdminEmail(normEmail) || !uid) return;
+  const canonicalEmail = getCanonicalPrimaryAdminEmail(normEmail);
   const nowMs = Date.now();
   const masterRecord: PlantUserAccount = {
     uid,
-    email: PRIMARY_ADMIN_EMAIL,
-    displayName: (displayName || '').trim() || 'Plant Administrator',
+    email: canonicalEmail,
+    displayName:
+      (displayName || '').trim() ||
+      (canonicalEmail === SECONDARY_ROOT_ADMIN_EMAIL
+        ? 'Farooq (Plant Administrator)'
+        : 'Plant Administrator'),
     role: 'Plant Administrator',
     department: 'Management',
     permissions: { ...FULL_ADMIN_PERMISSIONS },
@@ -697,7 +819,7 @@ async function ensurePrimaryAdminPlantUserDoc(
       const cleanMaster = deepSanitizeForFirestore(masterRecord);
       await setDocWithTimeout(ref, cleanMaster, { merge: true });
       await setDocWithTimeout(
-        doc(db, PLANT_USER_INVITES_COLLECTION, emailToInviteId(PRIMARY_ADMIN_EMAIL)),
+        doc(db, PLANT_USER_INVITES_COLLECTION, emailToInviteId(canonicalEmail)),
         cleanMaster,
         { merge: true }
       ).catch(() => {});
@@ -849,7 +971,7 @@ export async function ensureActiveStaffCloudClaim(): Promise<boolean> {
       const normEmail = (current.email || '').trim().toLowerCase();
       if (!normEmail) return false;
 
-      if (normEmail === PRIMARY_ADMIN_EMAIL.toLowerCase()) {
+      if (isPrimaryAdminEmail(normEmail)) {
         await ensurePrimaryAdminPlantUserDoc(
           current.uid,
           normEmail,
@@ -926,12 +1048,12 @@ export async function refreshPrimaryAdminVerificationStatus(): Promise<{
   await auth.currentUser.reload().catch(() => {});
   await auth.currentUser.getIdToken(true).catch(() => {});
   if (
-    auth.currentUser.email?.trim().toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase() &&
+    isPrimaryAdminEmail(auth.currentUser.email) &&
     auth.currentUser.emailVerified
   ) {
     await ensurePrimaryAdminPlantUserDoc(
       auth.currentUser.uid,
-      auth.currentUser.email,
+      auth.currentUser.email!,
       true,
       auth.currentUser.displayName
     );
@@ -956,7 +1078,7 @@ async function finalizeAuthenticatedPlantSession(
   signInMethodHint?: 'password' | 'google'
 ) {
   const email = (firebaseUser.email || normalizedHintEmail || '').trim().toLowerCase();
-  const isMaster = email === PRIMARY_ADMIN_EMAIL.toLowerCase();
+  const isMaster = isPrimaryAdminEmail(email);
   const isPasswordLogin =
     signInMethodHint === 'password' ||
     Boolean(firebaseUser.providerData?.some((p) => p.providerId === 'password'));
@@ -1118,7 +1240,7 @@ export function resolveUserPermissions(
   _displayName?: string | null
 ): UserPermissions {
   const normEmail = (email || '').trim().toLowerCase();
-  if (normEmail === PRIMARY_ADMIN_EMAIL.toLowerCase()) {
+  if (isPrimaryAdminEmail(normEmail)) {
     return { ...FULL_ADMIN_PERMISSIONS };
   }
 
@@ -1243,6 +1365,7 @@ export async function setOrLinkCurrentUserPassword(
 }
 
 export async function loginWithEmail(identifier: string, pass: string) {
+  ensureLocalStorageHeadroomForAuth();
   const rawIdent = identifier.trim().toLowerCase();
   const normEmail = normalizePlantLoginIdentifier(identifier);
   const trimmedPass = pass.trim();
@@ -1311,7 +1434,19 @@ export async function verifyAdminCredentialsOnly(
 
   try {
     const cred = await signInWithEmailAndPassword(verifyAuth, normEmail, trimmedPass);
-    verifyDb = getFirestore(verifyApp, dbId);
+    try {
+      verifyDb = initializeFirestore(
+        verifyApp,
+        {
+          ignoreUndefinedProperties: true,
+          experimentalAutoDetectLongPolling: true,
+          localCache: memoryLocalCache(),
+        },
+        dbId
+      );
+    } catch {
+      verifyDb = getFirestore(verifyApp, dbId);
+    }
     let matched: PlantUserAccount | undefined;
 
     try {
@@ -1332,7 +1467,7 @@ export async function verifyAdminCredentialsOnly(
       } catch {}
     }
 
-    const isPrimary = normEmail === PRIMARY_ADMIN_EMAIL.toLowerCase();
+    const isPrimary = isPrimaryAdminEmail(normEmail);
     const isAdminOrHod =
       isPrimary ||
       Boolean(
@@ -1396,11 +1531,7 @@ export async function logoutUser() {
 /**
  * Local cache of registered plant users
  */
-export function getLocalPlantUsers(): PlantUserAccount[] {
-  try {
-    const raw = localStorage.getItem('dt_plant_users');
-    if (raw) return JSON.parse(raw);
-  } catch {}
+function getDefaultMasterAdminList(): PlantUserAccount[] {
   return [
     {
       uid: 'admin-master',
@@ -1412,8 +1543,34 @@ export function getLocalPlantUsers(): PlantUserAccount[] {
       createdBy: 'System Root',
       createdAt: '2026-01-01T00:00:00.000Z',
       status: 'active',
+      revoked: false,
+    },
+    {
+      uid: 'admin-master-farooq',
+      email: SECONDARY_ROOT_ADMIN_EMAIL,
+      displayName: 'Farooq (Plant Administrator)',
+      role: 'Plant Administrator',
+      department: 'Management',
+      permissions: { ...FULL_ADMIN_PERMISSIONS },
+      createdBy: 'System Root',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      status: 'active',
+      revoked: false,
     },
   ];
+}
+
+export function getLocalPlantUsers(): PlantUserAccount[] {
+  try {
+    const raw = localStorage.getItem('dt_plant_users');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return ensureSystemMasterAdminInList(parsed);
+      }
+    }
+  } catch {}
+  return getDefaultMasterAdminList();
 }
 
 const PLANT_USERS_PENDING_KEY = 'dt_plant_users_pending_v1';
@@ -1435,7 +1592,7 @@ function getPendingPlantUsersQueue(): string[] {
 }
 
 function addPendingPlantUser(uid: string) {
-  if (!uid || uid === 'admin-master') return;
+  if (!uid || isSystemMasterUid(uid)) return;
   try {
     const q = getPendingPlantUsersQueue();
     if (!q.includes(uid)) {
@@ -1459,7 +1616,7 @@ export function repairPendingPlantUsersQueue(): number {
     const byUid = new Map(local.map((u) => [u.uid, u]));
     const cleaned = queue.filter((uid) => {
       const u = byUid.get(uid);
-      if (!u || uid === 'admin-master') return false;
+      if (!u || isSystemMasterUid(uid)) return false;
       if (u.sy && (!u.upd || u.sy >= u.upd)) return false;
       return true;
     });
@@ -1497,7 +1654,7 @@ function queueLocalPlantUsersMissingFromRemote(
   const remoteMap = new Map(remote.map((u) => [u.uid, u]));
   let mutated = false;
   const next = merged.map((u) => {
-    if (!u?.uid || u.uid === 'admin-master') return u;
+    if (!u?.uid || isSystemMasterUid(u.uid)) return u;
     const r = remoteMap.get(u.uid);
     const needsUpload = !r || (u.upd || 0) > (r.upd || 0);
     if (needsUpload) {
@@ -1513,29 +1670,34 @@ function queueLocalPlantUsersMissingFromRemote(
 }
 
 function ensureSystemMasterAdminInList(list: PlantUserAccount[]): PlantUserAccount[] {
-  if (list.some((u) => u.email.toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase())) {
-    return list;
-  }
-  return [
-    {
-      uid: 'admin-master',
-      email: PRIMARY_ADMIN_EMAIL,
-      displayName: 'Plant Administrator',
-      role: 'Plant Administrator',
-      department: 'Management',
+  const normalized = list.map((u) => {
+    const normEmail = (u?.email || '').trim().toLowerCase();
+    if (!isPrimaryAdminEmail(normEmail)) return u;
+    return {
+      ...u,
+      email: getCanonicalPrimaryAdminEmail(normEmail),
+      role: 'Plant Administrator' as PlantRole,
+      department: u.department || 'Management',
       permissions: { ...FULL_ADMIN_PERMISSIONS },
-      createdBy: 'System Root',
-      createdAt: '2026-01-01T00:00:00.000Z',
-      status: 'active',
-    },
-    ...list,
-  ];
+      status: 'active' as const,
+      revoked: false,
+    };
+  });
+
+  const defaults = getDefaultMasterAdminList();
+  const missing = defaults.filter(
+    (def) =>
+      !normalized.some(
+        (u) => (u?.email || '').trim().toLowerCase() === def.email.toLowerCase()
+      )
+  );
+  return [...missing, ...normalized];
 }
 
 function isRealAuthUid(uid?: string): boolean {
   return Boolean(
     uid &&
-      uid !== 'admin-master' &&
+      !isSystemMasterUid(uid) &&
       !uid.startsWith('invite_') &&
       !uid.startsWith('staff_')
   );
@@ -1601,7 +1763,7 @@ export async function flushPendingPlantUsers(): Promise<number> {
   local.forEach((u) => {
     if (
       u?.uid &&
-      u.uid !== 'admin-master' &&
+      !isSystemMasterUid(u.uid) &&
       (!u.sy || (u.upd && u.upd > u.sy))
     ) {
       pendingSet.add(u.uid);
@@ -1645,7 +1807,7 @@ export async function flushPendingPlantUsers(): Promise<number> {
 function isCurrentSignedInUserAdminHint(): boolean {
   const email = (auth.currentUser?.email || getActiveSessionUser()?.email || '').trim().toLowerCase();
   if (!email) return false;
-  if (email === PRIMARY_ADMIN_EMAIL.toLowerCase()) return true;
+  if (isPrimaryAdminEmail(email)) return true;
   const cached = getLocalPlantUsers().find((u) => u.email.trim().toLowerCase() === email);
   return Boolean(
     cached &&
@@ -1703,7 +1865,7 @@ export async function fetchPlantUsersDirectory(): Promise<PlantUserAccount[]> {
           ownAccount = { ...inv, uid: currentUid, sy: inv.sy || inv.upd || 1 };
         }
       }
-      if (!ownAccount && currentEmail && currentEmail !== PRIMARY_ADMIN_EMAIL.toLowerCase()) {
+      if (!ownAccount && currentEmail && !isPrimaryAdminEmail(currentEmail)) {
         ownAccount = await autoProvisionOpenPlantUserProfile(
           currentUid,
           currentEmail,
@@ -1714,7 +1876,7 @@ export async function fetchPlantUsersDirectory(): Promise<PlantUserAccount[]> {
     } catch {}
 
     const isAdminUser =
-      currentEmail === PRIMARY_ADMIN_EMAIL.toLowerCase() ||
+      isPrimaryAdminEmail(currentEmail) ||
       Boolean(
         ownAccount &&
           ownAccount.status !== 'suspended' &&
@@ -1722,7 +1884,7 @@ export async function fetchPlantUsersDirectory(): Promise<PlantUserAccount[]> {
           (ownAccount.role === 'Plant Administrator' || ownAccount.role === 'Production HOD')
       );
 
-    if (currentEmail === PRIMARY_ADMIN_EMAIL.toLowerCase()) {
+    if (isPrimaryAdminEmail(currentEmail)) {
       await ensurePrimaryAdminPlantUserDoc(
         currentUid,
         currentEmail,
@@ -1787,7 +1949,7 @@ export async function fetchPlantUsersDirectory(): Promise<PlantUserAccount[]> {
 function isAuthorizedAdminEmail(email: string): boolean {
   const norm = normalizePlantLoginIdentifier(email);
   if (!norm) return false;
-  if (norm === PRIMARY_ADMIN_EMAIL.toLowerCase()) return true;
+  if (isPrimaryAdminEmail(norm)) return true;
   const staff = getLocalPlantUsers().find((u) => u.email.trim().toLowerCase() === norm);
   if (
     staff &&
@@ -2073,7 +2235,7 @@ export async function adminCreateOperatorAccount(
 
   try {
     await ensureFirebaseAuth().catch(() => false);
-    let createdUid = existingLocal?.uid && existingLocal.uid !== 'admin-master'
+    let createdUid = existingLocal?.uid && !isSystemMasterUid(existingLocal.uid)
       ? existingLocal.uid
       : `invite_${inviteId}`;
     let linkedExistingAuth = false;
@@ -2100,7 +2262,7 @@ export async function adminCreateOperatorAccount(
           } catch {
             passwordMismatchInAuth = true;
             createdUid =
-              existingLocal?.uid && existingLocal.uid !== 'admin-master'
+              existingLocal?.uid && !isSystemMasterUid(existingLocal.uid)
                 ? existingLocal.uid
                 : `invite_${inviteId}`;
             if (
@@ -2199,16 +2361,27 @@ export async function adminCreateOperatorAccount(
           adminAuthorizerEmail.trim().toLowerCase(),
           adminPassword.trim()
         );
-        adminSecondaryDb = getFirestore(secondaryApp, dbId);
+        try {
+          adminSecondaryDb = initializeFirestore(
+            secondaryApp,
+            {
+              ignoreUndefinedProperties: true,
+              experimentalAutoDetectLongPolling: true,
+              localCache: memoryLocalCache(),
+            },
+            dbId
+          );
+        } catch {
+          adminSecondaryDb = getFirestore(secondaryApp, dbId);
+        }
         await writeUserDocs(adminSecondaryDb);
-        if (
-          adminAuthorizerEmail.trim().toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase()
-        ) {
+        const authorizerNorm = adminAuthorizerEmail.trim().toLowerCase();
+        if (isPrimaryAdminEmail(authorizerNorm)) {
           await setDocWithTimeout(
             doc(adminSecondaryDb, 'plant_users', adminCred.user.uid),
             deepSanitizeForFirestore({
               uid: adminCred.user.uid,
-              email: PRIMARY_ADMIN_EMAIL,
+              email: getCanonicalPrimaryAdminEmail(authorizerNorm),
               displayName: adminCred.user.displayName || 'Plant Administrator',
               role: 'Plant Administrator',
               department: 'Management',
@@ -2287,23 +2460,25 @@ export async function adminUpdateUserAccess(
   }
 
   const normEmail = targetUser.email.trim().toLowerCase();
+  const isRootMaster = isPrimaryAdminEmail(normEmail);
   const nextDisplayName = updates.displayName?.trim() || targetUser.displayName;
-  const nextStatus = updates.status || targetUser.status || 'active';
+  const nextStatus = isRootMaster ? 'active' : updates.status || targetUser.status || 'active';
   const nowMs = Date.now();
 
   const updatedAccount: PlantUserAccount = {
     ...targetUser,
     email: normEmail,
     displayName: nextDisplayName,
-    role: updates.role,
-    department: updates.department,
-    permissions:
-      nextStatus === 'suspended'
-        ? { ...ZERO_PERMISSIONS }
-        : { ...ZERO_PERMISSIONS, ...updates.permissions },
+    role: isRootMaster ? 'Plant Administrator' : updates.role,
+    department: isRootMaster ? 'Management' : updates.department,
+    permissions: isRootMaster
+      ? { ...FULL_ADMIN_PERMISSIONS }
+      : nextStatus === 'suspended'
+      ? { ...ZERO_PERMISSIONS }
+      : { ...ZERO_PERMISSIONS, ...updates.permissions },
     status: nextStatus,
-    revoked: nextStatus === 'suspended',
-    revokedAt: nextStatus === 'suspended' ? new Date(nowMs).toISOString() : undefined,
+    revoked: isRootMaster ? false : nextStatus === 'suspended',
+    revokedAt: !isRootMaster && nextStatus === 'suspended' ? new Date(nowMs).toISOString() : undefined,
     upd: nowMs,
     sy: 0,
   };
@@ -2359,7 +2534,7 @@ export async function adminUpdateUserAccess(
 function resolveActivatedAccountPermissions(acc: PlantUserAccount): UserPermissions {
   const normEmail = (acc.email || '').trim().toLowerCase();
   const displayLower = (acc.displayName || '').trim().toLowerCase();
-  if (normEmail === PRIMARY_ADMIN_EMAIL.toLowerCase() || acc.role === 'Plant Administrator') {
+  if (isPrimaryAdminEmail(normEmail) || acc.role === 'Plant Administrator') {
     return { ...FULL_ADMIN_PERMISSIONS };
   }
   if (acc.role === 'Production HOD') {
@@ -2413,10 +2588,10 @@ export async function unblockAndCreateAllAccountsInApk(
     throw new Error('Sign in with your Firebase Administrator session first to restore all accounts.');
   }
 
-  if (auth.currentUser.email?.trim().toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase()) {
+  if (isPrimaryAdminEmail(auth.currentUser.email)) {
     await ensurePrimaryAdminPlantUserDoc(
       auth.currentUser.uid,
-      auth.currentUser.email,
+      auth.currentUser.email!,
       Boolean(auth.currentUser.emailVerified),
       auth.currentUser.displayName
     );
@@ -2427,7 +2602,7 @@ export async function unblockAndCreateAllAccountsInApk(
   const docIdsByEmail = new Map<string, Set<string>>();
   const recordDocEmail = (docId: string, rawEmail?: string) => {
     const em = (rawEmail || '').trim().toLowerCase();
-    if (!em || docId === 'admin-master') return;
+    if (!em || isSystemMasterUid(docId)) return;
     if (!docIdsByEmail.has(em)) docIdsByEmail.set(em, new Set());
     docIdsByEmail.get(em)!.add(docId);
   };
@@ -2473,17 +2648,21 @@ export async function unblockAndCreateAllAccountsInApk(
   let lastError: string | undefined;
 
   const updatedList: PlantUserAccount[] = [];
+  const signedInMasterEmail = (auth.currentUser.email || '').trim().toLowerCase();
   try {
     for (const acc of currentList) {
       const normEmail = (acc.email || '').trim().toLowerCase();
       if (!normEmail) continue;
 
-      const isMasterRow = normEmail === PRIMARY_ADMIN_EMAIL.toLowerCase();
+      const isMasterRow = isPrimaryAdminEmail(normEmail);
+      const isSignedInAsThisMaster = isMasterRow && normEmail === signedInMasterEmail;
 
       let resolvedUid =
-        isMasterRow && acc.uid === 'admin-master'
+        isSignedInAsThisMaster && isSystemMasterUid(acc.uid)
           ? auth.currentUser.uid
-          : acc.uid || `invite_${emailToInviteId(normEmail)}`;
+          : !isSystemMasterUid(acc.uid) && acc.uid
+          ? acc.uid
+          : `invite_${emailToInviteId(normEmail)}`;
 
       if (!isMasterRow && secondaryAuth && hasBulkPassword) {
         try {
@@ -2528,7 +2707,7 @@ export async function unblockAndCreateAllAccountsInApk(
       const inviteId = emailToInviteId(normEmail);
       try {
         const payload = deepSanitizeForFirestore({ ...activated, sy: nowMs });
-        if (resolvedUid !== 'admin-master') {
+        if (!isSystemMasterUid(resolvedUid)) {
           await setDocWithTimeout(doc(db, 'plant_users', resolvedUid), payload, { merge: true });
         }
         await setDocWithTimeout(
@@ -2617,11 +2796,12 @@ export async function activateTakuAndAdminAccountsInApk(
   );
   const currentDirectory = await fetchPlantUsersDirectory().catch(() => getLocalPlantUsers());
   const nowMs = Date.now();
+  const signedInMasterEmail = (auth.currentUser.email || '').trim().toLowerCase();
 
   // 1. Activate ALL Admin & Production HOD accounts online across all matching UID docs
   const adminTargets = currentDirectory.filter(
     (u) =>
-      u.email.trim().toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase() ||
+      isPrimaryAdminEmail(u.email) ||
       u.role === 'Plant Administrator' ||
       u.role === 'Production HOD'
   );
@@ -2629,11 +2809,14 @@ export async function activateTakuAndAdminAccountsInApk(
   for (const adm of adminTargets) {
     const normEmail = adm.email.trim().toLowerCase();
     if (!normEmail) continue;
-    const isMaster = normEmail === PRIMARY_ADMIN_EMAIL.toLowerCase();
+    const isMaster = isPrimaryAdminEmail(normEmail);
+    const isSignedInAsThisMaster = isMaster && normEmail === signedInMasterEmail;
     const resolvedUid =
-      isMaster && adm.uid === 'admin-master'
+      isSignedInAsThisMaster && isSystemMasterUid(adm.uid)
         ? auth.currentUser.uid
-        : adm.uid || `invite_${emailToInviteId(normEmail)}`;
+        : !isSystemMasterUid(adm.uid) && adm.uid
+        ? adm.uid
+        : `invite_${emailToInviteId(normEmail)}`;
     const updatedAdm: PlantUserAccount = {
       ...adm,
       uid: resolvedUid,
@@ -2649,7 +2832,7 @@ export async function activateTakuAndAdminAccountsInApk(
     };
     const payload = deepSanitizeForFirestore(updatedAdm);
     const invId = emailToInviteId(normEmail);
-    if (resolvedUid !== 'admin-master') {
+    if (!isSystemMasterUid(resolvedUid)) {
       await setDocWithTimeout(doc(db, 'plant_users', resolvedUid), payload, { merge: true }).catch(() => {});
     }
     await setDocWithTimeout(doc(db, PLANT_USER_INVITES_COLLECTION, invId), payload, { merge: true }).catch(() => {});
@@ -2747,11 +2930,12 @@ export async function activateTakuAndAdminAccountsInApk(
  * Syncs immediately across all devices so the revoked user is locked out everywhere.
  */
 export async function deletePlantUserAccount(uid: string) {
-  if (!uid || uid === 'admin-master') return;
+  if (!uid || isSystemMasterUid(uid)) return;
   const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
   const stored = getLocalPlantUsers();
   const existing = stored.find((u) => u.uid === uid);
+  if (existing && isPrimaryAdminEmail(existing.email)) return;
 
   const revokedRecord: PlantUserAccount = existing
     ? {
