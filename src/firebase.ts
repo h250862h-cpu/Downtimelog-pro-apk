@@ -596,7 +596,10 @@ export function isCreatedPlantAccountEmail(
 
   const users = plantUsersList || getLocalPlantUsers();
   const matched = users.find((u) => u.email.trim().toLowerCase() === normEmail);
-  return Boolean(matched && matched.status !== 'suspended' && !matched.revoked);
+  if (matched && (matched.status === 'suspended' || matched.revoked)) {
+    return false;
+  }
+  return true;
 }
 
 export const PLANT_USER_INVITES_COLLECTION = 'plant_user_invites';
@@ -730,23 +733,16 @@ async function fetchActiveInviteForEmail(
 async function tryClaimPlantUserInviteDoc(
   uid: string,
   email: string,
-  emailVerified: boolean,
-  signInProvider: 'password' | 'google' = emailVerified ? 'google' : 'password',
+  _emailVerified: boolean,
+  _signInProvider: 'password' | 'google' = _emailVerified ? 'google' : 'password',
   existingOwn?: PlantUserAccount | null
 ): Promise<PlantUserAccount | null> {
   const normEmail = email.trim().toLowerCase();
   if (!uid || !normEmail) return null;
-  if (!emailVerified && signInProvider !== 'password') return null;
 
   try {
     const invite = await fetchActiveInviteForEmail(uid, normEmail);
     if (!invite || invite.status === 'suspended' || invite.revoked) return null;
-    const isInternalPlantDomain =
-      normEmail.endsWith('@plant.co.zw') || normEmail.endsWith('@plant.com');
-    const passwordClaimAllowed =
-      signInProvider === 'password' &&
-      (invite.authMethod === 'password' || (!invite.authMethod && isInternalPlantDomain));
-    if (!emailVerified && !passwordClaimAllowed) return null;
 
     if (
       existingOwn &&
@@ -798,11 +794,50 @@ async function tryClaimPlantUserInviteDoc(
   }
 }
 
+async function autoProvisionOpenPlantUserProfile(
+  uid: string,
+  email: string,
+  signInProvider: 'password' | 'google',
+  displayName?: string | null
+): Promise<PlantUserAccount> {
+  const normEmail = email.trim().toLowerCase();
+  const nowMs = Date.now();
+  const openAccount: PlantUserAccount = {
+    uid,
+    email: normEmail,
+    displayName: (displayName || '').trim() || normEmail.split('@')[0].toUpperCase(),
+    role: 'Machine Operator',
+    department: 'Plant Floor',
+    permissions: getDefaultPermissionsForRole('Machine Operator'),
+    createdBy: 'Firebase Auth Self-Login',
+    createdAt: new Date(nowMs).toISOString(),
+    status: 'active',
+    authMethod: signInProvider === 'password' ? 'password' : 'google_only',
+    upd: nowMs,
+    sy: 0,
+    revoked: false,
+  };
+  cacheVerifiedUserLocally(openAccount);
+  try {
+    const syncTs = Math.max(Date.now(), nowMs);
+    const payload = deepSanitizeForFirestore({ ...openAccount, sy: syncTs });
+    await setDocWithTimeout(doc(db, 'plant_users', uid), payload, { merge: true });
+    const syncedAccount: PlantUserAccount = { ...openAccount, sy: syncTs };
+    cacheVerifiedUserLocally(syncedAccount);
+    clearFirestorePathBlockedByRules('plant_users');
+    resetFirestorePathAccessCache();
+    return syncedAccount;
+  } catch {
+    return openAccount;
+  }
+}
+
 let inFlightStaffClaim: Promise<boolean> | null = null;
 
 /**
- * Self-heals an authenticated user's Firestore `plant_users/{uid}` clearance document
- * if it was missing, suspended before activation, or outdated relative to an active invite.
+ * Self-heals an authenticated user's Firestore `plant_users/{uid}` clearance document:
+ * claims any Admin invite if present, or auto-creates a standard non-admin floor profile
+ * so every created Firebase Auth account accesses the APK and syncs online with zero blocks.
  */
 export async function ensureActiveStaffCloudClaim(): Promise<boolean> {
   if (inFlightStaffClaim) return inFlightStaffClaim;
@@ -836,8 +871,11 @@ export async function ensureActiveStaffCloudClaim(): Promise<boolean> {
           ? { ...(ownSnap.data() as PlantUserAccount), uid: current.uid }
           : null;
 
+      if (ownAccount && (ownAccount.status === 'suspended' || ownAccount.revoked)) {
+        return false;
+      }
+
       if (ownAccount && ownAccount.status !== 'suspended' && !ownAccount.revoked) {
-        // Also check if an Admin updated permissions/role on the invite after ownSnap was created
         const synced = await tryClaimPlantUserInviteDoc(
           current.uid,
           normEmail,
@@ -863,7 +901,14 @@ export async function ensureActiveStaffCloudClaim(): Promise<boolean> {
         resetFirestorePathAccessCache();
         return true;
       }
-      return false;
+
+      await autoProvisionOpenPlantUserProfile(
+        current.uid,
+        normEmail,
+        signInMethod,
+        current.displayName
+      );
+      return true;
     } catch {
       return false;
     } finally {
@@ -915,6 +960,7 @@ async function finalizeAuthenticatedPlantSession(
   const isPasswordLogin =
     signInMethodHint === 'password' ||
     Boolean(firebaseUser.providerData?.some((p) => p.providerId === 'password'));
+  const signInMethod: 'password' | 'google' = isPasswordLogin ? 'password' : 'google';
 
   if (isMaster) {
     await ensurePrimaryAdminPlantUserDoc(
@@ -933,21 +979,13 @@ async function finalizeAuthenticatedPlantSession(
       firebaseUser.uid,
       email,
       Boolean(firebaseUser.emailVerified),
-      isPasswordLogin ? 'password' : 'google',
+      signInMethod,
       existingOwn
     );
   }
 
-  const latestUsers = await fetchPlantUsersDirectory();
-  const matched = latestUsers.find((u) => u.email.trim().toLowerCase() === email);
-
-  if (!isMaster && !matched) {
-    setActiveSessionUser(null);
-    await signOut(auth).catch(() => {});
-    throw new Error(
-      `BLOCKED_UNREGISTERED_ACCOUNT:${email}:Access Denied — Only accounts created inside the APK by the Plant Administrator can sign in.`
-    );
-  }
+  let latestUsers = await fetchPlantUsersDirectory();
+  let matched = latestUsers.find((u) => u.email.trim().toLowerCase() === email);
 
   if (!isMaster && (matched?.status === 'suspended' || matched?.revoked)) {
     setActiveSessionUser(null);
@@ -957,11 +995,23 @@ async function finalizeAuthenticatedPlantSession(
     );
   }
 
+  if (!isMaster && !matched && email) {
+    matched = await autoProvisionOpenPlantUserProfile(
+      firebaseUser.uid,
+      email,
+      signInMethod,
+      firebaseUser.displayName
+    );
+    latestUsers = getLocalPlantUsers();
+  }
+
   const resolvedDisplayName =
     matched?.displayName ||
     firebaseUser.displayName ||
     (isMaster ? 'PLANT ADMINISTRATOR' : email.split('@')[0].toUpperCase());
-  const resolvedRole: PlantRole = isMaster ? 'Plant Administrator' : matched!.role;
+  const resolvedRole: PlantRole = isMaster
+    ? 'Plant Administrator'
+    : matched?.role || 'Machine Operator';
   resetFirestorePathAccessCache();
   const session: PlantSessionUser = {
     uid: firebaseUser.uid,
@@ -1085,7 +1135,7 @@ export function resolveUserPermissions(
     return getDefaultPermissionsForRole(matched.role);
   }
 
-  return { ...ZERO_PERMISSIONS };
+  return getDefaultPermissionsForRole((_fallbackRole as PlantRole) || 'Machine Operator');
 }
 
 export function getActiveSessionUser(): PlantSessionUser | null {
@@ -1629,7 +1679,7 @@ export async function fetchPlantUsersDirectory(): Promise<PlantUserAccount[]> {
         const raw = ownSnap.data() as PlantUserAccount;
         ownAccount = { ...raw, uid: raw.uid || ownSnap.id, sy: raw.sy || raw.upd || 1 };
       }
-      if (currentEmail && (auth.currentUser.emailVerified || isPasswordUser)) {
+      if (currentEmail) {
         const synced = await tryClaimPlantUserInviteDoc(
           currentUid,
           currentEmail,
@@ -1652,6 +1702,14 @@ export async function fetchPlantUsersDirectory(): Promise<PlantUserAccount[]> {
         if (inv) {
           ownAccount = { ...inv, uid: currentUid, sy: inv.sy || inv.upd || 1 };
         }
+      }
+      if (!ownAccount && currentEmail && currentEmail !== PRIMARY_ADMIN_EMAIL.toLowerCase()) {
+        ownAccount = await autoProvisionOpenPlantUserProfile(
+          currentUid,
+          currentEmail,
+          isPasswordUser ? 'password' : 'google',
+          auth.currentUser.displayName
+        );
       }
     } catch {}
 

@@ -475,6 +475,29 @@ export async function evaluateAndDispatchPushNotifications(
           urgent: true,
         });
       });
+
+    // 7B. Diesel Declined -> Notify Driver / Requester across devices
+    const nowMs = now.getTime();
+    dieselRequests
+      .filter(
+        (r) =>
+          !r.isHistoricalCsv &&
+          r.status === 'REJECTED' &&
+          (r.date === todayStr || (typeof r.upd === 'number' && nowMs - r.upd <= 24 * 3600 * 1000))
+      )
+      .slice(0, 4)
+      .forEach((r) => {
+        candidates.push({
+          tag: `PUSH_DSL_REJ_${r.id}_${r.upd || 0}`,
+          title: `Diesel Request Declined (${r.requestNo})`,
+          body: `${r.vehicleOrForklift} (${r.requestedLitres} L) declined by ${
+            r.hodApprovedBy || 'Production HOD'
+          }${r.hodNotes ? `: ${r.hodNotes}` : '.'}`,
+          targetTab: 'diesel',
+          dieselSubTab: 'request',
+          urgent: true,
+        });
+      });
   }
 
   // 8. Scheduled Dispatch Update Reminders (06:30 & 15:45)

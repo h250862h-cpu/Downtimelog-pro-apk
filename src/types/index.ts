@@ -651,9 +651,15 @@ export function getDefaultPermissionsForRole(role: PlantRole): UserPermissions {
         viewMachineStatus: true,
         logDowntime: true,
         viewDailyHours: true,
+        dispatchShiftEntry: true,
+        dieselFuelRequest: true,
+        dieselGRN: true,
         sopFloorAccess: true,
         sopScrapSend: true,
         sopHandoverAccess: true,
+        powerGenAccess: true,
+        qualityTrialsAccess: true,
+        tqmAccess: true,
       };
     case 'Operator Assistant':
     default:
@@ -662,8 +668,12 @@ export function getDefaultPermissionsForRole(role: PlantRole): UserPermissions {
         viewMachineStatus: true,
         logDowntime: true,
         viewDailyHours: true,
+        dispatchShiftEntry: true,
+        dieselFuelRequest: true,
+        dieselGRN: true,
         sopFloorAccess: true,
         sopScrapSend: true,
+        sopHandoverAccess: true,
       };
   }
 }

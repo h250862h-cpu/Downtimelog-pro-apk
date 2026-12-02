@@ -47,6 +47,11 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/plant_users/$(request.auth.uid)).data;
     }
 
+    function isExplicitlySuspended() {
+      return hasUserDoc()
+        && (userDoc().status == 'suspended' || userDoc().revoked == true);
+    }
+
     function isActiveUserDoc() {
       return hasUserDoc()
         && userDoc().status != 'suspended'
@@ -61,7 +66,7 @@ service cloud.firestore {
     }
 
     function isActiveStaff() {
-      return isSignedIn() && (isVerifiedPrimaryAdmin() || isActiveUserDoc());
+      return isSignedIn() && (isVerifiedPrimaryAdmin() || !isExplicitlySuspended());
     }
 
     function isValidPlantUser(data) {
@@ -99,29 +104,13 @@ service cloud.firestore {
     function hasEmailClaimAccess() {
       return isSignedIn()
         && request.auth.token.email is string
-        && request.auth.token.email.size() >= 3
-        && (
-          request.auth.token.email_verified == true
-          || request.auth.token.firebase.sign_in_provider == 'password'
-        );
+        && request.auth.token.email.size() >= 3;
     }
 
-    function canClaimWithDocAuth(docData) {
-      return request.auth.token.email_verified == true
-        || (
-          request.auth.token.firebase.sign_in_provider == 'password'
-          && (
-            ('authMethod' in docData && docData.authMethod == 'password')
-            || (!('authMethod' in docData) && isInternalPlantEmail(request.auth.token.email))
-          )
-        );
-    }
-
-    function matchesActiveInviteRecord(userId, inviteData) {
+    function matchesActiveInviteRecord(inviteData) {
       return inviteData.email == request.auth.token.email.lower()
         && inviteData.status == 'active'
         && inviteData.revoked != true
-        && canClaimWithDocAuth(inviteData)
         && incoming().uid == request.auth.uid
         && incoming().email == request.auth.token.email.lower()
         && incoming().role == inviteData.role
@@ -129,6 +118,30 @@ service cloud.firestore {
         && (!('permissions' in inviteData) || incoming().permissions == inviteData.permissions)
         && incoming().status == 'active'
         && incoming().revoked == false;
+    }
+
+    function isNonPrivilegedIncomingPermissions(data) {
+      return !('permissions' in data)
+        || (
+          data.permissions is map
+          && data.permissions.get('manageMachinesAndSync', false) == false
+          && data.permissions.get('dispatchHODConfirm', false) == false
+          && data.permissions.get('dieselHODApprove', false) == false
+          && data.permissions.get('dieselExportExcel', false) == false
+          && data.permissions.get('productionReportAccess', false) == false
+        );
+    }
+
+    function canSelfRegisterStandardUser(userId) {
+      return hasEmailClaimAccess()
+        && userId == request.auth.uid
+        && !hasUserDoc()
+        && incoming().uid == request.auth.uid
+        && incoming().email == request.auth.token.email.lower()
+        && !(incoming().role in ['Plant Administrator', 'Production HOD'])
+        && (!('status' in incoming()) || incoming().status == 'active')
+        && (!('revoked' in incoming()) || incoming().revoked == false)
+        && isNonPrivilegedIncomingPermissions(incoming());
     }
 
     function canClaimAdminInvite(userId) {
@@ -139,14 +152,12 @@ service cloud.firestore {
           (
             exists(/databases/$(database)/documents/plant_user_invites/$(emailToInviteId(request.auth.token.email)))
             && matchesActiveInviteRecord(
-              userId,
               get(/databases/$(database)/documents/plant_user_invites/$(emailToInviteId(request.auth.token.email))).data
             )
           )
           || (
             exists(/databases/$(database)/documents/plant_users/$(('invite_' + emailToInviteId(request.auth.token.email))))
             && matchesActiveInviteRecord(
-              userId,
               get(/databases/$(database)/documents/plant_users/$(('invite_' + emailToInviteId(request.auth.token.email)))).data
             )
           )
@@ -161,7 +172,6 @@ service cloud.firestore {
           (
             exists(/databases/$(database)/documents/plant_user_invites/$(emailToInviteId(request.auth.token.email)))
             && matchesActiveInviteRecord(
-              userId,
               get(/databases/$(database)/documents/plant_user_invites/$(emailToInviteId(request.auth.token.email))).data
             )
             && (
@@ -172,7 +182,6 @@ service cloud.firestore {
           || (
             exists(/databases/$(database)/documents/plant_users/$(('invite_' + emailToInviteId(request.auth.token.email))))
             && matchesActiveInviteRecord(
-              userId,
               get(/databases/$(database)/documents/plant_users/$(('invite_' + emailToInviteId(request.auth.token.email)))).data
             )
             && (
@@ -271,7 +280,7 @@ service cloud.firestore {
       allow list, write: if false;
     }
 
-    // Plant User Directory — PII isolated: users read own doc or own invite doc only; Admins manage directory; verified/password invite claim allowed; never deleted
+    // Plant User Directory — PII isolated: users read own doc or own invite doc; any signed-in user can claim invite or self-register non-admin profile; Admins manage directory
     match /plant_users/{userId} {
       allow get: if isSignedIn()
         && isValidDocId(userId)
@@ -283,22 +292,17 @@ service cloud.firestore {
             && userId == ('invite_' + emailToInviteId(request.auth.token.email))
             && resource != null
             && existing().email == request.auth.token.email.lower()
-            && canClaimWithDocAuth(existing())
           )
         );
       allow list: if isAdmin()
         || (
           hasEmailClaimAccess()
           && existing().email == request.auth.token.email.lower()
-          && (
-            existing().uid == request.auth.uid
-            || canClaimWithDocAuth(existing())
-          )
         );
       allow create: if isValidDocId(userId)
         && isBoundedPayload()
         && isValidPlantUser(incoming())
-        && (isAdmin() || canClaimAdminInvite(userId));
+        && (isAdmin() || canClaimAdminInvite(userId) || canSelfRegisterStandardUser(userId));
       allow update: if (isAdmin() || canSyncNewerAdminInvite(userId))
         && isValidDocId(userId)
         && isBoundedPayload()
@@ -306,7 +310,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Admin-Issued Account Activations — allows auto-linking existing Firebase Auth / Email-Password / Google accounts on sign-in
+    // Admin-Issued Account Activations — allows auto-linking any created Firebase Auth / Email-Password / Google account on sign-in
     match /plant_user_invites/{inviteId} {
       allow get: if isValidDocId(inviteId)
         && (
@@ -314,10 +318,6 @@ service cloud.firestore {
           || (
             hasEmailClaimAccess()
             && inviteId == emailToInviteId(request.auth.token.email)
-            && (
-              request.auth.token.email_verified == true
-              || (resource != null && canClaimWithDocAuth(existing()))
-            )
           )
         );
       allow list: if isAdmin();

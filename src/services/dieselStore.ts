@@ -696,7 +696,7 @@ export function subscribeDieselRequests(onUpdate: (reqs: DieselFuelRequest[]) =>
         if (!cancelled) onUpdate(merged);
       })
       .catch(() => {});
-  }, 180000);
+  }, 45000);
 
   return () => {
     cancelled = true;
@@ -890,7 +890,7 @@ export function subscribeDieselGrns(onUpdate: (grns: DieselGrnRecord[]) => void)
         if (!cancelled) onUpdate(merged);
       })
       .catch(() => {});
-  }, 180000);
+  }, 45000);
 
   return () => {
     cancelled = true;

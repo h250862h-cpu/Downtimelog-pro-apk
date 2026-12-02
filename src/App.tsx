@@ -112,7 +112,6 @@ import {
   getActiveSessionUser,
   getLocalPlantUsers,
   hasPlantUsersServerLoaded,
-  isCreatedPlantAccountEmail,
   PRIMARY_ADMIN_EMAIL,
   probeFirestoreCloudHealth,
   reconnectFirestoreNetwork,
@@ -314,7 +313,6 @@ export default function App() {
   const [plantUsersServerReady, setPlantUsersServerReady] = useState<boolean>(() =>
     hasPlantUsersServerLoaded()
   );
-  const [authDirectoryWaitTimedOut, setAuthDirectoryWaitTimedOut] = useState<boolean>(false);
 
   // Active Navigation Tab & Sub-stage Navigation
   const [activeDowntimeTab, setActiveDowntimeTab] = useState<DowntimeTab>('status');
@@ -1263,28 +1261,12 @@ export default function App() {
   const isPrimaryAdmin =
     (user?.email || '').trim().toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase();
 
-  const isRegisteredAccount = Boolean(
-    user?.email && isCreatedPlantAccountEmail(user.email, plantUsers)
-  );
-
   const isSuspendedAccount = Boolean(
     matchedUserRecord && !isPrimaryAdmin && (matchedUserRecord.status === 'suspended' || matchedUserRecord.revoked)
   );
 
-  // Safety timeout so slow mobile connections still resolve live clearance reliably
-  useEffect(() => {
-    if (!isUserSignedIn || isPrimaryAdmin || plantUsersServerReady || !isOnline) {
-      return;
-    }
-    const t = setTimeout(() => {
-      setAuthDirectoryWaitTimedOut(true);
-    }, 4500);
-    return () => clearTimeout(t);
-  }, [isUserSignedIn, isPrimaryAdmin, plantUsersServerReady, isOnline]);
-
   const isAdmin =
     !isSuspendedAccount &&
-    isRegisteredAccount &&
     (isPrimaryAdmin ||
       Boolean(
         matchedUserRecord &&
@@ -1294,7 +1276,7 @@ export default function App() {
 
   // Background Excel Compilation Engine (Admin Only — runs asynchronously in Web Worker)
   useEffect(() => {
-    if (!user || !isAdmin || isSuspendedAccount || !isRegisteredAccount) {
+    if (!user || !isAdmin || isSuspendedAccount) {
       updateBackgroundExcelDataset(false, null);
       return;
     }
@@ -1329,7 +1311,6 @@ export default function App() {
     currentReporter,
     isAdmin,
     isSuspendedAccount,
-    isRegisteredAccount,
     machines,
     entries,
     allDispatchesWithBackground,
@@ -1940,67 +1921,6 @@ export default function App() {
     );
   }
 
-  // 2B. SERVER ACCESS CLEARANCE VERIFICATION & CREATED-ACCOUNTS-ONLY ENFORCEMENT
-  if (!isPrimaryAdmin && isOnline && !plantUsersServerReady && !authDirectoryWaitTimedOut && !isRegisteredAccount) {
-    return (
-      <div className="min-h-screen bg-[#F8FAFC] flex flex-col justify-center items-center text-slate-700 gap-3 font-sans">
-        <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#0F1E36] text-white shadow-sm">
-          <ShieldCheck className="h-6 w-6" />
-        </div>
-        <div className="text-xs font-semibold tracking-wider text-slate-600 uppercase">
-          Verifying Live Access Clearance...
-        </div>
-      </div>
-    );
-  }
-
-  if (!isPrimaryAdmin && user.email && !isRegisteredAccount) {
-    return (
-      <div className="min-h-screen bg-[#F8FAFC] flex flex-col justify-center items-center p-4 text-slate-800 font-sans">
-        <div className="w-full max-w-md rounded-2xl border border-rose-200 bg-white p-7 text-center space-y-4 shadow-lg">
-          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-rose-50 border border-rose-200 text-rose-600">
-            <Lock className="h-7 w-7" />
-          </div>
-          <div className="space-y-1.5">
-            <h2 className="text-lg font-bold text-slate-900">Account Needs Admin Activation</h2>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              <span className="font-mono font-semibold text-slate-800">{user.email}</span> is not yet linked or unblocked in the active APK user directory.
-            </p>
-            <p className="text-[11px] text-slate-500">
-              Sign out and tap <b>Admin: Create / Unblock This Account Inside APK</b> on the login screen, or ask <span className="font-mono font-semibold text-[#0F1E36]">{PRIMARY_ADMIN_EMAIL}</span> to unblock it under <b>Admin Access &amp; Sync</b>, then tap Retry below.
-            </p>
-          </div>
-          <div className="flex flex-col gap-2">
-            <button
-              type="button"
-              onClick={async () => {
-                setAuthDirectoryWaitTimedOut(false);
-                resetFirestorePathAccessCache();
-                await auth.currentUser?.reload().catch(() => {});
-                await auth.currentUser?.getIdToken(true).catch(() => {});
-                await reconnectFirestoreNetwork(true).catch(() => false);
-                const latest = await fetchPlantUsersDirectory().catch(() => getLocalPlantUsers());
-                setPlantUsers(latest);
-              }}
-              className="w-full flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 px-4 py-2.5 text-xs font-bold text-slate-800 transition"
-            >
-              <RefreshCw className="h-4 w-4 text-[#0F1E36]" />
-              <span>Retry Clearance Check</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="w-full flex items-center justify-center gap-2 rounded-xl bg-[#0F1E36] hover:bg-[#193054] px-4 py-2.5 text-xs font-bold text-white transition"
-            >
-              <LogOut className="h-4 w-4" />
-              <span>Sign Out &amp; Unblock on Login Screen</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   // 2C. LIVE CROSS-DEVICE REVOCATION / SUSPENSION LOCKOUT
   if (isSuspendedAccount) {
     return (
@@ -2022,7 +1942,6 @@ export default function App() {
             <button
               type="button"
               onClick={async () => {
-                setAuthDirectoryWaitTimedOut(false);
                 resetFirestorePathAccessCache();
                 await auth.currentUser?.reload().catch(() => {});
                 await auth.currentUser?.getIdToken(true).catch(() => {});

@@ -473,6 +473,12 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
     });
   }, [requests, ledgerFrom, ledgerTo, ledgerSearch]);
 
+  const liveStageRequests = useMemo(() => {
+    return requests
+      .filter((r) => !r.isHistoricalCsv)
+      .slice(0, 12);
+  }, [requests]);
+
   const filteredGrns = useMemo(() => {
     return grns.filter((g) => {
       if (ledgerFrom && g.date < ledgerFrom) return false;
@@ -568,9 +574,12 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
       setReqBanner({
         text: res.ok
           ? `Fuel Request ${res.request.requestNo} (${res.request.requestedLitres} L) saved ONLINE & live alert sent to Production HOD.`
-          : `Warning: Request ${res.request.requestNo} could NOT upload to Cloud (${res.error || 'offline'}). Queued for retry — tap "Upload Pending" so HOD sees it on other devices.`,
+          : `Warning: Request ${res.request.requestNo} saved on this device ONLY — Cloud upload failed (${res.error || 'offline'}). Tap "Upload Pending" so HOD sees it on other devices.`,
         isError: !res.ok,
       });
+      if (!res.ok) {
+        void runDieselCloudSync(false);
+      }
     } finally {
       setSavingReq(false);
     }
@@ -1313,6 +1322,128 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
               </button>
             </div>
           </form>
+
+          {/* Live Cross-Device Diesel Request Communication Feed (Mirrors Dispatch Pipeline) */}
+          <div className="border-t border-slate-800 pt-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-xs font-black uppercase tracking-wider text-amber-300 flex items-center gap-2">
+                <RefreshCw className={`h-3.5 w-3.5 ${syncingCloud ? 'animate-spin' : ''}`} />
+                <span>Live Fuel Request Status Across Devices ({liveStageRequests.length})</span>
+              </h4>
+              <button
+                type="button"
+                onClick={() => void runDieselCloudSync(true)}
+                disabled={syncingCloud}
+                className="rounded-lg border border-slate-700 bg-slate-950 hover:bg-slate-800 px-2.5 py-1 text-[10px] font-bold text-slate-300 transition"
+              >
+                {syncingCloud ? 'Checking Cloud...' : 'Refresh Status'}
+              </button>
+            </div>
+
+            {liveStageRequests.length === 0 ? (
+              <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 text-center text-xs text-slate-500">
+                No recent fuel requests submitted yet. Submitted requests appear here and alert Production HOD across all signed-in devices.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                {liveStageRequests.map((r) => {
+                  const isPendingSync =
+                    pendingReqIds.includes(r.id) || !r.sy || (r.upd && r.upd > r.sy);
+                  const statusLabel =
+                    r.status === 'PENDING_HOD'
+                      ? 'Awaiting HOD Approval'
+                      : r.status === 'APPROVED_FOR_DISPENSE'
+                      ? 'HOD Approved · Meter Open'
+                      : r.status === 'DISPENSED'
+                      ? `Dispensed (${r.actualLitresTaken ?? r.requestedLitres} L)`
+                      : 'Declined by HOD';
+                  const statusTone =
+                    r.status === 'PENDING_HOD'
+                      ? 'border-amber-500/35 bg-amber-500/10 text-amber-300'
+                      : r.status === 'APPROVED_FOR_DISPENSE'
+                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                      : r.status === 'DISPENSED'
+                      ? 'border-sky-500/35 bg-sky-500/10 text-sky-300'
+                      : 'border-rose-500/40 bg-rose-500/10 text-rose-300';
+
+                  return (
+                    <div
+                      key={r.id}
+                      className="rounded-xl border border-slate-800 bg-slate-950 p-3 space-y-2 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono font-black text-amber-300">
+                          {r.requestNo}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[9px] font-black uppercase ${
+                              isPendingSync
+                                ? 'bg-amber-500/20 text-amber-300'
+                                : 'bg-emerald-500/15 text-emerald-300'
+                            }`}
+                          >
+                            {isPendingSync ? 'Local Only' : 'Online'}
+                          </span>
+                          <span
+                            className={`rounded border px-1.5 py-0.5 text-[9px] font-black uppercase ${statusTone}`}
+                          >
+                            {statusLabel}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between text-[11px] text-slate-300">
+                        <span className="font-bold text-white truncate">
+                          {r.vehicleOrForklift} · {r.driverName}
+                        </span>
+                        <span className="font-black text-amber-300 tabular-nums shrink-0">
+                          {r.hodApprovedLitres ?? r.requestedLitres} L
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
+                        <span>
+                          {r.date} ({r.shift})
+                          {r.hodApprovedBy ? ` · Reviewed by ${r.hodApprovedBy}` : ''}
+                        </span>
+                        {r.status === 'APPROVED_FOR_DISPENSE' && r.pdfUnlockedDispense && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedDispenseId(r.id);
+                              setSubTab('dispense');
+                            }}
+                            className="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-2.5 py-1 text-[10px] font-black text-white transition"
+                          >
+                            Enter Bowser Meter →
+                          </button>
+                        )}
+                        {r.status === 'PENDING_HOD' && canHodApprove && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedHodId(r.id);
+                              setSubTab('hod_approve');
+                            }}
+                            className="rounded-lg bg-blue-600 hover:bg-blue-500 px-2.5 py-1 text-[10px] font-black text-white transition"
+                          >
+                            HOD Review →
+                          </button>
+                        )}
+                      </div>
+
+                      {r.status === 'REJECTED' && r.hodNotes && (
+                        <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[10px] text-rose-200">
+                          HOD Remark: {r.hodNotes}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -1538,7 +1669,7 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
           )}
 
           {unlockedDispenseList.length === 0 ? (
-            <div className="rounded-2xl border border-rose-500/35 bg-slate-900/95 p-8 text-center space-y-2">
+            <div className="rounded-2xl border border-rose-500/35 bg-slate-900/95 p-6 sm:p-8 text-center space-y-3">
               <Lock className="h-10 w-10 text-rose-400 mx-auto" />
               <h3 className="text-base font-bold text-white">
                 Bowser Meter Dispense Section Locked
@@ -1547,9 +1678,41 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
                 Forklift Drivers can only enter Bowser 1st &amp; 2nd meter readings AFTER Production HOD approves a Fuel Request and generates the 1-time Portrait PDF Voucher.
               </p>
               {pendingHodList.length > 0 && (
-                <p className="text-xs font-bold text-amber-300">
-                  {pendingHodList.length} fuel request(s) currently waiting for HOD Approval &amp; PDF release.
-                </p>
+                <div className="max-w-xl mx-auto pt-2 space-y-2 text-left">
+                  <div className="text-xs font-bold text-amber-300 text-center">
+                    {pendingHodList.length} fuel request(s) currently awaiting Production HOD Approval &amp; PDF release:
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {pendingHodList.map((r) => {
+                      const isPendingSync =
+                        pendingReqIds.includes(r.id) || !r.sy || (r.upd && r.upd > r.sy);
+                      return (
+                        <div
+                          key={r.id}
+                          className="rounded-xl border border-slate-800 bg-slate-950 p-2.5 text-xs flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-mono font-black text-amber-300 truncate">
+                              {r.requestNo}
+                            </div>
+                            <div className="text-[11px] text-slate-300 truncate">
+                              {r.vehicleOrForklift} · {r.driverName} ({r.requestedLitres} L)
+                            </div>
+                          </div>
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[9px] font-black uppercase shrink-0 ${
+                              isPendingSync
+                                ? 'bg-amber-500/20 text-amber-300'
+                                : 'bg-emerald-500/15 text-emerald-300'
+                            }`}
+                          >
+                            {isPendingSync ? 'Local' : 'Online'}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
               )}
             </div>
           ) : (

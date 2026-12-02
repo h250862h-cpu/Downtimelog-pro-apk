@@ -81,10 +81,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onLoginSuccess }) => {
   const [loading, setLoading] = useState(false);
 
   const applyBlockedOrGeneralError = (msg: string) => {
-    if (
-      msg.startsWith('BLOCKED_UNREGISTERED_ACCOUNT:') ||
-      msg.startsWith('BLOCKED_SUSPENDED_ACCOUNT:')
-    ) {
+    if (msg.startsWith('BLOCKED_SUSPENDED_ACCOUNT:')) {
       const parts = msg.split(':');
       const blockedEmail = (parts[1] || '').trim();
       const friendly = parts.slice(2).join(':').trim() || msg;
@@ -306,11 +303,11 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onLoginSuccess }) => {
           {/* ============================================================== */}
           {mode === 'signin' && (
             <div className="space-y-4">
-              {/* Plant Access Lock Notice */}
+              {/* Open Plant Sign-In Notice */}
               <div className="flex items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
-                <Lock className="h-4 w-4 shrink-0 text-[#0F1E36]" />
+                <UserCheck className="h-4 w-4 shrink-0 text-[#0F1E36]" />
                 <span>
-                  <strong>Created Accounts Only:</strong> Only accounts provisioned by Plant Administration may sign in to LG PLAST.
+                  <strong>Open Plant Sign-In:</strong> Sign in directly with any created Email/Password or Google account to access LG PLAST.
                 </span>
               </div>
 
