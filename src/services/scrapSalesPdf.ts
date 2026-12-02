@@ -96,8 +96,10 @@ export async function generateScrapSalesInvoicePdf(invoice: ScrapSalesInvoice) {
   });
 
   // 4. Clean Receipt Summary Card (ONLY Net Sale kg & Total Cost)
+  const items = invoice.items || [];
+  const extraItemsHeight = Math.max(0, items.length - 3) * 6.2;
   const summaryY = detailsY + detailsH + 7;
-  const summaryH = 72;
+  const summaryH = 72 + extraItemsHeight;
   doc.setDrawColor(148, 163, 184);
   doc.setFillColor(248, 250, 252);
   doc.roundedRect(10, summaryY, pageWidth - 20, summaryH, 2.2, 2.2, 'FD');
@@ -109,7 +111,6 @@ export async function generateScrapSalesInvoicePdf(invoice: ScrapSalesInvoice) {
   doc.setTextColor(255, 255, 255);
   doc.text('RECEIPT SUMMARY (NET SALE & TOTAL COST PER CATEGORY)', 14, summaryY + 5.4);
 
-  const items = invoice.items || [];
   let catY = summaryY + 14.5;
   items.forEach((it) => {
     doc.setFont('helvetica', 'bold');
@@ -130,44 +131,44 @@ export async function generateScrapSalesInvoicePdf(invoice: ScrapSalesInvoice) {
   });
 
   doc.setDrawColor(203, 213, 225);
-  doc.line(15, summaryY + 33.5, pageWidth - 15, summaryY + 33.5);
+  doc.line(15, summaryY + 33.5 + extraItemsHeight, pageWidth - 15, summaryY + 33.5 + extraItemsHeight);
 
   // Row 1: TOTAL NET SALE (KG)
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9.5);
   doc.setTextColor(51, 65, 85);
-  doc.text('TOTAL NET SALE (KG)', 15, summaryY + 41);
+  doc.text('TOTAL NET SALE (KG)', 15, summaryY + 41 + extraItemsHeight);
   doc.setFontSize(10.5);
   doc.setTextColor(15, 23, 42);
   doc.text(
     `${Number(invoice.totalNetKg || 0).toFixed(2)} kg`,
     pageWidth - 15,
-    summaryY + 41,
+    summaryY + 41 + extraItemsHeight,
     { align: 'right' }
   );
 
   doc.setDrawColor(226, 232, 240);
-  doc.line(15, summaryY + 44.5, pageWidth - 15, summaryY + 44.5);
+  doc.line(15, summaryY + 44.5 + extraItemsHeight, pageWidth - 15, summaryY + 44.5 + extraItemsHeight);
 
   // Row 2: TOTAL COST
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9.5);
   doc.setTextColor(51, 65, 85);
-  doc.text('TOTAL COST', 15, summaryY + 52);
+  doc.text('TOTAL COST', 15, summaryY + 52 + extraItemsHeight);
   doc.setFontSize(10.5);
   doc.setTextColor(15, 23, 42);
-  doc.text(`$${Number(invoice.totalCost || 0).toFixed(2)}`, pageWidth - 15, summaryY + 52, { align: 'right' });
+  doc.text(`$${Number(invoice.totalCost || 0).toFixed(2)}`, pageWidth - 15, summaryY + 52 + extraItemsHeight, { align: 'right' });
 
   // Highlighted Bar: RECEIPT AMOUNT DUE
   doc.setFillColor(15, 47, 102);
-  doc.roundedRect(12, summaryY + 57, pageWidth - 24, 11, 1.5, 1.5, 'F');
+  doc.roundedRect(12, summaryY + 57 + extraItemsHeight, pageWidth - 24, 11, 1.5, 1.5, 'F');
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10.5);
   doc.setTextColor(255, 255, 255);
-  doc.text('TOTAL RECEIPT AMOUNT', 16, summaryY + 64.2);
+  doc.text('TOTAL RECEIPT AMOUNT', 16, summaryY + 64.2 + extraItemsHeight);
   doc.setFontSize(12);
   doc.setTextColor(167, 243, 208);
-  doc.text(`$${Number(invoice.totalCost || 0).toFixed(2)}`, pageWidth - 16, summaryY + 64.2, { align: 'right' });
+  doc.text(`$${Number(invoice.totalCost || 0).toFixed(2)}`, pageWidth - 16, summaryY + 64.2 + extraItemsHeight, { align: 'right' });
 
   // 5. Three Signatures Block on PDF:
   //    1. Person Buying

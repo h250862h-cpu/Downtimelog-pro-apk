@@ -67,13 +67,14 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
   const [status, setStatus] = useState<'ISSUED' | 'PAID'>('ISSUED');
   const [notes, setNotes] = useState<string>('');
 
-  // User enters weight input for the three fixed scrap categories (50% Net Sale & Total Cost computed live)
+  // User enters weight input for each scrap category (Net Sale & Total Cost computed live)
   const [quantities, setQuantities] = useState<
-    Record<ScrapSalesCategoryKey, string>
+    Record<Exclude<ScrapSalesCategoryKey, 'other_scrap'>, string>
   >({
     colour_scrap: '',
     white_scrap: '',
     empty_bags: '',
+    cut_dust: '',
   });
 
   // Single Digital Signature in APK: Production HOD confirms & logs payment
@@ -105,13 +106,14 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
     [invoices, date]
   );
 
-  // Auto-calculate Net Sale (50%) and Total Cost strictly using pricing table
+  // Auto-calculate Net Sale and Total Cost strictly using pricing table
   const calculation = useMemo(
     () =>
       calculateScrapSalesInvoiceValues({
         colour_scrap: Number(quantities.colour_scrap) || 0,
         white_scrap: Number(quantities.white_scrap) || 0,
         empty_bags: Number(quantities.empty_bags) || 0,
+        cut_dust: Number(quantities.cut_dust) || 0,
       }),
     [quantities]
   );
@@ -129,10 +131,15 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
           ref.includes(q) ||
           inv.buyerName.toLowerCase().includes(q) ||
           (inv.vehicleReg || '').toLowerCase().includes(q) ||
+          (inv.notes || '').toLowerCase().includes(q) ||
           inv.date.includes(q)
         );
       })
-      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      .sort(
+        (a, b) =>
+          (b.date || '').localeCompare(a.date || '') ||
+          (b.createdAt || '').localeCompare(a.createdAt || '')
+      );
   }, [invoices, searchQuery]);
 
   const confirmedAllInvoices = useMemo(
@@ -189,7 +196,30 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
     });
   }, [invoices]);
 
-  const handleQtyChange = (key: ScrapSalesCategoryKey, val: string) => {
+  const otherCategoryTotals = useMemo(() => {
+    let confirmedNetKg = 0;
+    let confirmedCostUsd = 0;
+    let totalNetKg = 0;
+    let totalCostUsd = 0;
+    invoices.forEach((inv) => {
+      const line = (inv.items || []).find((i) => i.key === 'other_scrap');
+      if (!line) return;
+      const nKg = Number(line.totalKg) || 0;
+      const cUsd = Number(line.totalCost) || 0;
+      totalNetKg += nKg;
+      totalCostUsd += cUsd;
+      if (isScrapSaleConfirmedForExcel(inv)) {
+        confirmedNetKg += nKg;
+        confirmedCostUsd += cUsd;
+      }
+    });
+    return { confirmedNetKg, confirmedCostUsd, totalNetKg, totalCostUsd };
+  }, [invoices]);
+
+  const handleQtyChange = (
+    key: Exclude<ScrapSalesCategoryKey, 'other_scrap'>,
+    val: string
+  ) => {
     if (val === '' || /^\d*\.?\d*$/.test(val)) {
       setQuantities((prev) => ({ ...prev, [key]: val }));
     }
@@ -209,7 +239,7 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
     setVehicleReg('');
     setNotes('');
     setStatus('ISSUED');
-    setQuantities({ colour_scrap: '', white_scrap: '', empty_bags: '' });
+    setQuantities({ colour_scrap: '', white_scrap: '', empty_bags: '', cut_dust: '' });
     setHodSigData('');
     setHodSigAt('');
   };
@@ -238,7 +268,7 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
 
     if (calculation.totalNetKg <= 0) {
       setBanner({
-        text: 'Please enter scrap weight for at least one category (Colour Scrap, White Scrap, or Empty Bags).',
+        text: 'Please enter scrap weight for at least one category (Colour Scrap, White Scrap, Empty Bags, or Cut Dust).',
         isError: true,
       });
       return;
@@ -530,7 +560,11 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
         </div>
 
         {/* Per-Category Totals: ONLY Net Sale KG & Total Cost per Category */}
-        <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-3 tabular-nums">
+        <div
+          className={`mt-3 grid grid-cols-1 sm:grid-cols-2 ${
+            otherCategoryTotals.totalCostUsd > 0 ? 'lg:grid-cols-5' : 'lg:grid-cols-4'
+          } gap-3 tabular-nums`}
+        >
           {categoryTotals.map((cat) => (
             <div
               key={cat.key}
@@ -566,6 +600,36 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
               </div>
             </div>
           ))}
+          {otherCategoryTotals.totalCostUsd > 0 && (
+            <div className="rounded-xl border border-slate-800 bg-slate-950/90 p-3.5 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-black uppercase tracking-wide text-amber-300">
+                  OTHER / MISC SCRAP
+                </span>
+                <span className="text-[10px] font-semibold text-slate-400">CSV Archive</span>
+              </div>
+              <div className="flex items-baseline justify-between gap-2 pt-0.5">
+                <div>
+                  <div className="text-[10px] uppercase text-slate-400">Net Qty (KG)</div>
+                  <div className="text-base font-black text-white">
+                    {otherCategoryTotals.totalNetKg.toFixed(2)} kg
+                  </div>
+                  <div className="text-[10px] text-sky-300/90">
+                    Confirmed: {otherCategoryTotals.confirmedNetKg.toFixed(2)} kg
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="text-[10px] uppercase text-slate-400">Total Cost</div>
+                  <div className="text-base font-black text-emerald-300">
+                    ${otherCategoryTotals.totalCostUsd.toFixed(2)}
+                  </div>
+                  <div className="text-[10px] text-emerald-400/80">
+                    Confirmed: ${otherCategoryTotals.confirmedCostUsd.toFixed(2)}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -681,7 +745,7 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
 
         {/* Category Input Cards — Outputs Show ONLY Net Sale (kg) & Total Cost ($) */}
         <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {SCRAP_SALES_CATEGORIES.map((cfg) => {
               const lineItem = calculation.items.find((it) => it.key === cfg.key);
               return (
@@ -938,12 +1002,18 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span
                         className={`rounded-full px-2 py-0.5 text-[10px] font-bold border ${
-                          hodSigned
+                          inv.isHistoricalCsv && inv.status === 'PAID'
+                            ? 'border-sky-500/40 bg-sky-500/15 text-sky-300'
+                            : hodSigned
                             ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
                             : 'border-amber-500/40 bg-amber-500/15 text-amber-300'
                         }`}
                       >
-                        {hodSigned ? 'HOD Signed' : 'HOD Pending'}
+                        {inv.isHistoricalCsv && inv.status === 'PAID'
+                          ? 'CSV Archive'
+                          : hodSigned
+                          ? 'HOD Signed'
+                          : 'HOD Pending'}
                       </span>
                       <span
                         className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold border ${
@@ -980,7 +1050,7 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
                   </div>
 
                   {/* Per-Category Net Sale KG & Total Cost ONLY */}
-                  <div className="grid grid-cols-3 gap-1.5 pt-1 text-[10px] tabular-nums">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-1 text-[10px] tabular-nums">
                     {SCRAP_SALES_CATEGORIES.map((cfg) => {
                       const line = (inv.items || []).find((it) => it.key === cfg.key);
                       const net = Number(line?.totalKg || 0);
@@ -1001,6 +1071,29 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
                       );
                     })}
                   </div>
+
+                  {(() => {
+                    const otherLine = (inv.items || []).find((it) => it.key === 'other_scrap');
+                    if (!otherLine || (otherLine.totalCost <= 0 && otherLine.totalKg <= 0)) {
+                      return null;
+                    }
+                    return (
+                      <div className="rounded-lg border border-amber-500/30 bg-amber-950/20 px-2.5 py-1.5 flex items-center justify-between text-[10px] tabular-nums">
+                        <span className="font-bold uppercase text-amber-300">
+                          OTHER / SPECIAL ITEMS: {Number(otherLine.totalKg || 0).toFixed(2)} kg
+                        </span>
+                        <span className="font-black text-emerald-300">
+                          ${Number(otherLine.totalCost || 0).toFixed(2)}
+                        </span>
+                      </div>
+                    );
+                  })()}
+
+                  {inv.notes && (
+                    <div className="text-[10px] text-slate-400 truncate" title={inv.notes}>
+                      {inv.notes}
+                    </div>
+                  )}
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-800/60">
                     <span className="text-[10px] text-slate-400">
@@ -1077,7 +1170,7 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs tabular-nums">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs tabular-nums">
                 {SCRAP_SALES_CATEGORIES.map((cfg) => {
                   const line = (confirmModalInv.items || []).find((it) => it.key === cfg.key);
                   return (
@@ -1097,6 +1190,23 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
                     </div>
                   );
                 })}
+                {(() => {
+                  const otherLine = (confirmModalInv.items || []).find((it) => it.key === 'other_scrap');
+                  if (!otherLine || (otherLine.totalCost <= 0 && otherLine.totalKg <= 0)) return null;
+                  return (
+                    <div className="sm:col-span-2 rounded-lg border border-amber-500/30 bg-amber-950/20 px-3 py-2 flex items-center justify-between">
+                      <div>
+                        <div className="text-[10px] font-bold uppercase text-amber-300">{otherLine.name}</div>
+                        <div className="font-black text-sky-300">
+                          {Number(otherLine.totalKg || 0).toFixed(2)} kg
+                        </div>
+                      </div>
+                      <div className="font-black text-emerald-300">
+                        ${Number(otherLine.totalCost || 0).toFixed(2)}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Single Production HOD Digital Signature Block */}

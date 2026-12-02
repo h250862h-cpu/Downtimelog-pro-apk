@@ -27,6 +27,10 @@ import {
   ScrapSalesInvoice,
   ScrapSalesLineItem,
 } from '../types';
+import {
+  SCRAP_SALES_CSV_SEED_MAX_UPD,
+  SEEDED_SCRAP_SALES_INVOICES,
+} from '../data/scrapSalesCsvSeed';
 import { saveFileBlob, ymd } from './downtimeCalc';
 
 const SCRAP_SALES_STORAGE_KEY = 'lgplast_scrap_sales_v1';
@@ -42,14 +46,15 @@ function round3(n: number): number {
 }
 
 /**
- * Calculates the 3 scrap category rows and grand totals strictly matching
- * the official spreadsheet calculation structure:
+ * Calculates the 4 scrap category rows and grand totals matching
+ * the official pricing & yield table:
  * - COLOUR SCRAP: Cost/kg = 0.20, TOTAL KG = 50% of QNTY/KG, TOTAL COST = TOTAL KG * 0.20
  * - WHITE SCRAP:  Cost/kg = 0.10, TOTAL KG = 50% of QNTY/KG, TOTAL COST = TOTAL KG * 0.10
  * - EMPTY BAGS:   Cost/kg = 0.066666667, TOTAL KG = 50% of QNTY/KG, TOTAL COST = TOTAL KG * 0.066666667
+ * - CUT DUST:     Cost/kg = 1.00, TOTAL KG = 100% of QNTY/KG, TOTAL COST = TOTAL KG * 1.00
  */
 export function calculateScrapSalesInvoiceValues(
-  quantities: Partial<Record<ScrapSalesCategoryKey, number>>
+  quantities: Partial<Record<Exclude<ScrapSalesCategoryKey, 'other_scrap'>, number>>
 ): {
   items: ScrapSalesLineItem[];
   totalScrapQntyKg: number;
@@ -88,9 +93,16 @@ function hasValidSignatureData(sig?: string): boolean {
 }
 
 export function hasHodScrapSalesSignature(
-  inv?: Pick<ScrapSalesInvoice, 'signatures'> | null
+  inv?:
+    | (Pick<ScrapSalesInvoice, 'signatures'> & {
+        isHistoricalCsv?: boolean;
+        status?: ScrapSalesInvoice['status'];
+      })
+    | null
 ): boolean {
-  if (!inv?.signatures) return false;
+  if (!inv) return false;
+  if (inv.isHistoricalCsv && inv.status === 'PAID') return true;
+  if (!inv.signatures) return false;
   return hasValidSignatureData(inv.signatures.approvedBy?.signature);
 }
 
@@ -119,7 +131,7 @@ export function isScrapSaleConfirmedForExcel(
   return inv.status === 'PAID' && hasHodScrapSalesSignature(inv);
 }
 
-function readLocalInvoices(): ScrapSalesInvoice[] {
+function readStoredLiveInvoices(): ScrapSalesInvoice[] {
   try {
     const raw = localStorage.getItem(SCRAP_SALES_STORAGE_KEY);
     if (!raw) return [];
@@ -130,9 +142,18 @@ function readLocalInvoices(): ScrapSalesInvoice[] {
   }
 }
 
+function readLocalInvoices(): ScrapSalesInvoice[] {
+  return mergeInvoices(SEEDED_SCRAP_SALES_INVOICES, readStoredLiveInvoices());
+}
+
 function saveLocalInvoices(items: ScrapSalesInvoice[]) {
   try {
-    localStorage.setItem(SCRAP_SALES_STORAGE_KEY, JSON.stringify(items));
+    const persistable = items.filter(
+      (inv) =>
+        inv &&
+        (!inv.isHistoricalCsv || (inv.upd || 0) > SCRAP_SALES_CSV_SEED_MAX_UPD)
+    );
+    localStorage.setItem(SCRAP_SALES_STORAGE_KEY, JSON.stringify(persistable));
   } catch {}
 }
 
@@ -178,6 +199,9 @@ export function repairPendingScrapSalesQueues(): number {
       if (typeof id !== 'string' || !id || seen.has(id)) continue;
       const found = byId.get(id);
       if (!found) continue;
+      if (found.isHistoricalCsv && (!found.upd || found.upd <= SCRAP_SALES_CSV_SEED_MAX_UPD)) {
+        continue;
+      }
       if (found.sy && (!found.upd || found.sy >= found.upd)) continue;
       seen.add(id);
       cleaned.push(id);
@@ -231,6 +255,9 @@ function queueMissingFromRemote(
   let mutated = false;
   const next = merged.map((inv) => {
     if (!inv?.id) return inv;
+    if (inv.isHistoricalCsv && (inv.upd || 0) <= SCRAP_SALES_CSV_SEED_MAX_UPD) {
+      return inv;
+    }
     const r = remoteMap.get(inv.id);
     if (!r || (inv.upd || 0) > (r.upd || 0)) {
       addPendingId(inv.id);
@@ -542,12 +569,17 @@ export function buildScrapSalesExcelWorkbook(
       'White Cost ($)',
       'Empty Bags Net Sale (kg)',
       'Empty Bags Cost ($)',
+      'Cut Dust Net Sale (kg)',
+      'Cut Dust Cost ($)',
+      'Other / Misc (kg)',
+      'Other / Misc Cost ($)',
       'TOTAL NET SALE (kg)',
       'TOTAL COST ($)',
       'Production HOD Signed',
       'Payment Confirmed By',
       'Payment Confirmed At',
       'Status',
+      'Notes / Original Items',
     ],
   ];
 
@@ -556,6 +588,8 @@ export function buildScrapSalesExcelWorkbook(
     const col = items.find((i) => i.key === 'colour_scrap');
     const wht = items.find((i) => i.key === 'white_scrap');
     const bag = items.find((i) => i.key === 'empty_bags');
+    const dust = items.find((i) => i.key === 'cut_dust');
+    const other = items.find((i) => i.key === 'other_scrap');
     summaryRows.push([
       inv.receiptNo || inv.invoiceNo,
       inv.date,
@@ -568,12 +602,17 @@ export function buildScrapSalesExcelWorkbook(
       wht?.totalCost || 0,
       bag?.totalKg || 0,
       bag?.totalCost || 0,
+      dust?.totalKg || 0,
+      dust?.totalCost || 0,
+      other?.totalKg || 0,
+      other?.totalCost || 0,
       inv.totalNetKg,
       inv.totalCost,
       inv.signatures?.approvedBy?.name || inv.paidConfirmedBy || 'Production HOD',
       inv.paidConfirmedBy || inv.signatures?.approvedBy?.name || 'Confirmed',
       inv.paidConfirmedAt ? inv.paidConfirmedAt.slice(0, 16).replace('T', ' ') : inv.date,
-      'PAID (HOD SIGNED)',
+      inv.isHistoricalCsv ? 'PAID (CSV ARCHIVE)' : 'PAID (HOD SIGNED)',
+      inv.notes || '',
     ]);
   });
 
@@ -592,10 +631,15 @@ export function buildScrapSalesExcelWorkbook(
     { wch: 16 },
     { wch: 18 },
     { wch: 14 },
+    { wch: 18 },
+    { wch: 16 },
+    { wch: 18 },
+    { wch: 14 },
     { wch: 22 },
     { wch: 20 },
     { wch: 18 },
-    { wch: 18 },
+    { wch: 20 },
+    { wch: 45 },
   ];
   XLSX.utils.book_append_sheet(wb, ws, 'Scrap_Sales_Receipts');
   return {

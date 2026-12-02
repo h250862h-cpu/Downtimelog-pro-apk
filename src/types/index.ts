@@ -1348,13 +1348,18 @@ export interface QualityTrialReport {
 // RECYCLING SCRAP SALES & INVOICING SYSTEM
 // ======================================================
 
-export type ScrapSalesCategoryKey = 'colour_scrap' | 'white_scrap' | 'empty_bags';
+export type ScrapSalesCategoryKey =
+  | 'colour_scrap'
+  | 'white_scrap'
+  | 'empty_bags'
+  | 'cut_dust'
+  | 'other_scrap';
 
 export interface ScrapSalesCategoryConfig {
-  key: ScrapSalesCategoryKey;
+  key: Exclude<ScrapSalesCategoryKey, 'other_scrap'>;
   name: string;
   costPerKg: number;
-  yieldFactor: number; // 0.5 (50% of entered QNTY/KG becomes TOTAL KG)
+  yieldFactor: number; // 0.5 for scrap/bags (50% net chargeable), 1 for Cut Dust (100% direct)
 }
 
 export const SCRAP_SALES_CATEGORIES: readonly ScrapSalesCategoryConfig[] = [
@@ -1375,6 +1380,12 @@ export const SCRAP_SALES_CATEGORIES: readonly ScrapSalesCategoryConfig[] = [
     name: 'EMPTY BAGS',
     costPerKg: 0.066666667,
     yieldFactor: 0.5,
+  },
+  {
+    key: 'cut_dust',
+    name: 'CUT DUST',
+    costPerKg: 1.0,
+    yieldFactor: 1,
   },
 ] as const;
 
@@ -1403,8 +1414,8 @@ export interface ScrapSalesInvoice {
   vehicleReg?: string;
   notes?: string;
   items: ScrapSalesLineItem[];
-  totalScrapQntyKg: number; // Sum of QNTY/KG across the 3 categories
-  totalNetKg: number; // Sum of TOTAL KG (50% chargeable weight)
+  totalScrapQntyKg: number; // Sum of QNTY/KG across all scrap categories
+  totalNetKg: number; // Sum of TOTAL KG (net chargeable weight)
   totalCost: number; // Grand Total Invoice Cost ($)
   preparedByName: string;
   preparedByEmail: string;
@@ -1416,6 +1427,7 @@ export interface ScrapSalesInvoice {
   status: 'ISSUED' | 'PAID';
   paidConfirmedAt?: string;
   paidConfirmedBy?: string;
+  isHistoricalCsv?: boolean;
   createdAt: string;
   upd: number;
   sy?: number;
