@@ -418,7 +418,7 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
   const [grnDeliveryNote, setGrnDeliveryNote] = useState('');
   const [grnReceiver, setGrnReceiver] = useState(currentUserName || 'Receiving Officer');
   const [grnFirstMeter, setGrnFirstMeter] = useState(String(liveTank.currentMeterReading));
-  const [grnSecondMeter, setGrnSecondMeter] = useState('');
+  const [grnLitresAdded, setGrnLitresAdded] = useState('');
   const [grnUnitPrice, setGrnUnitPrice] = useState('');
   const [grnNotes, setGrnNotes] = useState('');
   const [grnSupplierSig, setGrnSupplierSig] = useState('');
@@ -434,7 +434,7 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
   const [editGrnDeliveryNote, setEditGrnDeliveryNote] = useState('');
   const [editGrnReceiver, setEditGrnReceiver] = useState('');
   const [editGrnFirstMeter, setEditGrnFirstMeter] = useState('');
-  const [editGrnSecondMeter, setEditGrnSecondMeter] = useState('');
+  const [editGrnLitresAdded, setEditGrnLitresAdded] = useState('');
   const [editGrnUnitPrice, setEditGrnUnitPrice] = useState('');
   const [editGrnNotes, setEditGrnNotes] = useState('');
   const [savingEditGrn, setSavingEditGrn] = useState(false);
@@ -444,11 +444,10 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
   }, [liveTank.currentMeterReading]);
 
   const liveGrnLitresAdded = useMemo(() => {
-    const f = Number(grnFirstMeter);
-    const s = Number(grnSecondMeter);
-    if (Number.isNaN(f) || Number.isNaN(s) || s <= f) return 0;
-    return r2(s - f);
-  }, [grnFirstMeter, grnSecondMeter]);
+    const val = Number(grnLitresAdded);
+    if (Number.isNaN(val) || val <= 0) return 0;
+    return r2(val);
+  }, [grnLitresAdded]);
 
   // Stage 5: Ledger & Excel Filter State
   const [ledgerFrom, setLedgerFrom] = useState('');
@@ -713,21 +712,15 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
     e.preventDefault();
     setGrnBanner(null);
 
-    const fMeter = Number(grnFirstMeter);
-    const sMeter = Number(grnSecondMeter);
+    const unchangedMeter = Number(grnFirstMeter);
+    const litresNum = Number(grnLitresAdded);
     if (!grnSupplier.trim()) {
       setGrnBanner({ text: 'Supplier Name is required for Fuel GRN.', isError: true });
       return;
     }
-    if (
-      grnFirstMeter === '' ||
-      grnSecondMeter === '' ||
-      Number.isNaN(fMeter) ||
-      Number.isNaN(sMeter) ||
-      sMeter <= fMeter
-    ) {
+    if (!litresNum || Number.isNaN(litresNum) || litresNum <= 0) {
       setGrnBanner({
-        text: 'Second Meter Reading (after offload) must be greater than First Meter Reading.',
+        text: 'Please enter valid positive Litres Added into Bowser Tank.',
         isError: true,
       });
       return;
@@ -742,6 +735,10 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
 
     setSavingGrn(true);
     try {
+      const safeMeter =
+        !Number.isNaN(unchangedMeter) && unchangedMeter >= 0
+          ? unchangedMeter
+          : liveTank.currentMeterReading;
       const res = await recordFuelGrnAndTopUpTank({
         tank: liveTank,
         date: grnDate,
@@ -750,8 +747,9 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
         deliveryNoteNo: grnDeliveryNote,
         receiverName: grnReceiver || currentUserName,
         receiverEmail: currentUserEmail,
-        firstMeterReading: fMeter,
-        secondMeterReading: sMeter,
+        firstMeterReading: safeMeter,
+        secondMeterReading: safeMeter,
+        litresAdded: litresNum,
         unitPrice: grnUnitPrice ? Number(grnUnitPrice) : undefined,
         notes: grnNotes,
         supplierSignature: grnSupplierSig,
@@ -764,14 +762,14 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
       }
       setGrnSupplier('');
       setGrnDeliveryNote('');
-      setGrnSecondMeter('');
+      setGrnLitresAdded('');
       setGrnUnitPrice('');
       setGrnNotes('');
       setGrnSupplierSig('');
       setGrnReceiverSig('');
       if (res.ok) {
         setGrnBanner({
-          text: `GRN ${res.grn.grnNo} SAVED ONLINE (+${res.grn.litresAdded} L from ${res.grn.supplierName}) & Portrait PDF Generated! Live Tank Balance (${res.updatedTank?.currentLevelLitres.toLocaleString()} L) is now visible on all devices.`,
+          text: `GRN ${res.grn.grnNo} SAVED ONLINE (+${res.grn.litresAdded} L from ${res.grn.supplierName}) & Portrait PDF Generated! Bowser meter stays unchanged at ${res.grn.firstMeterReading.toLocaleString()} and live tank balance (${res.updatedTank?.currentLevelLitres.toLocaleString()} L) is visible on all devices.`,
           isError: false,
         });
       } else {
@@ -793,8 +791,8 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
     setEditGrnSupplier(g.supplierName || '');
     setEditGrnDeliveryNote(g.deliveryNoteNo || '');
     setEditGrnReceiver(g.receiverName || '');
-    setEditGrnFirstMeter(String(g.firstMeterReading ?? 0));
-    setEditGrnSecondMeter(String(g.secondMeterReading ?? 0));
+    setEditGrnFirstMeter(String(g.firstMeterReading ?? liveTank.currentMeterReading ?? 0));
+    setEditGrnLitresAdded(String(g.litresAdded ?? 0));
     setEditGrnUnitPrice(g.unitPrice !== undefined ? String(g.unitPrice) : '');
     setEditGrnNotes(g.notes || '');
   };
@@ -804,6 +802,11 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
     if (!editingGrn) return;
     setSavingEditGrn(true);
     try {
+      const meterVal = Number(editGrnFirstMeter);
+      const safeMeter =
+        !Number.isNaN(meterVal) && meterVal >= 0
+          ? meterVal
+          : editingGrn.firstMeterReading ?? liveTank.currentMeterReading ?? 0;
       const res = await updateFuelGrnRecord({
         existingGrn: editingGrn,
         tank: liveTank,
@@ -812,8 +815,9 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
         supplierName: editGrnSupplier,
         deliveryNoteNo: editGrnDeliveryNote,
         receiverName: editGrnReceiver,
-        firstMeterReading: Number(editGrnFirstMeter),
-        secondMeterReading: Number(editGrnSecondMeter),
+        firstMeterReading: safeMeter,
+        secondMeterReading: safeMeter,
+        litresAdded: Number(editGrnLitresAdded),
         unitPrice: editGrnUnitPrice ? Number(editGrnUnitPrice) : undefined,
         notes: editGrnNotes,
         updatedByName: currentUserName,
@@ -1867,7 +1871,7 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
               <span>Fuel GRN (Bulk Bowser Tank Replenishment &amp; Portrait PDF)</span>
             </h3>
             <p className="text-xs text-slate-400">
-              Record Fuel Supplier details, 1st &amp; 2nd bowser offload meter readings, collect both Supplier &amp; LG PLAST Receiver signatures, top up live tank level, and print the official Portrait GRN PDF.
+              Record Fuel Supplier details, Litres Added directly into the bowser tank (bowser dispense meter reading remains unchanged), collect both Supplier &amp; LG PLAST Receiver signatures, top up live tank level, and print the official Portrait GRN PDF.
             </p>
           </div>
 
@@ -1941,28 +1945,31 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div>
                 <label className="block text-[11px] font-bold text-slate-300 mb-1">
-                  1st Meter Reading (Before Offload) *
+                  Bowser Meter Reading (Unchanged)
                 </label>
                 <input
                   type="number"
                   step="any"
-                  required
                   value={grnFirstMeter}
                   onChange={(e) => setGrnFirstMeter(e.target.value)}
                   className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-black text-sky-300 font-mono tabular-nums"
                 />
+                <div className="text-[10px] text-slate-500 mt-1">
+                  Same reading before &amp; after tank top-up
+                </div>
               </div>
               <div>
                 <label className="block text-[11px] font-bold text-slate-300 mb-1">
-                  2nd Meter Reading (After Offload) *
+                  Litres Added to Tank (L) *
                 </label>
                 <input
                   type="number"
                   step="any"
+                  min="0.1"
                   required
-                  placeholder="Enter after offload"
-                  value={grnSecondMeter}
-                  onChange={(e) => setGrnSecondMeter(e.target.value)}
+                  placeholder="e.g. 1500"
+                  value={grnLitresAdded}
+                  onChange={(e) => setGrnLitresAdded(e.target.value)}
                   className="w-full rounded-xl border border-emerald-500/40 bg-slate-950 px-3 py-2 text-sm font-black text-emerald-300 font-mono tabular-nums"
                 />
               </div>
@@ -1981,10 +1988,12 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
               </div>
               <div className="rounded-xl border border-emerald-500/35 bg-slate-950 p-2.5 flex flex-col justify-center">
                 <div className="text-[10px] font-bold uppercase text-slate-400">
-                  Litres Added to Tank
+                  Tank Balance After Top-Up
                 </div>
                 <div className="text-lg font-black text-emerald-400 tabular-nums">
-                  {liveGrnLitresAdded > 0 ? `+${liveGrnLitresAdded} L` : '—'}
+                  {liveGrnLitresAdded > 0
+                    ? `${r2(liveTank.currentLevelLitres + liveGrnLitresAdded).toLocaleString()} L (+${liveGrnLitresAdded} L)`
+                    : '—'}
                 </div>
               </div>
             </div>
@@ -2333,12 +2342,11 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
                   </div>
                   <div>
                     <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                      1st Meter Reading *
+                      Bowser Meter (Unchanged)
                     </label>
                     <input
                       type="number"
                       step="any"
-                      required
                       value={editGrnFirstMeter}
                       onChange={(e) => setEditGrnFirstMeter(e.target.value)}
                       className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white font-mono tabular-nums"
@@ -2346,15 +2354,16 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
                   </div>
                   <div>
                     <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                      2nd Meter Reading *
+                      Litres Added (+L) *
                     </label>
                     <input
                       type="number"
                       step="any"
+                      min="0.1"
                       required
-                      value={editGrnSecondMeter}
-                      onChange={(e) => setEditGrnSecondMeter(e.target.value)}
-                      className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white font-mono tabular-nums"
+                      value={editGrnLitresAdded}
+                      onChange={(e) => setEditGrnLitresAdded(e.target.value)}
+                      className="w-full rounded-xl border border-emerald-500/40 bg-slate-900 px-3 py-1.5 text-xs text-emerald-300 font-mono font-bold tabular-nums"
                     />
                   </div>
                   <div>

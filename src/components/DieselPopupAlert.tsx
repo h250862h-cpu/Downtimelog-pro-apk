@@ -73,7 +73,7 @@ export const DieselPopupAlert: React.FC<DieselPopupAlertProps> = ({
         const isFresh =
           r.date === todayStr || (typeof r.upd === 'number' && nowMs - r.upd <= 24 * 3600 * 1000);
         if (!isFresh) return false;
-        return !dismissedKeys.includes(`DIESEL_REJ_${r.id}_${r.upd || 0}`);
+        return !dismissedKeys.includes(`ACK_DIESEL_REJ_${r.id}`);
       })
     : [];
 
@@ -84,7 +84,7 @@ export const DieselPopupAlert: React.FC<DieselPopupAlertProps> = ({
         const isFresh =
           g.date === todayStr || (typeof g.upd === 'number' && nowMs - g.upd <= 48 * 3600 * 1000);
         if (!isFresh) return false;
-        return !dismissedKeys.includes(`DIESEL_GRN_${g.id}_${g.upd || 0}`);
+        return !dismissedKeys.includes(`ACK_DIESEL_GRN_${g.id}`);
       })
     : [];
 
@@ -95,7 +95,7 @@ export const DieselPopupAlert: React.FC<DieselPopupAlertProps> = ({
         const isFresh =
           r.date === todayStr || (typeof r.upd === 'number' && nowMs - r.upd <= 24 * 3600 * 1000);
         if (!isFresh) return false;
-        return !dismissedKeys.includes(`DIESEL_DISP_${r.id}_${r.upd || 0}`);
+        return !dismissedKeys.includes(`ACK_DIESEL_DISP_${r.id}`);
       })
     : [];
 
@@ -294,7 +294,7 @@ export const DieselPopupAlert: React.FC<DieselPopupAlertProps> = ({
       {recentRejected.length > 0 && (() => {
         const latest = recentRejected[0];
         const dismissAllRej = () => {
-          recentRejected.forEach((r) => onDismissKey(`DIESEL_REJ_${r.id}_${r.upd || 0}`));
+          recentRejected.forEach((r) => onDismissKey(`ACK_DIESEL_REJ_${r.id}`));
         };
         return (
           <div className="pointer-events-auto w-full rounded-xl border border-rose-300 bg-white text-slate-900 shadow-2xl ring-1 ring-rose-900/15 overflow-hidden">
@@ -314,7 +314,7 @@ export const DieselPopupAlert: React.FC<DieselPopupAlertProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => onDismissKey(`DIESEL_REJ_${latest.id}_${latest.upd || 0}`)}
+                onClick={() => onDismissKey(`ACK_DIESEL_REJ_${latest.id}`)}
                 className="rounded-lg p-1.5 text-slate-300 hover:bg-white/10 hover:text-white transition"
                 title="Dismiss notice"
               >
@@ -373,7 +373,7 @@ export const DieselPopupAlert: React.FC<DieselPopupAlertProps> = ({
 
       {recentGrns.length > 0 && (() => {
         const latest = recentGrns[0];
-        const key = `DIESEL_GRN_${latest.id}_${latest.upd || 0}`;
+        const key = `ACK_DIESEL_GRN_${latest.id}`;
         const isUpdated = Boolean(
           latest.upd &&
             latest.createdAt &&
@@ -444,7 +444,7 @@ export const DieselPopupAlert: React.FC<DieselPopupAlertProps> = ({
                 <button
                   type="button"
                   onClick={() =>
-                    recentGrns.forEach((g) => onDismissKey(`DIESEL_GRN_${g.id}_${g.upd || 0}`))
+                    recentGrns.forEach((g) => onDismissKey(`ACK_DIESEL_GRN_${g.id}`))
                   }
                   className="rounded-lg border border-slate-300 bg-white hover:bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-700 transition"
                 >
@@ -453,7 +453,7 @@ export const DieselPopupAlert: React.FC<DieselPopupAlertProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    recentGrns.forEach((g) => onDismissKey(`DIESEL_GRN_${g.id}_${g.upd || 0}`));
+                    recentGrns.forEach((g) => onDismissKey(`ACK_DIESEL_GRN_${g.id}`));
                     onNavigateToDieselTab('ledger');
                   }}
                   className="flex items-center justify-center gap-2 rounded-lg bg-[#0F1E36] hover:bg-[#193054] px-5 py-2 text-xs font-bold text-white shadow-xs transition"
@@ -470,7 +470,7 @@ export const DieselPopupAlert: React.FC<DieselPopupAlertProps> = ({
 
       {recentDispensed.length > 0 && (() => {
         const latestDisp = recentDispensed[0];
-        const dispKey = `DIESEL_DISP_${latestDisp.id}_${latestDisp.upd || 0}`;
+        const dispKey = `ACK_DIESEL_DISP_${latestDisp.id}`;
         return (
           <div className="pointer-events-auto w-full rounded-xl border border-slate-300 bg-white text-slate-900 shadow-2xl ring-1 ring-slate-900/15 overflow-hidden">
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-[#0F1E36] text-white">
@@ -521,7 +521,7 @@ export const DieselPopupAlert: React.FC<DieselPopupAlertProps> = ({
                 <button
                   type="button"
                   onClick={() =>
-                    recentDispensed.forEach((r) => onDismissKey(`DIESEL_DISP_${r.id}_${r.upd || 0}`))
+                    recentDispensed.forEach((r) => onDismissKey(`ACK_DIESEL_DISP_${r.id}`))
                   }
                   className="rounded-lg border border-slate-300 bg-white hover:bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-700 transition"
                 >
@@ -530,7 +530,7 @@ export const DieselPopupAlert: React.FC<DieselPopupAlertProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    recentDispensed.forEach((r) => onDismissKey(`DIESEL_DISP_${r.id}_${r.upd || 0}`));
+                    recentDispensed.forEach((r) => onDismissKey(`ACK_DIESEL_DISP_${r.id}`));
                     onNavigateToDieselTab('ledger');
                   }}
                   className="flex items-center justify-center gap-2 rounded-lg bg-[#0F1E36] hover:bg-[#193054] px-5 py-2 text-xs font-bold text-white shadow-xs transition"

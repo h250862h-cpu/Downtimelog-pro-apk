@@ -4,21 +4,25 @@ export const CURRENT_APP_BUILD_ID: string =
 export const CURRENT_APP_BUILT_AT: string =
   typeof __APP_BUILT_AT__ !== 'undefined' ? __APP_BUILT_AT__ : '';
 
-const APPLIED_BUILD_KEY = 'lgplast_applied_build_v1';
 const APPLIED_BUILD_ATTEMPTS_KEY = 'lgplast_applied_build_attempts_v1';
+const LAST_RUNNING_BUILD_KEY = 'lgplast_last_running_build_v1';
 const SW_RELOADED_KEY = 'lgplast_sw_reloaded_build_v1';
 
-export const OFFICIAL_APK_URL = 'https://downtimelog-pro-apk.onrender.com';
+export const OFFICIAL_APK_URL =
+  'https://ais-pre-4lub2q7zy24orxc7ww4y2p-197466423672.europe-west2.run.app';
 
 export function getCanonicalSharedAppUrl(): string {
   if (typeof window === 'undefined' || !window.location?.origin) {
     return OFFICIAL_APK_URL;
   }
   const host = window.location.hostname.toLowerCase();
-  if (host === 'localhost' || host === '127.0.0.1' || host.endsWith('.onrender.com')) {
+  if (host.endsWith('.run.app')) {
+    if (host.startsWith('ais-dev-')) {
+      return window.location.origin.replace('//ais-dev-', '//ais-pre-');
+    }
     return window.location.origin;
   }
-  return OFFICIAL_APK_URL;
+  return window.location.origin;
 }
 
 export interface ServerVersionInfo {
@@ -34,22 +38,28 @@ async function clearRuntimeCaches(): Promise<void> {
   } catch {}
 }
 
-function getBuildReloadAttempts(buildId: string): number {
+function getBuildAttemptState(buildId: string): { lastAt: number; count: number } {
   try {
     const raw = sessionStorage.getItem(APPLIED_BUILD_ATTEMPTS_KEY);
-    if (!raw) return 0;
-    const parsed = JSON.parse(raw) as { buildId?: string; count?: number };
-    return parsed?.buildId === buildId ? Number(parsed.count || 0) : 0;
+    if (!raw) return { lastAt: 0, count: 0 };
+    const parsed = JSON.parse(raw) as { buildId?: string; count?: number; lastAt?: number };
+    if (parsed?.buildId !== buildId) return { lastAt: 0, count: 0 };
+    return {
+      lastAt: Number(parsed.lastAt || 0),
+      count: Number(parsed.count || 0),
+    };
   } catch {
-    return 0;
+    return { lastAt: 0, count: 0 };
   }
 }
 
-function incrementBuildReloadAttempts(buildId: string): void {
+function recordBuildReloadAttempt(buildId: string): void {
   try {
-    const next = getBuildReloadAttempts(buildId) + 1;
-    sessionStorage.setItem(APPLIED_BUILD_ATTEMPTS_KEY, JSON.stringify({ buildId, count: next }));
-    sessionStorage.setItem(APPLIED_BUILD_KEY, buildId);
+    const prev = getBuildAttemptState(buildId);
+    sessionStorage.setItem(
+      APPLIED_BUILD_ATTEMPTS_KEY,
+      JSON.stringify({ buildId, count: prev.count + 1, lastAt: Date.now() })
+    );
   } catch {}
 }
 
@@ -60,7 +70,15 @@ export async function applyLiveAppUpdate(targetBuildId?: string): Promise<void> 
   updateReloadInProgress = true;
 
   const markId = targetBuildId || `manual_${Date.now()}`;
-  incrementBuildReloadAttempts(markId);
+  recordBuildReloadAttempt(markId);
+
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      const ch = new BroadcastChannel('lgplast_app_update_bus_v1');
+      ch.postMessage({ type: 'NEW_BUILD_APPLYING', buildId: markId });
+      ch.close();
+    }
+  } catch {}
 
   await clearRuntimeCaches();
 
@@ -135,8 +153,9 @@ export async function checkForLiveServerUpdate(options?: {
   }
 
   if (options?.autoReloadIfDifferent) {
-    const attempts = getBuildReloadAttempts(server.buildId);
-    if (attempts < 2) {
+    const attempt = getBuildAttemptState(server.buildId);
+    const cooldownElapsed = Date.now() - attempt.lastAt > 25000;
+    if (attempt.count < 3 && (attempt.count === 0 || cooldownElapsed)) {
       await applyLiveAppUpdate(server.buildId);
     }
   }
@@ -158,13 +177,33 @@ export function initProductionServiceWorkerAndUpdates(
     }
   } catch {}
 
-  if (!('serviceWorker' in navigator)) {
-    return () => {};
+  // If this device just booted a newer APK build, immediately purge any leftover HTML nav caches
+  if (CURRENT_APP_BUILD_ID !== 'dev') {
+    try {
+      const prevBuild = localStorage.getItem(LAST_RUNNING_BUILD_KEY);
+      if (prevBuild && prevBuild !== CURRENT_APP_BUILD_ID) {
+        if ('caches' in window) {
+          caches
+            .keys()
+            .then((keys) =>
+              Promise.all(
+                keys
+                  .filter((k) => k.startsWith('lgplast-html-nav-'))
+                  .map((k) => caches.delete(k))
+              )
+            )
+            .catch(() => {});
+        }
+      }
+      localStorage.setItem(LAST_RUNNING_BUILD_KEY, CURRENT_APP_BUILD_ID);
+    } catch {}
   }
 
+  const hasSw = 'serviceWorker' in navigator;
   let cleaned = false;
 
   const cleanupLegacySw = async () => {
+    if (!hasSw) return;
     try {
       const regs = await navigator.serviceWorker.getRegistrations();
       let cleanedLegacy = false;
@@ -205,9 +244,12 @@ export function initProductionServiceWorkerAndUpdates(
     window.location.reload();
   };
 
-  navigator.serviceWorker.addEventListener('controllerchange', handleControllerChange);
+  if (hasSw) {
+    navigator.serviceWorker.addEventListener('controllerchange', handleControllerChange);
+  }
 
   const registerProdSw = async () => {
+    if (!hasSw) return;
     await cleanupLegacySw();
     try {
       const reg = await navigator.serviceWorker.register('/sw.js', {
@@ -229,33 +271,33 @@ export function initProductionServiceWorkerAndUpdates(
     } catch {}
   };
 
-  if (document.readyState === 'complete') {
-    registerProdSw().catch(() => {});
-  } else {
-    window.addEventListener(
-      'load',
-      () => {
-        if (!cleaned) registerProdSw().catch(() => {});
-      },
-      { once: true }
-    );
+  if (hasSw) {
+    if (document.readyState === 'complete') {
+      registerProdSw().catch(() => {});
+    } else {
+      window.addEventListener(
+        'load',
+        () => {
+          if (!cleaned) registerProdSw().catch(() => {});
+        },
+        { once: true }
+      );
+    }
   }
 
-  // Immediate startup version check (auto-reloads if older cached shell booted)
-  const bootTimer = setTimeout(() => {
-    checkForLiveServerUpdate({ autoReloadIfDifferent: true }).then((res) => {
-      if (res.updateAvailable && res.serverBuildId && onUpdateDetected) {
-        onUpdateDetected(res.serverBuildId);
-      }
-    });
-  }, 400);
+  // Immediate startup version check across ALL devices (SW or WebView)
+  checkForLiveServerUpdate({ autoReloadIfDifferent: true }).then((res) => {
+    if (res.updateAvailable && res.serverBuildId && onUpdateDetected) {
+      onUpdateDetected(res.serverBuildId);
+    }
+  });
 
   let lastCheckAt = 0;
   const runMidSessionCheck = () => {
     const now = Date.now();
-    if (now - lastCheckAt < 15000) return;
+    if (now - lastCheckAt < 12000) return;
     lastCheckAt = now;
-    if ('serviceWorker' in navigator) {
+    if (hasSw) {
       navigator.serviceWorker
         .getRegistrations()
         .then((regs) => regs.forEach((r) => r.update().catch(() => {})))
@@ -274,18 +316,38 @@ export function initProductionServiceWorkerAndUpdates(
     }
   };
 
-  const pollTimer = setInterval(runMidSessionCheck, 30000);
+  let updateBus: BroadcastChannel | null = null;
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      updateBus = new BroadcastChannel('lgplast_app_update_bus_v1');
+      updateBus.onmessage = (ev) => {
+        if (ev.data?.type === 'NEW_BUILD_APPLYING') {
+          runMidSessionCheck();
+        }
+      };
+    }
+  } catch {}
+
+  const pollTimer = setInterval(runMidSessionCheck, 20000);
   window.addEventListener('focus', runMidSessionCheck);
   window.addEventListener('online', runMidSessionCheck);
+  window.addEventListener('pageshow', runMidSessionCheck);
   document.addEventListener('visibilitychange', handleVis);
 
   return () => {
     cleaned = true;
-    clearTimeout(bootTimer);
     clearInterval(pollTimer);
-    navigator.serviceWorker.removeEventListener('controllerchange', handleControllerChange);
+    if (updateBus) {
+      try {
+        updateBus.close();
+      } catch {}
+    }
+    if (hasSw) {
+      navigator.serviceWorker.removeEventListener('controllerchange', handleControllerChange);
+    }
     window.removeEventListener('focus', runMidSessionCheck);
     window.removeEventListener('online', runMidSessionCheck);
+    window.removeEventListener('pageshow', runMidSessionCheck);
     document.removeEventListener('visibilitychange', handleVis);
   };
 }

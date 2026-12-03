@@ -226,8 +226,17 @@ export async function generateFuelGrnPdf(grn: DieselGrnRecord) {
       ['Supplier Delivery Note / Invoice No.', grn.deliveryNoteNo || 'N/A'],
       ['Receiving Officer (LG PLAST)', grn.receiverName],
       ['HOD / Admin Verifier', grn.hodVerifiedBy || grn.receiverName],
-      ['First Meter Reading (Before Offload)', Number(grn.firstMeterReading || 0).toFixed(2)],
-      ['Second Meter Reading (After Offload)', Number(grn.secondMeterReading || 0).toFixed(2)],
+      ...(Number(grn.firstMeterReading || 0) === Number(grn.secondMeterReading || 0)
+        ? [
+            [
+              'Bowser Meter Reading (Unchanged)',
+              `${Number(grn.firstMeterReading || 0).toFixed(2)} (Same before & after offload)`,
+            ],
+          ]
+        : [
+            ['First Meter Reading (Before Offload)', Number(grn.firstMeterReading || 0).toFixed(2)],
+            ['Second Meter Reading (After Offload)', Number(grn.secondMeterReading || 0).toFixed(2)],
+          ]),
       ['Net Litres Added into Bowser Tank', `+${Number(grn.litresAdded || 0).toFixed(2)} Litres`],
       ['Tank Level Before Offload', `${Number(grn.tankLevelBefore || 0).toFixed(2)} Litres`],
       ['Tank Level After Offload (Updated)', `${Number(grn.tankLevelAfter || 0).toFixed(2)} Litres`],

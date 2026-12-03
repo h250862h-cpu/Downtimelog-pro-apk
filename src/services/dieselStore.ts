@@ -61,18 +61,10 @@ export function recomputeDieselTankFromLedger(
   const currentLevelLitres = r2(totalReceivedLitres - totalIssuedLitres);
 
   let highestMeter = Number(baseTank.currentMeterReading) || 0;
+  // Bowser meter reading ONLY advances when dispensing/taking fuel FROM the tank, never when adding bulk fuel into the tank.
   requests.forEach((r) => {
     if (typeof r.secondMeterReading === 'number' && r.secondMeterReading > highestMeter) {
       highestMeter = r.secondMeterReading;
-    }
-  });
-  grns.forEach((g) => {
-    if (
-      !g.isHistoricalCsv &&
-      typeof g.secondMeterReading === 'number' &&
-      g.secondMeterReading > highestMeter
-    ) {
-      highestMeter = g.secondMeterReading;
     }
   });
 
@@ -1307,7 +1299,8 @@ export async function dispenseFuelWithMeterReadings(params: {
 }
 
 /**
- * FUEL GRN: Offload bulk diesel into Bowser Tank, verify meter readings, collect signatures & print Portrait PDF
+/**
+ * FUEL GRN: Offload bulk diesel into Bowser Tank, preserve unchanged bowser dispense meter reading, collect signatures & print Portrait PDF
  */
 export async function recordFuelGrnAndTopUpTank(params: {
   tank: DieselTankConfig;
@@ -1317,8 +1310,9 @@ export async function recordFuelGrnAndTopUpTank(params: {
   deliveryNoteNo: string;
   receiverName: string;
   receiverEmail: string;
-  firstMeterReading: number;
-  secondMeterReading: number;
+  firstMeterReading?: number;
+  secondMeterReading?: number;
+  litresAdded?: number;
   unitPrice?: number;
   notes: string;
   supplierSignature: string;
@@ -1333,14 +1327,25 @@ export async function recordFuelGrnAndTopUpTank(params: {
   if (!params.supplierName.trim()) {
     return { ok: false, error: 'Fuel Supplier name is required.' };
   }
-  if (
-    Number.isNaN(params.firstMeterReading) ||
-    Number.isNaN(params.secondMeterReading) ||
-    params.secondMeterReading <= params.firstMeterReading
-  ) {
+
+  const explicitLitres =
+    typeof params.litresAdded === 'number' && Number.isFinite(params.litresAdded)
+      ? r2(params.litresAdded)
+      : 0;
+  const legacyDiffLitres =
+    typeof params.firstMeterReading === 'number' &&
+    typeof params.secondMeterReading === 'number' &&
+    Number.isFinite(params.firstMeterReading) &&
+    Number.isFinite(params.secondMeterReading) &&
+    params.secondMeterReading > params.firstMeterReading
+      ? r2(params.secondMeterReading - params.firstMeterReading)
+      : 0;
+  const litresAdded = explicitLitres > 0 ? explicitLitres : legacyDiffLitres;
+
+  if (!litresAdded || Number.isNaN(litresAdded) || litresAdded <= 0) {
     return {
       ok: false,
-      error: 'GRN Second Meter Reading must be greater than First Meter Reading.',
+      error: 'Please enter a valid positive Litres Added quantity for the Fuel GRN.',
     };
   }
   if (!params.supplierSignature || !params.receiverSignature) {
@@ -1351,11 +1356,18 @@ export async function recordFuelGrnAndTopUpTank(params: {
   }
 
   const now = new Date();
-  const litresAdded = r2(params.secondMeterReading - params.firstMeterReading);
   const baseTank = recomputeDieselTankFromLedger(
     params.tank,
     getLocalDieselRequests(),
     getLocalDieselGrns()
+  );
+  // Adding fuel INTO the bowser tank does NOT advance the bowser dispense meter reading
+  const unchangedMeter = r2(
+    typeof params.firstMeterReading === 'number' &&
+      Number.isFinite(params.firstMeterReading) &&
+      params.firstMeterReading >= 0
+      ? params.firstMeterReading
+      : baseTank.currentMeterReading || 0
   );
   const tankLevelBefore = r2(baseTank.currentLevelLitres);
   const unitPriceNum =
@@ -1376,8 +1388,8 @@ export async function recordFuelGrnAndTopUpTank(params: {
     deliveryNoteNo: params.deliveryNoteNo.trim() || undefined,
     receiverName: params.receiverName.trim(),
     receiverEmail: params.receiverEmail.trim(),
-    firstMeterReading: r2(params.firstMeterReading),
-    secondMeterReading: r2(params.secondMeterReading),
+    firstMeterReading: unchangedMeter,
+    secondMeterReading: unchangedMeter,
     litresAdded,
     unitPrice: unitPriceNum,
     totalCost,
@@ -1395,7 +1407,7 @@ export async function recordFuelGrnAndTopUpTank(params: {
   const updatedTank = recomputeDieselTankFromLedger(
     {
       ...baseTank,
-      currentMeterReading: Math.max(baseTank.currentMeterReading || 0, r2(params.secondMeterReading)),
+      currentMeterReading: baseTank.currentMeterReading || unchangedMeter,
       lastUpdatedAt: now.toISOString(),
       upd: Date.now(),
     },
@@ -1422,7 +1434,7 @@ export async function recordFuelGrnAndTopUpTank(params: {
 }
 
 /**
- * Updates an existing Fuel GRN record (supplier, delivery note, date, shift, meter readings, unit price, remarks)
+ * Updates an existing Fuel GRN record (supplier, delivery note, date, shift, litres added, unchanged meter reading, unit price, remarks)
  * and persists BOTH the updated GRN and recomputed Bowser Tank directly online to Firestore.
  */
 export async function updateFuelGrnRecord(params: {
@@ -1433,8 +1445,9 @@ export async function updateFuelGrnRecord(params: {
   supplierName: string;
   deliveryNoteNo: string;
   receiverName: string;
-  firstMeterReading: number;
-  secondMeterReading: number;
+  firstMeterReading?: number;
+  secondMeterReading?: number;
+  litresAdded?: number;
   unitPrice?: number;
   notes: string;
   updatedByName: string;
@@ -1448,23 +1461,40 @@ export async function updateFuelGrnRecord(params: {
   if (!params.supplierName.trim()) {
     return { ok: false, error: 'Fuel Supplier name is required.' };
   }
-  if (
-    Number.isNaN(params.firstMeterReading) ||
-    Number.isNaN(params.secondMeterReading) ||
-    params.secondMeterReading <= params.firstMeterReading
-  ) {
+
+  const explicitLitres =
+    typeof params.litresAdded === 'number' && Number.isFinite(params.litresAdded)
+      ? r2(params.litresAdded)
+      : 0;
+  const legacyDiffLitres =
+    typeof params.firstMeterReading === 'number' &&
+    typeof params.secondMeterReading === 'number' &&
+    Number.isFinite(params.firstMeterReading) &&
+    Number.isFinite(params.secondMeterReading) &&
+    params.secondMeterReading > params.firstMeterReading
+      ? r2(params.secondMeterReading - params.firstMeterReading)
+      : 0;
+  const litresAdded = explicitLitres > 0 ? explicitLitres : legacyDiffLitres;
+
+  if (!litresAdded || Number.isNaN(litresAdded) || litresAdded <= 0) {
     return {
       ok: false,
-      error: 'GRN Second Meter Reading must be greater than First Meter Reading.',
+      error: 'Please enter a valid positive Litres Added quantity for the Fuel GRN.',
     };
   }
 
-  const litresAdded = r2(params.secondMeterReading - params.firstMeterReading);
   const unitPriceNum =
     typeof params.unitPrice === 'number' && params.unitPrice > 0 ? r2(params.unitPrice) : undefined;
   const totalCost = unitPriceNum ? r2(unitPriceNum * litresAdded) : undefined;
   const allGrns = getLocalDieselGrns();
   const baseTank = getLocalDieselTank();
+  const unchangedMeter = r2(
+    typeof params.firstMeterReading === 'number' &&
+      Number.isFinite(params.firstMeterReading) &&
+      params.firstMeterReading >= 0
+      ? params.firstMeterReading
+      : existingGrn.firstMeterReading ?? baseTank.currentMeterReading ?? 0
+  );
 
   const updatedDraft: DieselGrnRecord = {
     ...existingGrn,
@@ -1474,8 +1504,8 @@ export async function updateFuelGrnRecord(params: {
     supplierName: params.supplierName.trim(),
     deliveryNoteNo: params.deliveryNoteNo.trim() || undefined,
     receiverName: params.receiverName.trim() || existingGrn.receiverName,
-    firstMeterReading: r2(params.firstMeterReading),
-    secondMeterReading: r2(params.secondMeterReading),
+    firstMeterReading: unchangedMeter,
+    secondMeterReading: unchangedMeter,
     litresAdded,
     requestedLitres: litresAdded,
     unitPrice: unitPriceNum,
@@ -1489,7 +1519,7 @@ export async function updateFuelGrnRecord(params: {
   const updatedTank = recomputeDieselTankFromLedger(
     {
       ...baseTank,
-      currentMeterReading: Math.max(baseTank.currentMeterReading || 0, r2(params.secondMeterReading)),
+      currentMeterReading: baseTank.currentMeterReading || unchangedMeter,
       lastUpdatedAt: new Date().toISOString(),
       upd: getSafeMonotonicUpd(baseTank.upd),
     },

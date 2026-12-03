@@ -136,7 +136,11 @@ function readStoredLiveInvoices(): ScrapSalesInvoice[] {
     const raw = localStorage.getItem(SCRAP_SALES_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (inv: ScrapSalesInvoice) =>
+        inv && (!inv.isHistoricalCsv || (inv.upd || 0) > SCRAP_SALES_CSV_SEED_MAX_UPD)
+    );
   } catch {
     return [];
   }

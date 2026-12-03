@@ -93,14 +93,18 @@ export default defineConfig(() => {
           ignoreURLParametersMatching: [/^v$/, /^t$/],
           runtimeCaching: [
             {
+              urlPattern: ({ url }) => url.pathname === '/version.json',
+              handler: 'NetworkOnly',
+            },
+            {
               urlPattern: ({ request }) => request.mode === 'navigate',
               handler: 'NetworkFirst',
               options: {
-                cacheName: 'lgplast-html-nav-v1',
-                networkTimeoutSeconds: 3,
+                cacheName: 'lgplast-html-nav-v2',
+                networkTimeoutSeconds: 2,
                 expiration: {
                   maxEntries: 10,
-                  maxAgeSeconds: 7 * 24 * 60 * 60,
+                  maxAgeSeconds: 3 * 24 * 60 * 60,
                 },
               },
             },

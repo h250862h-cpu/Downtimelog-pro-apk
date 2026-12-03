@@ -1,7 +1,7 @@
 import { ScrapSalesInvoice } from "../types";
 
-export const SCRAP_SALES_CSV_SEED_VERSION = "lgplast_scrap_sales_csv_seed_v1";
-export const SCRAP_SALES_CSV_SEED_MAX_UPD = 1770000058000;
+export const SCRAP_SALES_CSV_SEED_VERSION = "lgplast_scrap_sales_csv_seed_v2";
+export const SCRAP_SALES_CSV_SEED_MAX_UPD = 1770000099000;
 
 export const SEEDED_SCRAP_SALES_INVOICES: ScrapSalesInvoice[] = [
   {
@@ -562,23 +562,23 @@ export const SEEDED_SCRAP_SALES_INVOICES: ScrapSalesInvoice[] = [
     "invoiceNo": "CSV-SCR-20260406-009",
     "date": "2026-04-06",
     "buyerName": "Scrap Sale Report (CSV)",
-    "notes": "COLOUR SCRAP: 1450kg ($290.00) • WHITE SCRAP: 200kg ($20.00) • WHITE SCRAP: 10.5kg ($1.05) • COLOUR SCRAP: 20kg ($4.00) • COLOUR SCRAP: 1450kg ($290.00) • WHITE SCRAP: 200kg ($20.00) • WHITE SCRAP: 10.5kg ($1.05) • COLOUR SCRAP: 20kg ($4.00)",
+    "notes": "COLOUR SCRAP: 1450kg ($290.00) • WHITE SCRAP: 200kg ($20.00) • WHITE SCRAP: 10.5kg ($1.05) • COLOUR SCRAP: 20kg ($4.00)",
     "items": [
       {
         "key": "colour_scrap",
         "name": "COLOUR SCRAP",
         "costPerKg": 0.2,
-        "qntyKg": 2940,
-        "totalKg": 2940,
-        "totalCost": 588
+        "qntyKg": 1470,
+        "totalKg": 1470,
+        "totalCost": 294
       },
       {
         "key": "white_scrap",
         "name": "WHITE SCRAP",
         "costPerKg": 0.1,
-        "qntyKg": 421,
-        "totalKg": 421,
-        "totalCost": 42.1
+        "qntyKg": 210.5,
+        "totalKg": 210.5,
+        "totalCost": 21.05
       },
       {
         "key": "empty_bags",
@@ -597,9 +597,9 @@ export const SEEDED_SCRAP_SALES_INVOICES: ScrapSalesInvoice[] = [
         "totalCost": 0
       }
     ],
-    "totalScrapQntyKg": 3361,
-    "totalNetKg": 3361,
-    "totalCost": 630.1,
+    "totalScrapQntyKg": 1680.5,
+    "totalNetKg": 1680.5,
+    "totalCost": 315.05,
     "preparedByName": "Scrap Sales Report CSV",
     "preparedByEmail": "records@lgplast.local",
     "signatures": {
@@ -619,8 +619,8 @@ export const SEEDED_SCRAP_SALES_INVOICES: ScrapSalesInvoice[] = [
     "paidConfirmedBy": "Production HOD (CSV Archive)",
     "isHistoricalCsv": true,
     "createdAt": "2026-04-06T12:00:00.000Z",
-    "upd": 1770000008000,
-    "sy": 1770000008000
+    "upd": 1770000060000,
+    "sy": 1770000060000
   },
   {
     "id": "SCRAP-CSV-010",
@@ -628,15 +628,15 @@ export const SEEDED_SCRAP_SALES_INVOICES: ScrapSalesInvoice[] = [
     "invoiceNo": "CSV-SCR-20260410-010",
     "date": "2026-04-10",
     "buyerName": "Scrap Sale Report (CSV)",
-    "notes": "COLOUR SCRAP: 750kg ($150.00) • COLOUR SCRAP: 30kg ($6.00) • COLOUR SCRAP: 750kg ($150.00) • COLOUR SCRAP: 30kg ($6.00)",
+    "notes": "COLOUR SCRAP: 750kg ($150.00) • COLOUR SCRAP: 30kg ($6.00)",
     "items": [
       {
         "key": "colour_scrap",
         "name": "COLOUR SCRAP",
         "costPerKg": 0.2,
-        "qntyKg": 1560,
-        "totalKg": 1560,
-        "totalCost": 312
+        "qntyKg": 780,
+        "totalKg": 780,
+        "totalCost": 156
       },
       {
         "key": "white_scrap",
@@ -663,9 +663,9 @@ export const SEEDED_SCRAP_SALES_INVOICES: ScrapSalesInvoice[] = [
         "totalCost": 0
       }
     ],
-    "totalScrapQntyKg": 1560,
-    "totalNetKg": 1560,
-    "totalCost": 312,
+    "totalScrapQntyKg": 780,
+    "totalNetKg": 780,
+    "totalCost": 156,
     "preparedByName": "Scrap Sales Report CSV",
     "preparedByEmail": "records@lgplast.local",
     "signatures": {
@@ -685,8 +685,8 @@ export const SEEDED_SCRAP_SALES_INVOICES: ScrapSalesInvoice[] = [
     "paidConfirmedBy": "Production HOD (CSV Archive)",
     "isHistoricalCsv": true,
     "createdAt": "2026-04-10T12:00:00.000Z",
-    "upd": 1770000009000,
-    "sy": 1770000009000
+    "upd": 1770000061000,
+    "sy": 1770000061000
   },
   {
     "id": "SCRAP-CSV-011",
@@ -694,23 +694,23 @@ export const SEEDED_SCRAP_SALES_INVOICES: ScrapSalesInvoice[] = [
     "invoiceNo": "CSV-SCR-20260413-011",
     "date": "2026-04-13",
     "buyerName": "Scrap Sale Report (CSV)",
-    "notes": "COLOUR SCRAP: 500kg ($100.00) • WHITE SCRAP: 1250kg ($125.00) • COLOUR SCRAP: 100kg ($20.00) • COLOUR SCRAP: 500kg ($100.00) • WHITE SCRAP: 1250kg ($125.00) • COLOUR SCRAP: 100kg ($20.00)",
+    "notes": "COLOUR SCRAP: 500kg ($100.00) • WHITE SCRAP: 1250kg ($125.00) • COLOUR SCRAP: 100kg ($20.00)",
     "items": [
       {
         "key": "colour_scrap",
         "name": "COLOUR SCRAP",
         "costPerKg": 0.2,
-        "qntyKg": 1200,
-        "totalKg": 1200,
-        "totalCost": 240
+        "qntyKg": 600,
+        "totalKg": 600,
+        "totalCost": 120
       },
       {
         "key": "white_scrap",
         "name": "WHITE SCRAP",
         "costPerKg": 0.1,
-        "qntyKg": 2500,
-        "totalKg": 2500,
-        "totalCost": 250
+        "qntyKg": 1250,
+        "totalKg": 1250,
+        "totalCost": 125
       },
       {
         "key": "empty_bags",
@@ -729,9 +729,9 @@ export const SEEDED_SCRAP_SALES_INVOICES: ScrapSalesInvoice[] = [
         "totalCost": 0
       }
     ],
-    "totalScrapQntyKg": 3700,
-    "totalNetKg": 3700,
-    "totalCost": 490,
+    "totalScrapQntyKg": 1850,
+    "totalNetKg": 1850,
+    "totalCost": 245,
     "preparedByName": "Scrap Sales Report CSV",
     "preparedByEmail": "records@lgplast.local",
     "signatures": {
@@ -751,8 +751,8 @@ export const SEEDED_SCRAP_SALES_INVOICES: ScrapSalesInvoice[] = [
     "paidConfirmedBy": "Production HOD (CSV Archive)",
     "isHistoricalCsv": true,
     "createdAt": "2026-04-13T12:00:00.000Z",
-    "upd": 1770000010000,
-    "sy": 1770000010000
+    "upd": 1770000062000,
+    "sy": 1770000062000
   },
   {
     "id": "SCRAP-CSV-012",
@@ -760,23 +760,23 @@ export const SEEDED_SCRAP_SALES_INVOICES: ScrapSalesInvoice[] = [
     "invoiceNo": "CSV-SCR-20260416-012",
     "date": "2026-04-16",
     "buyerName": "Scrap Sale Report (CSV)",
-    "notes": "COLOUR SCRAP: 600kg ($120.00) • WHITE SCRAP: 80kg ($8.00) • WHITE SCRAP: 330kg ($33.00) • COLOUR SCRAP: 600kg ($120.00) • WHITE SCRAP: 80kg ($8.00) • WHITE SCRAP: 330kg ($33.00)",
+    "notes": "COLOUR SCRAP: 600kg ($120.00) • WHITE SCRAP: 80kg ($8.00) • WHITE SCRAP: 330kg ($33.00)",
     "items": [
       {
         "key": "colour_scrap",
         "name": "COLOUR SCRAP",
         "costPerKg": 0.2,
-        "qntyKg": 1200,
-        "totalKg": 1200,
-        "totalCost": 240
+        "qntyKg": 600,
+        "totalKg": 600,
+        "totalCost": 120
       },
       {
         "key": "white_scrap",
         "name": "WHITE SCRAP",
         "costPerKg": 0.1,
-        "qntyKg": 820,
-        "totalKg": 820,
-        "totalCost": 82
+        "qntyKg": 410,
+        "totalKg": 410,
+        "totalCost": 41
       },
       {
         "key": "empty_bags",
@@ -795,9 +795,9 @@ export const SEEDED_SCRAP_SALES_INVOICES: ScrapSalesInvoice[] = [
         "totalCost": 0
       }
     ],
-    "totalScrapQntyKg": 2020,
-    "totalNetKg": 2020,
-    "totalCost": 322,
+    "totalScrapQntyKg": 1010,
+    "totalNetKg": 1010,
+    "totalCost": 161,
     "preparedByName": "Scrap Sales Report CSV",
     "preparedByEmail": "records@lgplast.local",
     "signatures": {
@@ -817,8 +817,8 @@ export const SEEDED_SCRAP_SALES_INVOICES: ScrapSalesInvoice[] = [
     "paidConfirmedBy": "Production HOD (CSV Archive)",
     "isHistoricalCsv": true,
     "createdAt": "2026-04-16T12:00:00.000Z",
-    "upd": 1770000011000,
-    "sy": 1770000011000
+    "upd": 1770000063000,
+    "sy": 1770000063000
   },
   {
     "id": "SCRAP-CSV-013",
@@ -826,15 +826,15 @@ export const SEEDED_SCRAP_SALES_INVOICES: ScrapSalesInvoice[] = [
     "invoiceNo": "CSV-SCR-20260424-013",
     "date": "2026-04-24",
     "buyerName": "Scrap Sale Report (CSV)",
-    "notes": "COLOUR SCRAP: 450kg ($90.00) • COLOUR SCRAP: 450kg ($90.00)",
+    "notes": "COLOUR SCRAP: 450kg ($90.00)",
     "items": [
       {
         "key": "colour_scrap",
         "name": "COLOUR SCRAP",
         "costPerKg": 0.2,
-        "qntyKg": 900,
-        "totalKg": 900,
-        "totalCost": 180
+        "qntyKg": 450,
+        "totalKg": 450,
+        "totalCost": 90
       },
       {
         "key": "white_scrap",
@@ -861,9 +861,9 @@ export const SEEDED_SCRAP_SALES_INVOICES: ScrapSalesInvoice[] = [
         "totalCost": 0
       }
     ],
-    "totalScrapQntyKg": 900,
-    "totalNetKg": 900,
-    "totalCost": 180,
+    "totalScrapQntyKg": 450,
+    "totalNetKg": 450,
+    "totalCost": 90,
     "preparedByName": "Scrap Sales Report CSV",
     "preparedByEmail": "records@lgplast.local",
     "signatures": {
@@ -883,8 +883,8 @@ export const SEEDED_SCRAP_SALES_INVOICES: ScrapSalesInvoice[] = [
     "paidConfirmedBy": "Production HOD (CSV Archive)",
     "isHistoricalCsv": true,
     "createdAt": "2026-04-24T12:00:00.000Z",
-    "upd": 1770000012000,
-    "sy": 1770000012000
+    "upd": 1770000064000,
+    "sy": 1770000064000
   },
   {
     "id": "SCRAP-CSV-014",
@@ -892,23 +892,23 @@ export const SEEDED_SCRAP_SALES_INVOICES: ScrapSalesInvoice[] = [
     "invoiceNo": "CSV-SCR-20260429-014",
     "date": "2026-04-29",
     "buyerName": "Scrap Sale Report (CSV)",
-    "notes": "WHITE SCRAP: 70kg ($7.00) • WHITE SCRAP: 680kg ($68.00) • COLOUR SCRAP: 1075kg ($215.00) • WHITE SCRAP: 70kg ($7.00) • WHITE SCRAP: 680kg ($68.00) • COLOUR SCRAP: 1075kg ($215.00)",
+    "notes": "WHITE SCRAP: 70kg ($7.00) • WHITE SCRAP: 680kg ($68.00) • COLOUR SCRAP: 1075kg ($215.00)",
     "items": [
       {
         "key": "colour_scrap",
         "name": "COLOUR SCRAP",
         "costPerKg": 0.2,
-        "qntyKg": 2150,
-        "totalKg": 2150,
-        "totalCost": 430
+        "qntyKg": 1075,
+        "totalKg": 1075,
+        "totalCost": 215
       },
       {
         "key": "white_scrap",
         "name": "WHITE SCRAP",
         "costPerKg": 0.1,
-        "qntyKg": 1500,
-        "totalKg": 1500,
-        "totalCost": 150
+        "qntyKg": 750,
+        "totalKg": 750,
+        "totalCost": 75
       },
       {
         "key": "empty_bags",
@@ -927,9 +927,9 @@ export const SEEDED_SCRAP_SALES_INVOICES: ScrapSalesInvoice[] = [
         "totalCost": 0
       }
     ],
-    "totalScrapQntyKg": 3650,
-    "totalNetKg": 3650,
-    "totalCost": 580,
+    "totalScrapQntyKg": 1825,
+    "totalNetKg": 1825,
+    "totalCost": 290,
     "preparedByName": "Scrap Sales Report CSV",
     "preparedByEmail": "records@lgplast.local",
     "signatures": {
@@ -949,8 +949,8 @@ export const SEEDED_SCRAP_SALES_INVOICES: ScrapSalesInvoice[] = [
     "paidConfirmedBy": "Production HOD (CSV Archive)",
     "isHistoricalCsv": true,
     "createdAt": "2026-04-29T12:00:00.000Z",
-    "upd": 1770000013000,
-    "sy": 1770000013000
+    "upd": 1770000065000,
+    "sy": 1770000065000
   },
   {
     "id": "SCRAP-CSV-015",
@@ -2682,7 +2682,7 @@ export const SEEDED_SCRAP_SALES_INVOICES: ScrapSalesInvoice[] = [
     "invoiceNo": "CSV-SCR-20260923-041",
     "date": "2026-09-23",
     "buyerName": "Scrap Sale Report (CSV)",
-    "notes": "WHITE SCRAP: 420kg ($210.00) • COLOUR SCRAP: 1050kg ($252.00)",
+    "notes": "WHITE SCRAP: 420kg ($42.00) • COLOUR SCRAP: 1050kg ($252.00)",
     "items": [
       {
         "key": "colour_scrap",
@@ -2695,10 +2695,10 @@ export const SEEDED_SCRAP_SALES_INVOICES: ScrapSalesInvoice[] = [
       {
         "key": "white_scrap",
         "name": "WHITE SCRAP",
-        "costPerKg": 0.5,
+        "costPerKg": 0.1,
         "qntyKg": 420,
         "totalKg": 420,
-        "totalCost": 210
+        "totalCost": 42
       },
       {
         "key": "empty_bags",
@@ -2719,7 +2719,7 @@ export const SEEDED_SCRAP_SALES_INVOICES: ScrapSalesInvoice[] = [
     ],
     "totalScrapQntyKg": 1470,
     "totalNetKg": 1470,
-    "totalCost": 462,
+    "totalCost": 294,
     "preparedByName": "Scrap Sales Report CSV",
     "preparedByEmail": "records@lgplast.local",
     "signatures": {
@@ -2739,8 +2739,8 @@ export const SEEDED_SCRAP_SALES_INVOICES: ScrapSalesInvoice[] = [
     "paidConfirmedBy": "Production HOD (CSV Archive)",
     "isHistoricalCsv": true,
     "createdAt": "2026-09-23T12:00:00.000Z",
-    "upd": 1770000040000,
-    "sy": 1770000040000
+    "upd": 1770000066000,
+    "sy": 1770000066000
   },
   {
     "id": "SCRAP-CSV-042",

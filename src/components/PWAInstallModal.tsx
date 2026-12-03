@@ -37,8 +37,10 @@ export const PWAInstallModal: React.FC<PWAInstallModalProps> = ({
 
   if (!isOpen) return null;
 
+  const directAppUrl = getCanonicalSharedAppUrl();
+
   const handleCopyLink = () => {
-    navigator.clipboard.writeText(DIRECT_APP_URL);
+    navigator.clipboard.writeText(directAppUrl);
     setCopied(true);
     setTimeout(() => setCopied(false), 2500);
   };
@@ -49,7 +51,7 @@ export const PWAInstallModal: React.FC<PWAInstallModalProps> = ({
         await navigator.share({
           title: 'DowntimeLog Pro - Plant Machinery Logger',
           text: 'Open and install the DowntimeLog Pro APK on your device:',
-          url: DIRECT_APP_URL,
+          url: directAppUrl,
         });
       } catch (e) {
         // user cancelled or share failed
@@ -61,7 +63,7 @@ export const PWAInstallModal: React.FC<PWAInstallModalProps> = ({
   };
 
   const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(
-    DIRECT_APP_URL
+    directAppUrl
   )}`;
 
   return (
@@ -108,7 +110,7 @@ export const PWAInstallModal: React.FC<PWAInstallModalProps> = ({
             </div>
 
             <div className="flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-900 p-2 font-mono text-[11px] text-emerald-200 break-all select-all">
-              <span className="truncate flex-1">{DIRECT_APP_URL}</span>
+              <span className="truncate flex-1">{directAppUrl}</span>
             </div>
 
             <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -142,7 +144,7 @@ export const PWAInstallModal: React.FC<PWAInstallModalProps> = ({
               )}
 
               <a
-                href={DIRECT_APP_URL}
+                href={directAppUrl}
                 target="_blank"
                 rel="noreferrer"
                 className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-750 px-3 py-1.5 text-xs font-semibold text-slate-200 transition ml-auto"

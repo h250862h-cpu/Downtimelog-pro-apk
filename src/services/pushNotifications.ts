@@ -39,9 +39,63 @@ const NOTIFIED_KEYS_STORAGE = 'lgplast_notified_push_keys_v1';
 const SOUND_ENABLED_STORAGE = 'lgplast_push_sound_v1';
 const DISPATCH_SCHED_DONE_KEY = 'lgplast_dispatch_sched_done_v1';
 const WEIGHT_SCHED_DONE_KEY = 'lgplast_sic_weight_output_done_v1';
+const PUSH_DISPATCH_LOCK_KEY = 'lgplast_push_dispatch_lock_v1';
+const PUSH_DEDUP_CHANNEL_NAME = 'lgplast_push_dedup_v1';
+const TAB_INSTANCE_ID = `tab_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
 // Tracks whether the current browser session has completed initial bootstrap seeding per user
 const sessionBootedUsers = new Set<string>();
+const inMemorySentTags = new Set<string>();
+let activeDispatchPromise: Promise<number> | null = null;
+
+try {
+  if (typeof BroadcastChannel !== 'undefined') {
+    const ch = new BroadcastChannel(PUSH_DEDUP_CHANNEL_NAME);
+    ch.onmessage = (ev) => {
+      if (ev.data?.type === 'TAGS_DISPATCHED' && Array.isArray(ev.data.tags)) {
+        ev.data.tags.forEach((t: unknown) => {
+          if (typeof t === 'string' && t) inMemorySentTags.add(t);
+        });
+      }
+    };
+  }
+} catch {}
+
+function tryAcquireCrossTabPushLock(): boolean {
+  if (typeof localStorage === 'undefined') return true;
+  try {
+    const now = Date.now();
+    const raw = localStorage.getItem(PUSH_DISPATCH_LOCK_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { owner?: string; expiresAt?: number };
+      if (parsed?.owner && parsed.owner !== TAB_INSTANCE_ID && (parsed.expiresAt || 0) > now) {
+        return false;
+      }
+    }
+    localStorage.setItem(
+      PUSH_DISPATCH_LOCK_KEY,
+      JSON.stringify({ owner: TAB_INSTANCE_ID, expiresAt: now + 4500 })
+    );
+    const verify = JSON.parse(localStorage.getItem(PUSH_DISPATCH_LOCK_KEY) || '{}') as {
+      owner?: string;
+    };
+    return verify.owner === TAB_INSTANCE_ID;
+  } catch {
+    return true;
+  }
+}
+
+function releaseCrossTabPushLock(): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const raw = localStorage.getItem(PUSH_DISPATCH_LOCK_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as { owner?: string };
+    if (parsed?.owner === TAB_INSTANCE_ID) {
+      localStorage.removeItem(PUSH_DISPATCH_LOCK_KEY);
+    }
+  } catch {}
+}
 
 export function isPushNotificationSupported(): boolean {
   return typeof window !== 'undefined' && 'Notification' in window;
@@ -103,16 +157,33 @@ export async function ensurePushServiceWorkerRegistration(): Promise<ServiceWork
     return null;
   }
   try {
-    const existing = await navigator.serviceWorker.getRegistration();
+    const regs = await navigator.serviceWorker.getRegistrations();
+    if (import.meta.env.PROD) {
+      let prodSw: ServiceWorkerRegistration | null = null;
+      for (const reg of regs) {
+        const scriptUrl =
+          reg.active?.scriptURL || reg.waiting?.scriptURL || reg.installing?.scriptURL || '';
+        if (scriptUrl.endsWith('/sw.js')) {
+          prodSw = reg;
+        } else if (scriptUrl.endsWith('/push-sw.js') || scriptUrl.includes('dev-sw.js')) {
+          await reg.unregister().catch(() => {});
+        }
+      }
+      if (prodSw) return prodSw;
+      return await navigator.serviceWorker.register('/sw.js', {
+        scope: '/',
+        updateViaCache: 'none',
+      });
+    }
+
+    const existing = regs[0] || (await navigator.serviceWorker.getRegistration());
     if (existing) {
       return existing;
     }
-    const swUrl = import.meta.env.PROD ? '/sw.js' : '/push-sw.js';
-    const registered = await navigator.serviceWorker.register(swUrl, {
+    return await navigator.serviceWorker.register('/push-sw.js', {
       scope: '/',
       updateViaCache: 'none',
     });
-    return registered;
   } catch {
     return null;
   }
@@ -125,8 +196,6 @@ export async function sendOsPushNotification(
     return false;
   }
 
-  playAlertChime();
-
   try {
     const regPromise = ensurePushServiceWorkerRegistration();
     const timeoutPromise = new Promise<null>((resolve) =>
@@ -135,6 +204,16 @@ export async function sendOsPushNotification(
     const reg = await Promise.race([regPromise, timeoutPromise]);
 
     if (reg && typeof reg.showNotification === 'function') {
+      // Do not duplicate if a notification with the same tag is already visible in tray
+      if (typeof reg.getNotifications === 'function') {
+        const existingNotifs = await reg.getNotifications({ tag: payload.tag }).catch(() => []);
+        if (existingNotifs.length > 0) {
+          return true;
+        }
+      }
+
+      playAlertChime();
+
       const notifOptions: NotificationOptions & {
         renotify?: boolean;
         vibrate?: number[];
@@ -144,7 +223,7 @@ export async function sendOsPushNotification(
         icon: '/pwa-192x192.png',
         badge: '/pwa-192x192.png',
         tag: payload.tag,
-        renotify: true,
+        renotify: false,
         requireInteraction: payload.urgent !== false,
         vibrate: [240, 100, 240],
         timestamp: Date.now(),
@@ -167,6 +246,7 @@ export async function sendOsPushNotification(
   }
 
   try {
+    playAlertChime();
     const notif = new Notification(payload.title, {
       body: payload.body,
       icon: '/pwa-192x192.png',
@@ -322,6 +402,25 @@ export interface EvaluatePushInputs {
  * Returns total actionable pending count for app launcher badges.
  */
 export async function evaluateAndDispatchPushNotifications(
+  input: EvaluatePushInputs
+): Promise<number> {
+  if (activeDispatchPromise) {
+    try {
+      await activeDispatchPromise;
+    } catch {}
+  }
+  const run = evaluateAndDispatchPushNotificationsInternal(input);
+  activeDispatchPromise = run;
+  try {
+    return await run;
+  } finally {
+    if (activeDispatchPromise === run) {
+      activeDispatchPromise = null;
+    }
+  }
+}
+
+async function evaluateAndDispatchPushNotificationsInternal(
   input: EvaluatePushInputs
 ): Promise<number> {
   const {
@@ -488,7 +587,7 @@ export async function evaluateAndDispatchPushNotifications(
       .slice(0, 4)
       .forEach((r) => {
         candidates.push({
-          tag: `PUSH_DSL_REJ_${r.id}_${r.upd || 0}`,
+          tag: `PUSH_DSL_REJ_${r.id}`,
           title: `Diesel Request Declined (${r.requestNo})`,
           body: `${r.vehicleOrForklift} (${r.requestedLitres} L) declined by ${
             r.hodApprovedBy || 'Production HOD'
@@ -555,7 +654,7 @@ export async function evaluateAndDispatchPushNotifications(
       .forEach((e) => {
         const machineName = normalizeMachineName(e.m);
         candidates.push({
-          tag: `PUSH_BD_${e.id}_${e.upd || 0}`,
+          tag: `PUSH_BD_${e.id}`,
           title: `Breakdown Notice: ${machineName}`,
           body: `${e.reason || 'Unplanned stoppage'} (${e.jcn || 'Production'}) — Logged by ${
             e.rep || 'Floor'
@@ -707,7 +806,7 @@ export async function evaluateAndDispatchPushNotifications(
           g.upd && g.createdAt && g.upd - Date.parse(g.createdAt) > 15000
         );
         candidates.push({
-          tag: `PUSH_DSL_GRN_${g.id}_${g.upd || 0}`,
+          tag: `PUSH_DSL_GRN_${g.id}`,
           title: `${isUpdated ? 'Diesel GRN Updated' : 'Diesel GRN Logged'} (${g.grnNo})`,
           body: `+${g.litresAdded.toFixed(1)} L from ${g.supplierName} received by ${
             g.receiverName
@@ -732,7 +831,7 @@ export async function evaluateAndDispatchPushNotifications(
       .slice(0, 4)
       .forEach((r) => {
         candidates.push({
-          tag: `PUSH_DSL_DISP_${r.id}_${r.upd || 0}`,
+          tag: `PUSH_DSL_DISP_${r.id}`,
           title: `Diesel Dispensed (${r.requestNo})`,
           body: `${r.actualLitresTaken ?? r.requestedLitres} L taken for ${
             r.vehicleOrForklift
@@ -787,44 +886,69 @@ export async function evaluateAndDispatchPushNotifications(
     return candidates.length;
   }
 
-  const seenKeys = getSeenPushKeys(userKey);
-  const unseen = candidates.filter((c) => !seenKeys.has(c.tag));
-
-  if (unseen.length === 0) {
-    sessionBootedUsers.add(userKey);
+  if (!tryAcquireCrossTabPushLock()) {
     return candidates.length;
   }
 
-  const isFirstBootPass = !sessionBootedUsers.has(userKey);
-  sessionBootedUsers.add(userKey);
+  try {
+    const seenKeys = getSeenPushKeys(userKey);
+    const unseen = candidates.filter(
+      (c) => !seenKeys.has(c.tag) && !inMemorySentTags.has(c.tag)
+    );
 
-  // Mark all unseen tags as seen immediately so parallel renders never duplicate pushes
-  unseen.forEach((u) => seenKeys.add(u.tag));
-  saveSeenPushKeys(userKey, seenKeys);
-
-  // On very first boot if a backlog >= 3 alerts built up offline, deliver 1 clean email-style digest push;
-  // otherwise deliver each live update individually!
-  if (isFirstBootPass && unseen.length >= 3) {
-    const first = unseen[0];
-    await sendOsPushNotification({
-      tag: `PUSH_DIGEST_${todayStr}_${unseen.length}`,
-      title: `LG PLAST: ${unseen.length} Pending Action Items`,
-      body: `${first.title} and ${unseen.length - 1} additional operational update(s).`,
-      targetTab: first.targetTab,
-      dispatchStage: first.dispatchStage,
-      dieselSubTab: first.dieselSubTab,
-      specialOrderSubTab: first.specialOrderSubTab,
-      powerGenSubTab: first.powerGenSubTab,
-      qualityTrialSubTab: first.qualityTrialSubTab,
-      tqmSubTab: first.tqmSubTab,
-      openWeightCheck: first.openWeightCheck,
-      urgent: true,
-    });
-  } else {
-    for (const item of unseen.slice(0, 4)) {
-      await sendOsPushNotification(item);
+    if (unseen.length === 0) {
+      sessionBootedUsers.add(userKey);
+      return candidates.length;
     }
-  }
 
-  return candidates.length;
+    const isFirstBootPass = !sessionBootedUsers.has(userKey);
+    sessionBootedUsers.add(userKey);
+
+    // Mark all unseen tags immediately across memory, localStorage, and BroadcastChannel so multiple tabs never duplicate pushes
+    const sentTagsList = unseen.map((u) => u.tag);
+    sentTagsList.forEach((t) => {
+      seenKeys.add(t);
+      inMemorySentTags.add(t);
+    });
+    saveSeenPushKeys(userKey, seenKeys);
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        const ch = new BroadcastChannel(PUSH_DEDUP_CHANNEL_NAME);
+        ch.postMessage({ type: 'TAGS_DISPATCHED', tags: sentTagsList });
+        ch.close();
+      }
+    } catch {}
+
+    if (isFirstBootPass && unseen.length >= 3) {
+      const digestTag = `PUSH_DIGEST_${todayStr}_${unseen.length}`;
+      if (!seenKeys.has(digestTag) && !inMemorySentTags.has(digestTag)) {
+        seenKeys.add(digestTag);
+        inMemorySentTags.add(digestTag);
+        saveSeenPushKeys(userKey, seenKeys);
+        const first = unseen[0];
+        await sendOsPushNotification({
+          tag: digestTag,
+          title: `LG PLAST: ${unseen.length} Pending Action Items`,
+          body: `${first.title} and ${unseen.length - 1} additional operational update(s).`,
+          targetTab: first.targetTab,
+          dispatchStage: first.dispatchStage,
+          dieselSubTab: first.dieselSubTab,
+          specialOrderSubTab: first.specialOrderSubTab,
+          powerGenSubTab: first.powerGenSubTab,
+          qualityTrialSubTab: first.qualityTrialSubTab,
+          tqmSubTab: first.tqmSubTab,
+          openWeightCheck: first.openWeightCheck,
+          urgent: true,
+        });
+      }
+    } else {
+      for (const item of unseen.slice(0, 4)) {
+        await sendOsPushNotification(item);
+      }
+    }
+
+    return candidates.length;
+  } finally {
+    releaseCrossTabPushLock();
+  }
 }

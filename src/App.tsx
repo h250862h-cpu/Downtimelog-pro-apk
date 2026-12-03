@@ -380,6 +380,16 @@ export default function App() {
   const [tqmCapas, setTqmCapas] = useState<TqmCapaRecord[]>(() =>
     getLocalTqmCapas()
   );
+  const [ackedPopupKeys, setAckedPopupKeys] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('lgplast_acked_popups_v1');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
   const [snoozedPopupMap, setSnoozedPopupMap] = useState<Record<string, number>>({});
   const [popupClockNow, setPopupClockNow] = useState<number>(() => Date.now());
 
@@ -389,14 +399,27 @@ export default function App() {
   }, []);
 
   const dismissedPopupKeys = useMemo(
-    () =>
-      Object.entries(snoozedPopupMap)
+    () => [
+      ...ackedPopupKeys,
+      ...Object.entries(snoozedPopupMap)
         .filter(([, until]) => until > popupClockNow)
         .map(([k]) => k),
-    [snoozedPopupMap, popupClockNow]
+    ],
+    [ackedPopupKeys, snoozedPopupMap, popupClockNow]
   );
 
   const snoozePopupKey = (key: string) => {
+    if (key.startsWith('ACK_')) {
+      setAckedPopupKeys((prev) => {
+        if (prev.includes(key)) return prev;
+        const next = [...prev, key].slice(-400);
+        try {
+          localStorage.setItem('lgplast_acked_popups_v1', JSON.stringify(next));
+        } catch {}
+        return next;
+      });
+      return;
+    }
     const until = Date.now() + 5 * 60 * 1000;
     setSnoozedPopupMap((prev) => ({ ...prev, [key]: until }));
   };
