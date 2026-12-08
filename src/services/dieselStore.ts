@@ -83,12 +83,12 @@ export const DEFAULT_TANK_CONFIG: DieselTankConfig = {
   id: 'main_bowser',
   tankName: 'Main Factory Diesel Bowser Tank',
   capacityLitres: 10000,
-  currentLevelLitres: 26,
-  currentMeterReading: 170215,
-  totalReceivedLitres: 4813,
-  totalIssuedLitres: 4787,
+  currentLevelLitres: -472,
+  currentMeterReading: 170913,
+  totalReceivedLitres: 5013,
+  totalIssuedLitres: 5485,
   lastUpdatedAt: new Date().toISOString(),
-  lastUpdatedBy: 'DESEAL REPORTS CSV (+4,813 L - 4,787 L = 26 L)',
+  lastUpdatedBy: 'DESEAL REPORTS CSV (+5,013 L - 5,485 L = -472 L)',
   upd: 1,
 };
 
@@ -121,15 +121,16 @@ function ensureDieselCsvSeeded() {
       const recomputed = recomputeDieselTankFromLedger(
         {
           ...baseTank,
-          currentMeterReading: Math.max(170215, baseTank.currentMeterReading || 0),
+          currentMeterReading: Math.max(170913, baseTank.currentMeterReading || 0),
           upd: Math.max(baseTank.upd || 1, 1775400001000),
-          lastUpdatedAt: baseTank.lastUpdatedAt || '2026-11-01T07:30:00.000Z',
+          lastUpdatedAt: baseTank.lastUpdatedAt || '2026-12-03T10:00:00.000Z',
         },
         mergedReqs,
         mergedGrns,
         'DESEAL REPORTS CSV Sync (Positives - Negatives)'
       );
       localStorage.setItem(TANK_KEY, JSON.stringify(recomputed));
+      localStorage.removeItem('lgplast_diesel_csv_seed_v1');
       localStorage.setItem(DIESEL_CSV_SEED_VERSION, '1');
     }
   } catch {}
@@ -1479,6 +1480,42 @@ export async function updateFuelGrnRecord(params: {
 // 5. ADMIN-ONLY DIESEL BOWSER USAGE & GRN EXCEL EXPORT
 //    Maintains exact CSV Request Ledger Structure + Positives - Negatives Tank Balance
 // ======================================================
+const DIESEL_LEDGER_MONTH_NAMES = [
+  'JANUARY',
+  'FEBRUARY',
+  'MARCH',
+  'APRIL',
+  'MAY',
+  'JUNE',
+  'JULY',
+  'AUGUST',
+  'SEPTEMBER',
+  'OCTOBER',
+  'NOVEMBER',
+  'DECEMBER',
+];
+
+function formatDieselExcelDateMDY(isoOrDate: string): string {
+  const m = String(isoOrDate || '').trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (!m) return String(isoOrDate || '').trim();
+  const year = m[1];
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  return `${month}/${day}/${year}`;
+}
+
+function getDieselExcelMonthKey(isoOrDate: string): { key: string; banner: string } | null {
+  const m = String(isoOrDate || '').trim().match(/^(\d{4})-(\d{1,2})/);
+  if (!m) return null;
+  const monthIdx = Number(m[2]) - 1;
+  const monthName = DIESEL_LEDGER_MONTH_NAMES[monthIdx];
+  if (!monthName) return null;
+  return {
+    key: `${m[1]}-${String(monthIdx + 1).padStart(2, '0')}`,
+    banner: `${monthName} FUEL USAGE`,
+  };
+}
+
 export function buildDieselExcelWorkbook(
   requests: DieselFuelRequest[],
   grns: DieselGrnRecord[],
@@ -1497,42 +1534,36 @@ export function buildDieselExcelWorkbook(
     .filter((g) => (!fromDate || (g.date || '') >= fromDate) && (!toDate || (g.date || '') <= toDate))
     .sort((a, b) => `${a.date || ''}${a.createdAt || ''}`.localeCompare(`${b.date || ''}${b.createdAt || ''}`));
 
-  // Sheet 1: Exact CSV Request Structure (Combined Adding + Removing chronologically)
+  // Sheet 1: Exact 7-Column Diesel Request Ledger Structure with Monthly Merged Banners & Full Grid Borders
   type UnifiedDieselRow = {
     sortKey: string;
-    dateRequested: string;
+    isoDate: string;
     requestedQty: number;
     requestedBy: string;
     purpose: string;
-    tankEffect: 'ADDING' | 'REMOVING';
     firstReading: number | '';
     secondReading: number | '';
-    dateReceived: string;
-    qntyReceived: number | '';
-    referenceNo: string;
-    status: string;
+    qntySigned: number | '';
   };
 
   const ledgerEntries: UnifiedDieselRow[] = [];
 
   filteredGrns.forEach((g) => {
+    const isoDate = g.dateRequested || g.date || '';
     ledgerEntries.push({
-      sortKey: `${g.dateRequested || g.date}_${g.createdAt}_${g.id}`,
-      dateRequested: g.dateRequested || g.date,
+      sortKey: `${isoDate}_${g.createdAt || ''}_${String(g.firstMeterReading || 0).padStart(9, '0')}_${g.id}`,
+      isoDate,
       requestedQty: g.requestedLitres ?? g.litresAdded,
       requestedBy: g.supplierName || g.receiverName,
-      purpose: g.purpose || 'BOWZER TANK TOP UP',
-      tankEffect: 'ADDING',
-      firstReading: g.firstMeterReading ? g.firstMeterReading : '',
-      secondReading: g.secondMeterReading ? g.secondMeterReading : '',
-      dateReceived: g.date,
-      qntyReceived: r2(Math.abs(g.litresAdded)),
-      referenceNo: g.grnNo,
-      status: 'GRN ADDED (+)',
+      purpose: g.purpose || 'BOWZER TOPUP',
+      firstReading: typeof g.firstMeterReading === 'number' && g.firstMeterReading > 0 ? g.firstMeterReading : '',
+      secondReading: typeof g.secondMeterReading === 'number' && g.secondMeterReading > 0 ? g.secondMeterReading : '',
+      qntySigned: r2(Math.abs(g.litresAdded)),
     });
   });
 
   filteredIssues.forEach((r) => {
+    const isoDate = r.date || '';
     const signed =
       typeof r.qntySigned === 'number'
         ? r.qntySigned
@@ -1540,18 +1571,14 @@ export function buildDieselExcelWorkbook(
         ? -r2(Math.abs(r.actualLitresTaken))
         : '';
     ledgerEntries.push({
-      sortKey: `${r.date}_${r.requestedAt}_${r.id}`,
-      dateRequested: r.date,
+      sortKey: `${isoDate}_${r.requestedAt || ''}_${String(r.firstMeterReading || 0).padStart(9, '0')}_${r.id}`,
+      isoDate,
       requestedQty: r.requestedLitres,
       requestedBy: r.driverName,
       purpose: r.purpose || r.vehicleOrForklift,
-      tankEffect: r.tankEffect || 'REMOVING',
-      firstReading: typeof r.firstMeterReading === 'number' ? r.firstMeterReading : '',
-      secondReading: typeof r.secondMeterReading === 'number' ? r.secondMeterReading : '',
-      dateReceived: r.dateReceived || (r.dispensedAt ? r.dispensedAt.slice(0, 10) : r.date),
-      qntyReceived: signed,
-      referenceNo: r.requestNo,
-      status: r.status,
+      firstReading: typeof r.firstMeterReading === 'number' && r.firstMeterReading > 0 ? r.firstMeterReading : '',
+      secondReading: typeof r.secondMeterReading === 'number' && r.secondMeterReading > 0 ? r.secondMeterReading : '',
+      qntySigned: signed,
     });
   });
 
@@ -1565,82 +1592,117 @@ export function buildDieselExcelWorkbook(
   );
   const netPeriodDiff = r2(positivesInRange - negativesInRange);
 
-  const ledgerAoa: (string | number)[][] = [
-    ['LG PLAST — DESEAL REQUEST & BOWSER TANK LEDGER (REQUEST STRUCTURE)'],
-    [`Period: ${fromDate || 'All'} to ${toDate || 'Latest'}`, `Generated: ${new Date().toLocaleString()}`],
-    [
-      'Total Positives (+L):',
-      positivesInRange,
-      'Total Negatives (-L):',
-      -negativesInRange,
-      'Period Net (Positives - Negatives):',
-      netPeriodDiff,
-      'Current Tank Level (All-Time Net L):',
-      liveTank.currentLevelLitres,
-    ],
-    [],
-    [
-      'DATE REQUESTED',
-      'REQUESTED QNTY',
-      'REQUESTED BY',
-      'PURPOSE',
-      'TANK EFFECT',
-      '1ST READING',
-      '2ND READING',
-      'DATE RECIVED',
-      'QNTY RECEIVED',
-      'VOUCHER / GRN NO',
-      'STATUS',
-    ],
-  ];
+  const ledgerAoa: (string | number)[][] = [];
+  const ledgerStyles: Record<string, number> = {};
+  const ledgerMerges: XLSX.WorkSheetMerge[] = [];
+  const ledgerRowHeights: Record<number, number> = {};
 
+  const setRowCellStyles = (rIdx: number, stylesByCol: number[]) => {
+    for (let cIdx = 0; cIdx < 7; cIdx++) {
+      ledgerStyles[`${rIdx}:${cIdx}`] = stylesByCol[cIdx];
+    }
+  };
+
+  // Row 0: Header Row (7 Columns: A..G)
+  ledgerAoa.push([
+    'DATE',
+    'REQUESTED QNTY',
+    'REQUESTED BY',
+    'PURPOSE',
+    '1ST READING',
+    '2ND READING',
+    'QNTY (+/- L)',
+  ]);
+  setRowCellStyles(0, [
+    XLSX.XLSX_STYLE_TABLE_HEADER,
+    XLSX.XLSX_STYLE_TABLE_HEADER,
+    XLSX.XLSX_STYLE_TABLE_HEADER,
+    XLSX.XLSX_STYLE_TABLE_HEADER,
+    XLSX.XLSX_STYLE_TABLE_HEADER,
+    XLSX.XLSX_STYLE_TABLE_HEADER,
+    XLSX.XLSX_STYLE_TABLE_HEADER,
+  ]);
+  ledgerRowHeights[0] = 22;
+
+  let activeMonthKey: string | null = null;
   ledgerEntries.forEach((row) => {
+    const monthInfo = getDieselExcelMonthKey(row.isoDate);
+    if (monthInfo && monthInfo.key !== activeMonthKey) {
+      activeMonthKey = monthInfo.key;
+      const bannerRowIdx = ledgerAoa.length;
+      ledgerAoa.push([monthInfo.banner, '', '', '', '', '', '']);
+      ledgerMerges.push({ s: { r: bannerRowIdx, c: 0 }, e: { r: bannerRowIdx, c: 6 } });
+      setRowCellStyles(bannerRowIdx, [
+        XLSX.XLSX_STYLE_SECTION_BANNER,
+        XLSX.XLSX_STYLE_SECTION_BANNER,
+        XLSX.XLSX_STYLE_SECTION_BANNER,
+        XLSX.XLSX_STYLE_SECTION_BANNER,
+        XLSX.XLSX_STYLE_SECTION_BANNER,
+        XLSX.XLSX_STYLE_SECTION_BANNER,
+        XLSX.XLSX_STYLE_SECTION_BANNER,
+      ]);
+      ledgerRowHeights[bannerRowIdx] = 20;
+    }
+
+    const rIdx = ledgerAoa.length;
     ledgerAoa.push([
-      row.dateRequested,
+      formatDieselExcelDateMDY(row.isoDate),
       row.requestedQty,
       row.requestedBy,
       row.purpose,
-      row.tankEffect,
       row.firstReading,
       row.secondReading,
-      row.dateReceived,
-      row.qntyReceived,
-      row.referenceNo,
-      row.status,
+      row.qntySigned,
     ]);
+    setRowCellStyles(rIdx, [
+      XLSX.XLSX_STYLE_CELL_TEXT,
+      XLSX.XLSX_STYLE_CELL_NUM,
+      XLSX.XLSX_STYLE_CELL_TEXT,
+      XLSX.XLSX_STYLE_CELL_TEXT,
+      XLSX.XLSX_STYLE_CELL_NUM,
+      XLSX.XLSX_STYLE_CELL_NUM,
+      XLSX.XLSX_STYLE_CELL_NUM,
+    ]);
+    ledgerRowHeights[rIdx] = 19;
   });
 
+  // Compact bordered summary footer at bottom across A..G
   ledgerAoa.push([]);
-  ledgerAoa.push(['TOTAL POSITIVES (ADDING +L)', '', '', '', 'ADDING', '', '', '', positivesInRange, '', '']);
-  ledgerAoa.push(['TOTAL NEGATIVES (REMOVING -L)', '', '', '', 'REMOVING', '', '', '', -negativesInRange, '', '']);
-  ledgerAoa.push([
-    'CURRENT TANK QUANTITY (POSITIVES - NEGATIVES)',
-    '',
-    '',
-    '',
-    'NET BALANCE',
-    '',
-    '',
-    '',
-    liveTank.currentLevelLitres,
-    '',
-    '',
-  ]);
+  const summaryRowsConfig: Array<[string, number]> = [
+    ['TOTAL POSITIVES (ADDING +L)', positivesInRange],
+    ['TOTAL NEGATIVES (REMOVING -L)', -negativesInRange],
+    ['PERIOD NET CHANGE (L)', netPeriodDiff],
+    ['CURRENT TANK LEVEL (ALL-TIME NET L)', liveTank.currentLevelLitres],
+  ];
+  summaryRowsConfig.forEach(([label, value]) => {
+    const rIdx = ledgerAoa.length;
+    ledgerAoa.push([label, '', '', '', '', '', value]);
+    ledgerMerges.push({ s: { r: rIdx, c: 0 }, e: { r: rIdx, c: 5 } });
+    setRowCellStyles(rIdx, [
+      XLSX.XLSX_STYLE_SUMMARY_LABEL,
+      XLSX.XLSX_STYLE_SUMMARY_LABEL,
+      XLSX.XLSX_STYLE_SUMMARY_LABEL,
+      XLSX.XLSX_STYLE_SUMMARY_LABEL,
+      XLSX.XLSX_STYLE_SUMMARY_LABEL,
+      XLSX.XLSX_STYLE_SUMMARY_LABEL,
+      XLSX.XLSX_STYLE_SUMMARY_VALUE,
+    ]);
+    ledgerRowHeights[rIdx] = 20;
+  });
 
   const wsLedger = XLSX.utils.aoa_to_sheet(ledgerAoa);
   wsLedger['!cols'] = [
-    { wch: 16 },
+    { wch: 15 },
     { wch: 16 },
     { wch: 18 },
     { wch: 24 },
     { wch: 14 },
     { wch: 14 },
-    { wch: 14 },
-    { wch: 15 },
     { wch: 16 },
-    { wch: 18 },
-    { wch: 20 },
   ];
+  wsLedger['!merges'] = ledgerMerges;
+  wsLedger['!cellStyles'] = ledgerStyles;
+  wsLedger['!rowHeights'] = ledgerRowHeights;
   XLSX.utils.book_append_sheet(wb, wsLedger, 'Diesel Request Ledger');
 
   // Sheet 2: Bowser Tank Summary
