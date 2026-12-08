@@ -643,9 +643,10 @@ export async function pollSpecialOrderWhDispatches(): Promise<SpecialOrderWhDisp
 export function subscribeSpecialOrders(onUpdate: (rows: SpecialOrder[]) => void) {
   onUpdate(getLocalSpecialOrders());
   let unsub = () => {};
+  let listenerActive = false;
+  let attaching = false;
   let cancelled = false;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
-  let pollTimer: ReturnType<typeof setInterval> | null = null;
 
   const scheduleRetry = () => {
     if (cancelled || retryTimer) return;
@@ -662,15 +663,17 @@ export function subscribeSpecialOrders(onUpdate: (rows: SpecialOrder[]) => void)
   });
 
   const attach = async () => {
-    await ensureFirebaseAuth();
-    if (cancelled) return;
-    if (!(await canAccessFirestorePath(ORDERS_COL, false))) {
-      scheduleRetry();
-      return;
-    }
-    if (cancelled) return;
+    if (cancelled || listenerActive || attaching) return;
+    attaching = true;
     try {
-      unsub();
+      await ensureFirebaseAuth();
+      if (cancelled) return;
+      if (!(await canAccessFirestorePath(ORDERS_COL, false))) {
+        scheduleRetry();
+        return;
+      }
+      if (cancelled || listenerActive) return;
+      listenerActive = true;
       unsub = onSnapshot(
         collection(db, ORDERS_COL),
         { includeMetadataChanges: true },
@@ -700,6 +703,8 @@ export function subscribeSpecialOrders(onUpdate: (rows: SpecialOrder[]) => void)
           }
         },
         (err) => {
+          listenerActive = false;
+          unsub = () => {};
           if (isPermissionDeniedError(err)) {
             markFirestorePathBlockedByRules(ORDERS_COL);
           }
@@ -707,7 +712,10 @@ export function subscribeSpecialOrders(onUpdate: (rows: SpecialOrder[]) => void)
         }
       );
     } catch {
+      listenerActive = false;
       scheduleRetry();
+    } finally {
+      attaching = false;
     }
   };
 
@@ -716,42 +724,21 @@ export function subscribeSpecialOrders(onUpdate: (rows: SpecialOrder[]) => void)
   const handleOnline = () => {
     if (cancelled) return;
     flushPendingSpecialOrderData().catch(() => {});
-    pollSpecialOrders()
-      .then((merged) => {
-        if (!cancelled) onUpdate(merged);
-      })
-      .catch(() => {});
-    attach();
-  };
-  const handleFocusOrVisibility = () => {
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-    handleOnline();
+    if (!listenerActive) {
+      attach();
+    }
   };
   if (typeof window !== 'undefined') {
     window.addEventListener('online', handleOnline);
-    window.addEventListener('focus', handleFocusOrVisibility);
-    document.addEventListener('visibilitychange', handleFocusOrVisibility);
   }
-
-  pollTimer = setInterval(() => {
-    if (cancelled) return;
-    flushPendingSpecialOrderData().catch(() => {});
-    pollSpecialOrders()
-      .then((merged) => {
-        if (!cancelled) onUpdate(merged);
-      })
-      .catch(() => {});
-  }, 180000);
 
   return () => {
     cancelled = true;
+    listenerActive = false;
     unsubBus();
     if (retryTimer) clearTimeout(retryTimer);
-    if (pollTimer) clearInterval(pollTimer);
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', handleOnline);
-      window.removeEventListener('focus', handleFocusOrVisibility);
-      document.removeEventListener('visibilitychange', handleFocusOrVisibility);
     }
     unsub();
   };
@@ -762,9 +749,10 @@ export function subscribeSpecialOrderProductions(
 ) {
   onUpdate(getLocalSpecialOrderProductions());
   let unsub = () => {};
+  let listenerActive = false;
+  let attaching = false;
   let cancelled = false;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
-  let pollTimer: ReturnType<typeof setInterval> | null = null;
 
   const scheduleRetry = () => {
     if (cancelled || retryTimer) return;
@@ -781,15 +769,17 @@ export function subscribeSpecialOrderProductions(
   });
 
   const attach = async () => {
-    await ensureFirebaseAuth();
-    if (cancelled) return;
-    if (!(await canAccessFirestorePath(PROD_COL, false))) {
-      scheduleRetry();
-      return;
-    }
-    if (cancelled) return;
+    if (cancelled || listenerActive || attaching) return;
+    attaching = true;
     try {
-      unsub();
+      await ensureFirebaseAuth();
+      if (cancelled) return;
+      if (!(await canAccessFirestorePath(PROD_COL, false))) {
+        scheduleRetry();
+        return;
+      }
+      if (cancelled || listenerActive) return;
+      listenerActive = true;
       unsub = onSnapshot(
         collection(db, PROD_COL),
         { includeMetadataChanges: true },
@@ -814,6 +804,8 @@ export function subscribeSpecialOrderProductions(
           }
         },
         (err) => {
+          listenerActive = false;
+          unsub = () => {};
           if (isPermissionDeniedError(err)) {
             markFirestorePathBlockedByRules(PROD_COL);
           }
@@ -821,7 +813,10 @@ export function subscribeSpecialOrderProductions(
         }
       );
     } catch {
+      listenerActive = false;
       scheduleRetry();
+    } finally {
+      attaching = false;
     }
   };
 
@@ -830,42 +825,21 @@ export function subscribeSpecialOrderProductions(
   const handleOnline = () => {
     if (cancelled) return;
     flushPendingSpecialOrderData().catch(() => {});
-    pollSpecialOrderProductions()
-      .then((merged) => {
-        if (!cancelled) onUpdate(merged);
-      })
-      .catch(() => {});
-    attach();
-  };
-  const handleFocusOrVisibility = () => {
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-    handleOnline();
+    if (!listenerActive) {
+      attach();
+    }
   };
   if (typeof window !== 'undefined') {
     window.addEventListener('online', handleOnline);
-    window.addEventListener('focus', handleFocusOrVisibility);
-    document.addEventListener('visibilitychange', handleFocusOrVisibility);
   }
-
-  pollTimer = setInterval(() => {
-    if (cancelled) return;
-    flushPendingSpecialOrderData().catch(() => {});
-    pollSpecialOrderProductions()
-      .then((merged) => {
-        if (!cancelled) onUpdate(merged);
-      })
-      .catch(() => {});
-  }, 180000);
 
   return () => {
     cancelled = true;
+    listenerActive = false;
     unsubBus();
     if (retryTimer) clearTimeout(retryTimer);
-    if (pollTimer) clearInterval(pollTimer);
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', handleOnline);
-      window.removeEventListener('focus', handleFocusOrVisibility);
-      document.removeEventListener('visibilitychange', handleFocusOrVisibility);
     }
     unsub();
   };
@@ -876,9 +850,10 @@ export function subscribeSpecialOrderWhDispatches(
 ) {
   onUpdate(getLocalSpecialOrderWhDispatches());
   let unsub = () => {};
+  let listenerActive = false;
+  let attaching = false;
   let cancelled = false;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
-  let pollTimer: ReturnType<typeof setInterval> | null = null;
 
   const scheduleRetry = () => {
     if (cancelled || retryTimer) return;
@@ -895,15 +870,17 @@ export function subscribeSpecialOrderWhDispatches(
   });
 
   const attach = async () => {
-    await ensureFirebaseAuth();
-    if (cancelled) return;
-    if (!(await canAccessFirestorePath(WH_DISPATCH_COL, false))) {
-      scheduleRetry();
-      return;
-    }
-    if (cancelled) return;
+    if (cancelled || listenerActive || attaching) return;
+    attaching = true;
     try {
-      unsub();
+      await ensureFirebaseAuth();
+      if (cancelled) return;
+      if (!(await canAccessFirestorePath(WH_DISPATCH_COL, false))) {
+        scheduleRetry();
+        return;
+      }
+      if (cancelled || listenerActive) return;
+      listenerActive = true;
       unsub = onSnapshot(
         collection(db, WH_DISPATCH_COL),
         { includeMetadataChanges: true },
@@ -928,6 +905,8 @@ export function subscribeSpecialOrderWhDispatches(
           }
         },
         (err) => {
+          listenerActive = false;
+          unsub = () => {};
           if (isPermissionDeniedError(err)) {
             markFirestorePathBlockedByRules(WH_DISPATCH_COL);
           }
@@ -935,7 +914,10 @@ export function subscribeSpecialOrderWhDispatches(
         }
       );
     } catch {
+      listenerActive = false;
       scheduleRetry();
+    } finally {
+      attaching = false;
     }
   };
 
@@ -944,42 +926,21 @@ export function subscribeSpecialOrderWhDispatches(
   const handleOnline = () => {
     if (cancelled) return;
     flushPendingSpecialOrderData().catch(() => {});
-    pollSpecialOrderWhDispatches()
-      .then((merged) => {
-        if (!cancelled) onUpdate(merged);
-      })
-      .catch(() => {});
-    attach();
-  };
-  const handleFocusOrVisibility = () => {
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-    handleOnline();
+    if (!listenerActive) {
+      attach();
+    }
   };
   if (typeof window !== 'undefined') {
     window.addEventListener('online', handleOnline);
-    window.addEventListener('focus', handleFocusOrVisibility);
-    document.addEventListener('visibilitychange', handleFocusOrVisibility);
   }
-
-  pollTimer = setInterval(() => {
-    if (cancelled) return;
-    flushPendingSpecialOrderData().catch(() => {});
-    pollSpecialOrderWhDispatches()
-      .then((merged) => {
-        if (!cancelled) onUpdate(merged);
-      })
-      .catch(() => {});
-  }, 180000);
 
   return () => {
     cancelled = true;
+    listenerActive = false;
     unsubBus();
     if (retryTimer) clearTimeout(retryTimer);
-    if (pollTimer) clearInterval(pollTimer);
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', handleOnline);
-      window.removeEventListener('focus', handleFocusOrVisibility);
-      document.removeEventListener('visibilitychange', handleFocusOrVisibility);
     }
     unsub();
   };

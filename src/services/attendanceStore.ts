@@ -350,6 +350,8 @@ export function subscribeAttendanceBatches(
   onUpdate(getLocalAttendanceBatch());
 
   let unsub: (() => void) | null = null;
+  let listenerActive = false;
+  let starting = false;
   let cancelled = false;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -368,17 +370,18 @@ export function subscribeAttendanceBatches(
   });
 
   const start = async () => {
-    await ensureFirebaseAuth().catch(() => false);
-    if (cancelled) return;
-    if (!(await canAccessFirestorePath('attendance_batches', false))) {
-      scheduleRetry();
-      return;
-    }
-    if (cancelled) return;
-
-    const colRef = collection(db, 'attendance_batches');
+    if (cancelled || listenerActive || starting) return;
+    starting = true;
     try {
-      if (unsub) unsub();
+      await ensureFirebaseAuth().catch(() => false);
+      if (cancelled) return;
+      if (!(await canAccessFirestorePath('attendance_batches', false))) {
+        scheduleRetry();
+        return;
+      }
+      if (cancelled || listenerActive) return;
+      const colRef = collection(db, 'attendance_batches');
+      listenerActive = true;
       unsub = onSnapshot(
         colRef,
         { includeMetadataChanges: true },
@@ -397,7 +400,6 @@ export function subscribeAttendanceBatches(
           }
           const pending = getPendingAttendanceQueue();
 
-          // Keep local un-synced/pending edits + all remote multi-device batches
           const merged = mergeAttendanceBatches([...localCustom, ...remoteList, ...pending]);
           saveLocalAttendanceBatch(merged);
           clearSyncedFromAttendanceQueue(remoteList);
@@ -410,6 +412,13 @@ export function subscribeAttendanceBatches(
           }
         },
         (err) => {
+          listenerActive = false;
+          if (unsub) {
+            try {
+              unsub();
+            } catch {}
+            unsub = null;
+          }
           if (isPermissionDeniedError(err)) {
             markFirestorePathBlockedByRules('attendance_batches');
           }
@@ -417,52 +426,33 @@ export function subscribeAttendanceBatches(
         }
       );
     } catch {
+      listenerActive = false;
       scheduleRetry();
+    } finally {
+      starting = false;
     }
   };
 
   start();
 
-  const handleResumeSync = () => {
+  const handleOnline = () => {
     if (cancelled) return;
     flushPendingAttendanceBatches().catch(() => {});
-    pollAttendanceBatches()
-      .then((merged) => {
-        if (!cancelled) onUpdate(merged);
-      })
-      .catch(() => {});
-    start();
-  };
-  const handleVisibility = () => {
-    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-      handleResumeSync();
+    if (!listenerActive) {
+      start();
     }
   };
   if (typeof window !== 'undefined') {
-    window.addEventListener('online', handleResumeSync);
-    window.addEventListener('focus', handleResumeSync);
-    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('online', handleOnline);
   }
-
-  const pollTimer = setInterval(() => {
-    if (cancelled) return;
-    flushPendingAttendanceBatches().catch(() => {});
-    pollAttendanceBatches()
-      .then((merged) => {
-        if (!cancelled) onUpdate(merged);
-      })
-      .catch(() => {});
-  }, 180000);
 
   return () => {
     cancelled = true;
+    listenerActive = false;
     unsubBus();
     if (retryTimer) clearTimeout(retryTimer);
-    clearInterval(pollTimer);
     if (typeof window !== 'undefined') {
-      window.removeEventListener('online', handleResumeSync);
-      window.removeEventListener('focus', handleResumeSync);
-      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('online', handleOnline);
     }
     if (unsub) unsub();
   };
@@ -755,6 +745,9 @@ export function subscribeQCLogs(onUpdate: (logs: QCInspectionRecord[]) => void) 
   let cancelled = false;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
+  let listenerActive = false;
+  let starting = false;
+
   const scheduleRetry = () => {
     if (cancelled || retryTimer) return;
     retryTimer = setTimeout(() => {
@@ -770,16 +763,18 @@ export function subscribeQCLogs(onUpdate: (logs: QCInspectionRecord[]) => void) 
   });
 
   const start = async () => {
-    await ensureFirebaseAuth().catch(() => false);
-    if (cancelled) return;
-    if (!(await canAccessFirestorePath('qc_inspections', false))) {
-      scheduleRetry();
-      return;
-    }
-    if (cancelled) return;
-    const colRef = collection(db, 'qc_inspections');
+    if (cancelled || listenerActive || starting) return;
+    starting = true;
     try {
-      if (unsub) unsub();
+      await ensureFirebaseAuth().catch(() => false);
+      if (cancelled) return;
+      if (!(await canAccessFirestorePath('qc_inspections', false))) {
+        scheduleRetry();
+        return;
+      }
+      if (cancelled || listenerActive) return;
+      const colRef = collection(db, 'qc_inspections');
+      listenerActive = true;
       unsub = onSnapshot(
         colRef,
         { includeMetadataChanges: true },
@@ -796,7 +791,6 @@ export function subscribeQCLogs(onUpdate: (logs: QCInspectionRecord[]) => void) 
           const currentLocal = getLocalQCLogs();
           const merged: QCInspectionRecord[] = [];
 
-          // Keep local pending or un-pushed items that haven't reached remote yet
           currentLocal.forEach((l) => {
             const rem = remoteMap[l.id];
             const isInitialSeed = INITIAL_QC_LOGS.some((s) => s.id === l.id);
@@ -821,6 +815,13 @@ export function subscribeQCLogs(onUpdate: (logs: QCInspectionRecord[]) => void) 
           }
         },
         (err) => {
+          listenerActive = false;
+          if (unsub) {
+            try {
+              unsub();
+            } catch {}
+            unsub = null;
+          }
           if (isPermissionDeniedError(err)) {
             markFirestorePathBlockedByRules('qc_inspections');
           }
@@ -828,52 +829,33 @@ export function subscribeQCLogs(onUpdate: (logs: QCInspectionRecord[]) => void) 
         }
       );
     } catch {
+      listenerActive = false;
       scheduleRetry();
+    } finally {
+      starting = false;
     }
   };
 
   start();
 
-  const handleResumeSync = () => {
+  const handleOnline = () => {
     if (cancelled) return;
     flushPendingQCLogs().catch(() => {});
-    pollQCLogs()
-      .then((merged) => {
-        if (!cancelled) onUpdate(merged);
-      })
-      .catch(() => {});
-    start();
-  };
-  const handleVisibility = () => {
-    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-      handleResumeSync();
+    if (!listenerActive) {
+      start();
     }
   };
   if (typeof window !== 'undefined') {
-    window.addEventListener('online', handleResumeSync);
-    window.addEventListener('focus', handleResumeSync);
-    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('online', handleOnline);
   }
-
-  const pollTimer = setInterval(() => {
-    if (cancelled) return;
-    flushPendingQCLogs().catch(() => {});
-    pollQCLogs()
-      .then((merged) => {
-        if (!cancelled) onUpdate(merged);
-      })
-      .catch(() => {});
-  }, 180000);
 
   return () => {
     cancelled = true;
+    listenerActive = false;
     unsubBus();
     if (retryTimer) clearTimeout(retryTimer);
-    clearInterval(pollTimer);
     if (typeof window !== 'undefined') {
-      window.removeEventListener('online', handleResumeSync);
-      window.removeEventListener('focus', handleResumeSync);
-      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('online', handleOnline);
     }
     if (unsub) unsub();
   };

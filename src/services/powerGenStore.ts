@@ -303,9 +303,10 @@ export async function pollPowerCutLogs(): Promise<PowerCutLog[]> {
 export function subscribePowerCutLogs(onUpdate: (logs: PowerCutLog[]) => void) {
   onUpdate(getLocalPowerCutLogs());
   let unsub: () => void = () => {};
+  let listenerActive = false;
+  let starting = false;
   let cancelled = false;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
-  let pollTimer: ReturnType<typeof setInterval> | null = null;
 
   const scheduleRetry = () => {
     if (cancelled || retryTimer) return;
@@ -322,15 +323,17 @@ export function subscribePowerCutLogs(onUpdate: (logs: PowerCutLog[]) => void) {
   });
 
   const start = async () => {
-    await ensureFirebaseAuth();
-    if (cancelled) return;
-    if (!(await canAccessFirestorePath(POWER_CUT_COLLECTION, false))) {
-      scheduleRetry();
-      return;
-    }
-    if (cancelled) return;
+    if (cancelled || listenerActive || starting) return;
+    starting = true;
     try {
-      unsub();
+      await ensureFirebaseAuth();
+      if (cancelled) return;
+      if (!(await canAccessFirestorePath(POWER_CUT_COLLECTION, false))) {
+        scheduleRetry();
+        return;
+      }
+      if (cancelled || listenerActive) return;
+      listenerActive = true;
       unsub = onSnapshot(
         collection(db, POWER_CUT_COLLECTION),
         { includeMetadataChanges: true },
@@ -354,62 +357,42 @@ export function subscribePowerCutLogs(onUpdate: (logs: PowerCutLog[]) => void) {
             flushPendingPowerGenData().catch(() => {});
           }
         },
-        () => scheduleRetry()
+        (err) => {
+          listenerActive = false;
+          unsub = () => {};
+          if (isPermissionDeniedError(err)) {
+            markFirestorePathBlockedByRules(POWER_CUT_COLLECTION);
+          }
+          scheduleRetry();
+        }
       );
     } catch {
+      listenerActive = false;
       scheduleRetry();
+    } finally {
+      starting = false;
     }
   };
   start();
 
-  let lastResumeAt = 0;
   const handleOnline = () => {
     if (cancelled) return;
     flushPendingPowerGenData().catch(() => {});
-    pollPowerCutLogs()
-      .then((merged) => {
-        if (!cancelled) onUpdate(merged);
-      })
-      .catch(() => {});
-    start();
-  };
-  const handleResume = () => {
-    if (cancelled) return;
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-    const now = Date.now();
-    if (now - lastResumeAt < 1500) return;
-    lastResumeAt = now;
-    handleOnline();
+    if (!listenerActive) {
+      start();
+    }
   };
   if (typeof window !== 'undefined') {
     window.addEventListener('online', handleOnline);
-    window.addEventListener('focus', handleResume);
   }
-  if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', handleResume);
-  }
-
-  pollTimer = setInterval(() => {
-    if (cancelled) return;
-    flushPendingPowerGenData().catch(() => {});
-    pollPowerCutLogs()
-      .then((merged) => {
-        if (!cancelled) onUpdate(merged);
-      })
-      .catch(() => {});
-  }, 180000);
 
   return () => {
     cancelled = true;
+    listenerActive = false;
     unsubBus();
     if (retryTimer) clearTimeout(retryTimer);
-    if (pollTimer) clearInterval(pollTimer);
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', handleOnline);
-      window.removeEventListener('focus', handleResume);
-    }
-    if (typeof document !== 'undefined') {
-      document.removeEventListener('visibilitychange', handleResume);
     }
     unsub();
   };
@@ -716,9 +699,10 @@ export async function pollGeneratorLogs(): Promise<GeneratorLog[]> {
 export function subscribeGeneratorLogs(onUpdate: (logs: GeneratorLog[]) => void) {
   onUpdate(getLocalGeneratorLogs());
   let unsub: () => void = () => {};
+  let listenerActive = false;
+  let starting = false;
   let cancelled = false;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
-  let pollTimer: ReturnType<typeof setInterval> | null = null;
 
   const scheduleRetry = () => {
     if (cancelled || retryTimer) return;
@@ -735,15 +719,17 @@ export function subscribeGeneratorLogs(onUpdate: (logs: GeneratorLog[]) => void)
   });
 
   const start = async () => {
-    await ensureFirebaseAuth();
-    if (cancelled) return;
-    if (!(await canAccessFirestorePath(GENERATOR_LOG_COLLECTION, false))) {
-      scheduleRetry();
-      return;
-    }
-    if (cancelled) return;
+    if (cancelled || listenerActive || starting) return;
+    starting = true;
     try {
-      unsub();
+      await ensureFirebaseAuth();
+      if (cancelled) return;
+      if (!(await canAccessFirestorePath(GENERATOR_LOG_COLLECTION, false))) {
+        scheduleRetry();
+        return;
+      }
+      if (cancelled || listenerActive) return;
+      listenerActive = true;
       unsub = onSnapshot(
         collection(db, GENERATOR_LOG_COLLECTION),
         { includeMetadataChanges: true },
@@ -767,62 +753,42 @@ export function subscribeGeneratorLogs(onUpdate: (logs: GeneratorLog[]) => void)
             flushPendingPowerGenData().catch(() => {});
           }
         },
-        () => scheduleRetry()
+        (err) => {
+          listenerActive = false;
+          unsub = () => {};
+          if (isPermissionDeniedError(err)) {
+            markFirestorePathBlockedByRules(GENERATOR_LOG_COLLECTION);
+          }
+          scheduleRetry();
+        }
       );
     } catch {
+      listenerActive = false;
       scheduleRetry();
+    } finally {
+      starting = false;
     }
   };
   start();
 
-  let lastResumeAt = 0;
   const handleOnline = () => {
     if (cancelled) return;
     flushPendingPowerGenData().catch(() => {});
-    pollGeneratorLogs()
-      .then((merged) => {
-        if (!cancelled) onUpdate(merged);
-      })
-      .catch(() => {});
-    start();
-  };
-  const handleResume = () => {
-    if (cancelled) return;
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-    const now = Date.now();
-    if (now - lastResumeAt < 1500) return;
-    lastResumeAt = now;
-    handleOnline();
+    if (!listenerActive) {
+      start();
+    }
   };
   if (typeof window !== 'undefined') {
     window.addEventListener('online', handleOnline);
-    window.addEventListener('focus', handleResume);
   }
-  if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', handleResume);
-  }
-
-  pollTimer = setInterval(() => {
-    if (cancelled) return;
-    flushPendingPowerGenData().catch(() => {});
-    pollGeneratorLogs()
-      .then((merged) => {
-        if (!cancelled) onUpdate(merged);
-      })
-      .catch(() => {});
-  }, 180000);
 
   return () => {
     cancelled = true;
+    listenerActive = false;
     unsubBus();
     if (retryTimer) clearTimeout(retryTimer);
-    if (pollTimer) clearInterval(pollTimer);
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', handleOnline);
-      window.removeEventListener('focus', handleResume);
-    }
-    if (typeof document !== 'undefined') {
-      document.removeEventListener('visibilitychange', handleResume);
     }
     unsub();
   };

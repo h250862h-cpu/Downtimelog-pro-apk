@@ -432,9 +432,10 @@ export function subscribeScrapSalesInvoices(
   onUpdate(readLocalInvoices());
 
   let unsub: (() => void) | null = null;
+  let listenerActive = false;
+  let starting = false;
   let cancelled = false;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
-  let pollTimer: ReturnType<typeof setInterval> | null = null;
 
   const scheduleRetry = () => {
     if (cancelled || retryTimer) return;
@@ -451,18 +452,17 @@ export function subscribeScrapSalesInvoices(
   });
 
   const start = async () => {
-    await ensureFirebaseAuth().catch(() => false);
-    if (cancelled) return;
-    if (!(await canAccessFirestorePath(SCRAP_SALES_COLLECTION, false))) {
-      scheduleRetry();
-      return;
-    }
-    if (cancelled) return;
+    if (cancelled || listenerActive || starting) return;
+    starting = true;
     try {
-      if (unsub) {
-        unsub();
-        unsub = null;
+      await ensureFirebaseAuth().catch(() => false);
+      if (cancelled) return;
+      if (!(await canAccessFirestorePath(SCRAP_SALES_COLLECTION, false))) {
+        scheduleRetry();
+        return;
       }
+      if (cancelled || listenerActive) return;
+      listenerActive = true;
       unsub = onSnapshot(
         collection(db, SCRAP_SALES_COLLECTION),
         { includeMetadataChanges: true },
@@ -493,6 +493,13 @@ export function subscribeScrapSalesInvoices(
           }
         },
         (err) => {
+          listenerActive = false;
+          if (unsub) {
+            try {
+              unsub();
+            } catch {}
+            unsub = null;
+          }
           if (isPermissionDeniedError(err)) {
             markFirestorePathBlockedByRules(SCRAP_SALES_COLLECTION);
           }
@@ -500,7 +507,10 @@ export function subscribeScrapSalesInvoices(
         }
       );
     } catch {
+      listenerActive = false;
       scheduleRetry();
+    } finally {
+      starting = false;
     }
   };
 
@@ -509,34 +519,21 @@ export function subscribeScrapSalesInvoices(
   const handleOnline = () => {
     if (cancelled) return;
     flushPendingScrapSalesInvoices().catch(() => {});
-    pollScrapSalesInvoices().then((res) => !cancelled && onUpdate(res));
-    start();
-  };
-  const handleFocusOrVisibility = () => {
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-    handleOnline();
+    if (!listenerActive) {
+      start();
+    }
   };
   if (typeof window !== 'undefined') {
     window.addEventListener('online', handleOnline);
-    window.addEventListener('focus', handleFocusOrVisibility);
-    document.addEventListener('visibilitychange', handleFocusOrVisibility);
   }
-
-  pollTimer = setInterval(() => {
-    if (cancelled) return;
-    flushPendingScrapSalesInvoices().catch(() => {});
-    pollScrapSalesInvoices().then((res) => !cancelled && onUpdate(res));
-  }, 180000);
 
   return () => {
     cancelled = true;
+    listenerActive = false;
     unsubBus();
     if (retryTimer) clearTimeout(retryTimer);
-    if (pollTimer) clearInterval(pollTimer);
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', handleOnline);
-      window.removeEventListener('focus', handleFocusOrVisibility);
-      document.removeEventListener('visibilitychange', handleFocusOrVisibility);
     }
     if (unsub) unsub();
   };

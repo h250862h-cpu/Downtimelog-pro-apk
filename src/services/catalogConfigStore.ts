@@ -554,14 +554,18 @@ export async function pollProductsConfig(): Promise<string[]> {
 export function subscribeProductsConfig(onUpdate?: (products: string[]) => void) {
   onUpdate?.(getActiveProducts());
   let unsub: (() => void) | null = null;
+  let listenerActive = false;
+  let starting = false;
   let cancelled = false;
-  let lastResumeAt = 0;
 
   const start = async () => {
-    await ensureFirebaseAuth().catch(() => false);
-    if (cancelled || !canAccessFirestorePath('app_config')) return;
+    if (cancelled || listenerActive || starting) return;
+    starting = true;
     try {
-      if (unsub) unsub();
+      await ensureFirebaseAuth().catch(() => false);
+      if (cancelled || !(await canAccessFirestorePath('app_config', false))) return;
+      if (cancelled || listenerActive) return;
+      listenerActive = true;
       unsub = onSnapshot(
         doc(db, 'app_config', 'products'),
         { includeMetadataChanges: true },
@@ -578,45 +582,39 @@ export function subscribeProductsConfig(onUpdate?: (products: string[]) => void)
             onUpdate?.(getActiveProducts());
           }
         },
-        () => {}
+        () => {
+          listenerActive = false;
+          unsub = null;
+        }
       );
-    } catch {}
+    } catch {
+      listenerActive = false;
+    } finally {
+      starting = false;
+    }
   };
 
   start();
 
-  const handleResume = () => {
+  const handleOnline = () => {
     if (cancelled) return;
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-    const now = Date.now();
-    if (now - lastResumeAt < 2500) return;
-    lastResumeAt = now;
     if (hasPendingProductsSync()) {
       void syncProductsConfigToFirebase();
     }
-    pollProductsConfig()
-      .then((products) => {
-        if (!cancelled) onUpdate?.(products);
-      })
-      .catch(() => {});
+    if (!listenerActive) {
+      start();
+    }
   };
 
   if (typeof window !== 'undefined') {
-    window.addEventListener('online', handleResume);
-    window.addEventListener('focus', handleResume);
-  }
-  if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', handleResume);
+    window.addEventListener('online', handleOnline);
   }
 
   return () => {
     cancelled = true;
+    listenerActive = false;
     if (typeof window !== 'undefined') {
-      window.removeEventListener('online', handleResume);
-      window.removeEventListener('focus', handleResume);
-    }
-    if (typeof document !== 'undefined') {
-      document.removeEventListener('visibilitychange', handleResume);
+      window.removeEventListener('online', handleOnline);
     }
     if (unsub) unsub();
   };
@@ -673,14 +671,18 @@ export async function pollStaffConfig(): Promise<FactoryStaffMember[]> {
 export function subscribeStaffConfig(onUpdate?: (roster: FactoryStaffMember[]) => void) {
   onUpdate?.(getActiveStaffRoster());
   let unsub: (() => void) | null = null;
+  let listenerActive = false;
+  let starting = false;
   let cancelled = false;
-  let lastResumeAt = 0;
 
   const start = async () => {
-    await ensureFirebaseAuth().catch(() => false);
-    if (cancelled || !canAccessFirestorePath('app_config')) return;
+    if (cancelled || listenerActive || starting) return;
+    starting = true;
     try {
-      if (unsub) unsub();
+      await ensureFirebaseAuth().catch(() => false);
+      if (cancelled || !(await canAccessFirestorePath('app_config', false))) return;
+      if (cancelled || listenerActive) return;
+      listenerActive = true;
       unsub = onSnapshot(
         doc(db, 'app_config', 'staff'),
         { includeMetadataChanges: true },
@@ -697,45 +699,39 @@ export function subscribeStaffConfig(onUpdate?: (roster: FactoryStaffMember[]) =
             onUpdate?.(getActiveStaffRoster());
           }
         },
-        () => {}
+        () => {
+          listenerActive = false;
+          unsub = null;
+        }
       );
-    } catch {}
+    } catch {
+      listenerActive = false;
+    } finally {
+      starting = false;
+    }
   };
 
   start();
 
-  const handleResume = () => {
+  const handleOnline = () => {
     if (cancelled) return;
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-    const now = Date.now();
-    if (now - lastResumeAt < 2500) return;
-    lastResumeAt = now;
     if (hasPendingStaffSync()) {
       void syncStaffConfigToFirebase();
     }
-    pollStaffConfig()
-      .then((roster) => {
-        if (!cancelled) onUpdate?.(roster);
-      })
-      .catch(() => {});
+    if (!listenerActive) {
+      start();
+    }
   };
 
   if (typeof window !== 'undefined') {
-    window.addEventListener('online', handleResume);
-    window.addEventListener('focus', handleResume);
-  }
-  if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', handleResume);
+    window.addEventListener('online', handleOnline);
   }
 
   return () => {
     cancelled = true;
+    listenerActive = false;
     if (typeof window !== 'undefined') {
-      window.removeEventListener('online', handleResume);
-      window.removeEventListener('focus', handleResume);
-    }
-    if (typeof document !== 'undefined') {
-      document.removeEventListener('visibilitychange', handleResume);
+      window.removeEventListener('online', handleOnline);
     }
     if (unsub) unsub();
   };

@@ -123,26 +123,50 @@ export function ensureLocalStorageHeadroomForAuth(): void {
       totalChars += len;
       entries.push({ key: k, len });
     }
-    if (totalChars > 1_900_000) {
+    if (totalChars > 1_800_000) {
       for (const item of entries) {
-        if (item.key.startsWith('lgplast_push_notified_keys_') && item.len > 8_000) {
+        if (item.key.startsWith('lgplast_push_notified_keys_') && item.len > 4_000) {
           window.localStorage.removeItem(item.key);
           totalChars -= item.len;
         }
       }
     }
     if (totalChars > 2_000_000) {
-      const histPendingRaw = window.localStorage.getItem('lgplast_hist_dispatch_pending_v1');
-      const hasHistPending = Boolean(histPendingRaw && histPendingRaw !== '[]' && histPendingRaw !== 'null');
-      if (!hasHistPending) {
-        const histRaw = window.localStorage.getItem('lgplast_hist_dispatch_uploads_v1');
-        if (histRaw) {
-          window.localStorage.removeItem('lgplast_hist_dispatch_uploads_v1');
-          totalChars -= 'lgplast_hist_dispatch_uploads_v1'.length + histRaw.length;
+      const evictableIfNoPending: Array<[string, string | null]> = [
+        ['lgplast_hist_dispatch_uploads_v1', 'lgplast_hist_dispatch_pending_v1'],
+        ['lgplast_attendance_v1', 'lgplast_attendance_pending_v1'],
+        ['lgplast_scrap_sales_v1', 'lgplast_scrap_sales_pending_v1'],
+      ];
+      for (const [cacheKey, pendingKey] of evictableIfNoPending) {
+        if (totalChars <= 1_800_000) break;
+        const pendingRaw = pendingKey ? window.localStorage.getItem(pendingKey) : null;
+        const hasPending = Boolean(pendingRaw && pendingRaw !== '[]' && pendingRaw !== 'null' && pendingRaw !== '{}');
+        if (!hasPending) {
+          const cached = window.localStorage.getItem(cacheKey);
+          if (cached) {
+            window.localStorage.removeItem(cacheKey);
+            totalChars -= cacheKey.length + cached.length;
+          }
         }
       }
     }
   } catch {}
+}
+
+export function safeLocalStorageSetItem(key: string, value: string): boolean {
+  if (typeof window === 'undefined' || !window.localStorage) return false;
+  try {
+    window.localStorage.setItem(key, value);
+    return true;
+  } catch {
+    ensureLocalStorageHeadroomForAuth();
+    try {
+      window.localStorage.setItem(key, value);
+      return true;
+    } catch {
+      return false;
+    }
+  }
 }
 
 ensureLocalStorageHeadroomForAuth();
@@ -182,6 +206,7 @@ setLogLevel('error');
 export const auth = getAuth(app);
 export const storage = getStorage(app);
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export const PRIMARY_ADMIN_EMAIL = 'h250862h@hit.ac.zw';
 export const SECONDARY_ROOT_ADMIN_EMAIL = 'farooq@lg.com';
@@ -334,6 +359,16 @@ export function isValidFirestoreDocId(docId?: string | null): boolean {
     docId.length <= 160 &&
     /^[a-zA-Z0-9_.\-]+$/.test(docId)
   );
+}
+
+export function toSafeFirestoreDocId(raw?: string | null, prefix: string = 'doc'): string {
+  const cleaned = String(raw || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_.\-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 150);
+  if (cleaned && isValidFirestoreDocId(cleaned)) return cleaned;
+  return `${prefix}_${Date.now()}`;
 }
 
 export function isNonRetryableFirestoreError(err: any): boolean {
@@ -1167,18 +1202,7 @@ export async function completeGoogleRedirectSignIn(): Promise<PlantSessionUser |
 }
 
 export async function loginWithGoogle() {
-  const isStandaloneApk =
-    typeof window !== 'undefined' &&
-    window.self === window.top &&
-    (window.matchMedia?.('(display-mode: standalone)').matches ||
-      (window.navigator as { standalone?: boolean }).standalone === true);
-
   try {
-    if (isStandaloneApk) {
-      await signInWithRedirect(auth, googleProvider);
-      return null;
-    }
-
     const cred = await signInWithPopup(auth, googleProvider);
     if (cred.user) {
       await finalizeAuthenticatedPlantSession(cred.user);
@@ -1974,8 +1998,8 @@ export function subscribePlantUsers(
   let unsub: (() => void) | null = null;
   let cancelled = false;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
-  let pollInterval: ReturnType<typeof setInterval> | null = null;
   let activeMode: 'all' | 'self' | null = null;
+  let starting = false;
 
   const scheduleRetry = () => {
     if (cancelled || retryTimer) return;
@@ -1992,9 +2016,11 @@ export function subscribePlantUsers(
   });
 
   const start = async () => {
-    const authed = await ensureFirebaseAuth().catch(() => false);
-    if (cancelled || !authed || !auth.currentUser) return;
+    if (starting || cancelled) return;
+    starting = true;
     try {
+      const authed = await ensureFirebaseAuth().catch(() => false);
+      if (cancelled || !authed || !auth.currentUser) return;
       let useAdminRoster = isCurrentSignedInUserAdminHint();
       if (!useAdminRoster) {
         const ownUid = auth.currentUser.uid;
@@ -2061,6 +2087,12 @@ export function subscribePlantUsers(
           },
           (err) => {
             activeMode = null;
+            if (unsub) {
+              try {
+                unsub();
+              } catch {}
+              unsub = null;
+            }
             if (isPermissionDeniedError(err)) {
               markFirestorePathBlockedByRules('plant_users');
             }
@@ -2110,6 +2142,12 @@ export function subscribePlantUsers(
           },
           (err) => {
             activeMode = null;
+            if (unsub) {
+              try {
+                unsub();
+              } catch {}
+              unsub = null;
+            }
             if (isPermissionDeniedError(err)) {
               markFirestorePathBlockedByRules('plant_users');
             }
@@ -2120,59 +2158,30 @@ export function subscribePlantUsers(
     } catch {
       activeMode = null;
       scheduleRetry();
+    } finally {
+      starting = false;
     }
   };
 
   start();
 
-  let lastResumeAt = 0;
   const handleOnline = () => {
     if (cancelled) return;
     flushPendingPlantUsers().catch(() => {});
-    fetchPlantUsersDirectory()
-      .then((users) => {
-        if (!cancelled) onUpdate(users);
-      })
-      .catch(() => {});
-    start();
-  };
-  const handleResume = () => {
-    if (cancelled) return;
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-    const now = Date.now();
-    if (now - lastResumeAt < 1500) return;
-    lastResumeAt = now;
-    handleOnline();
+    if (!unsub) {
+      start();
+    }
   };
   if (typeof window !== 'undefined') {
     window.addEventListener('online', handleOnline);
-    window.addEventListener('focus', handleResume);
   }
-  if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', handleResume);
-  }
-
-  pollInterval = setInterval(() => {
-    if (cancelled) return;
-    flushPendingPlantUsers().catch(() => {});
-    fetchPlantUsersDirectory()
-      .then((users) => {
-        if (!cancelled) onUpdate(users);
-      })
-      .catch(() => {});
-  }, 180000);
 
   return () => {
     cancelled = true;
     unsubBus();
     if (retryTimer) clearTimeout(retryTimer);
-    if (pollInterval) clearInterval(pollInterval);
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', handleOnline);
-      window.removeEventListener('focus', handleResume);
-    }
-    if (typeof document !== 'undefined') {
-      document.removeEventListener('visibilitychange', handleResume);
     }
     if (unsub) unsub();
   };

@@ -80,8 +80,12 @@ export function useOnlineStatus() {
       void verifyOnline(true);
     };
 
+    let lastResumeProbeAt = 0;
     const handleVisibilityOrFocus = () => {
       if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        const now = Date.now();
+        if (now - lastResumeProbeAt < 3000) return;
+        lastResumeProbeAt = now;
         void verifyOnline(!isOnlineRef.current);
       }
     };

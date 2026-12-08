@@ -386,9 +386,9 @@ function createCollectionStore<T extends { id: string; upd?: number; sy?: number
   const subscribe = (onUpdate: (items: T[]) => void) => {
     onUpdate(getLocal());
     let unsub: () => void = () => {};
-    let pollTimer: ReturnType<typeof setInterval> | null = null;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     let listenerActive = false;
+    let attaching = false;
     let cancelled = false;
 
     const scheduleAttachRetry = () => {
@@ -408,18 +408,19 @@ function createCollectionStore<T extends { id: string; upd?: number; sy?: number
     });
 
     const attachListener = async () => {
-      if (cancelled || listenerActive) return;
-      await ensureFirebaseAuth();
-      if (cancelled) return;
-      const canWatch = await canAccessFirestorePath(collectionName, false);
-      if (cancelled) return;
-      if (!canWatch) {
-        scheduleAttachRetry();
-        return;
-      }
+      if (cancelled || listenerActive || attaching) return;
+      attaching = true;
       try {
+        await ensureFirebaseAuth();
+        if (cancelled) return;
+        const canWatch = await canAccessFirestorePath(collectionName, false);
+        if (cancelled) return;
+        if (!canWatch) {
+          scheduleAttachRetry();
+          return;
+        }
+        if (cancelled || listenerActive) return;
         listenerActive = true;
-        unsub();
         unsub = onSnapshot(
           collection(db, collectionName),
           { includeMetadataChanges: true },
@@ -445,6 +446,7 @@ function createCollectionStore<T extends { id: string; upd?: number; sy?: number
           },
           (err) => {
             listenerActive = false;
+            unsub = () => {};
             if (isPermissionDeniedError(err)) {
               markFirestorePathBlockedByRules(collectionName);
             }
@@ -454,41 +456,21 @@ function createCollectionStore<T extends { id: string; upd?: number; sy?: number
       } catch {
         listenerActive = false;
         scheduleAttachRetry();
+      } finally {
+        attaching = false;
       }
     };
 
     attachListener();
 
-    const handleResumeSync = () => {
+    const handleOnline = () => {
       if (cancelled) return;
       flush().catch(() => {});
-      poll()
-        .then((merged) => {
-          if (!cancelled) onUpdate(merged);
-        })
-        .catch(() => {});
       if (!listenerActive) attachListener();
     };
-    const handleVisibility = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        handleResumeSync();
-      }
-    };
     if (typeof window !== 'undefined') {
-      window.addEventListener('online', handleResumeSync);
-      window.addEventListener('focus', handleResumeSync);
-      document.addEventListener('visibilitychange', handleVisibility);
+      window.addEventListener('online', handleOnline);
     }
-
-    pollTimer = setInterval(() => {
-      flush().catch(() => {});
-      poll()
-        .then((merged) => {
-          if (!cancelled) onUpdate(merged);
-          if (!listenerActive) attachListener();
-        })
-        .catch(() => {});
-    }, 180000);
 
     return () => {
       cancelled = true;
@@ -496,11 +478,8 @@ function createCollectionStore<T extends { id: string; upd?: number; sy?: number
       unsubBus();
       unsub();
       if (retryTimer) clearTimeout(retryTimer);
-      if (pollTimer) clearInterval(pollTimer);
       if (typeof window !== 'undefined') {
-        window.removeEventListener('online', handleResumeSync);
-        window.removeEventListener('focus', handleResumeSync);
-        document.removeEventListener('visibilitychange', handleVisibility);
+        window.removeEventListener('online', handleOnline);
       }
     };
   };

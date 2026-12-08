@@ -270,9 +270,10 @@ export function subscribeQualityTrials(
 ) {
   onUpdate(readLocalTrials());
   let unsub = () => {};
+  let listenerActive = false;
+  let attaching = false;
   let cancelled = false;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
-  let pollTimer: ReturnType<typeof setInterval> | null = null;
 
   const scheduleRetry = () => {
     if (cancelled || retryTimer) return;
@@ -289,15 +290,17 @@ export function subscribeQualityTrials(
   });
 
   const attach = async () => {
-    await ensureFirebaseAuth();
-    if (cancelled) return;
-    if (!(await canAccessFirestorePath(TRIAL_COLLECTION, false))) {
-      scheduleRetry();
-      return;
-    }
-    if (cancelled) return;
+    if (cancelled || listenerActive || attaching) return;
+    attaching = true;
     try {
-      unsub();
+      await ensureFirebaseAuth();
+      if (cancelled) return;
+      if (!(await canAccessFirestorePath(TRIAL_COLLECTION, false))) {
+        scheduleRetry();
+        return;
+      }
+      if (cancelled || listenerActive) return;
+      listenerActive = true;
       unsub = onSnapshot(
         collection(db, TRIAL_COLLECTION),
         { includeMetadataChanges: true },
@@ -322,6 +325,8 @@ export function subscribeQualityTrials(
           }
         },
         (err) => {
+          listenerActive = false;
+          unsub = () => {};
           if (isPermissionDeniedError(err)) {
             markFirestorePathBlockedByRules(TRIAL_COLLECTION);
           }
@@ -329,60 +334,33 @@ export function subscribeQualityTrials(
         }
       );
     } catch {
+      listenerActive = false;
       scheduleRetry();
+    } finally {
+      attaching = false;
     }
   };
 
   attach();
 
-  let lastResumeAt = 0;
   const handleOnline = () => {
     if (cancelled) return;
     flushPendingQualityTrials().catch(() => {});
-    pollQualityTrials()
-      .then((merged) => {
-        if (!cancelled) onUpdate(merged);
-      })
-      .catch(() => {});
-    attach();
-  };
-  const handleResume = () => {
-    if (cancelled) return;
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-    const now = Date.now();
-    if (now - lastResumeAt < 1500) return;
-    lastResumeAt = now;
-    handleOnline();
+    if (!listenerActive) {
+      attach();
+    }
   };
   if (typeof window !== 'undefined') {
     window.addEventListener('online', handleOnline);
-    window.addEventListener('focus', handleResume);
   }
-  if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', handleResume);
-  }
-
-  pollTimer = setInterval(() => {
-    if (cancelled) return;
-    flushPendingQualityTrials().catch(() => {});
-    pollQualityTrials()
-      .then((merged) => {
-        if (!cancelled) onUpdate(merged);
-      })
-      .catch(() => {});
-  }, 180000);
 
   return () => {
     cancelled = true;
+    listenerActive = false;
     unsubBus();
     if (retryTimer) clearTimeout(retryTimer);
-    if (pollTimer) clearInterval(pollTimer);
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', handleOnline);
-      window.removeEventListener('focus', handleResume);
-    }
-    if (typeof document !== 'undefined') {
-      document.removeEventListener('visibilitychange', handleResume);
     }
     unsub();
   };

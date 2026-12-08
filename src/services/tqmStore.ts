@@ -295,9 +295,10 @@ export async function pollTqmCapas(): Promise<TqmCapaRecord[]> {
 export function subscribeTqmCapas(cb: (items: TqmCapaRecord[]) => void): () => void {
   cb(readLocalCapas());
   let unsubSnap: (() => void) | null = null;
+  let listenerActive = false;
+  let attaching = false;
   let cancelled = false;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
-  let pollTimer: ReturnType<typeof setInterval> | null = null;
 
   const scheduleRetry = () => {
     if (cancelled || retryTimer) return;
@@ -311,96 +312,83 @@ export function subscribeTqmCapas(cb: (items: TqmCapaRecord[]) => void): () => v
     if (!cancelled && (topic === 'tqm_capas' || topic === 'all')) cb(readLocalCapas());
   });
 
-  const attach = () => {
-    canAccessFirestorePath(TQM_CAPA_COLLECTION, false)
-      .then(async (canAccess) => {
-        if (cancelled) return;
-        if (!canAccess) {
-          scheduleRetry();
-          return;
-        }
-        await ensureFirebaseAuth();
-        if (cancelled) return;
-        if (unsubSnap) unsubSnap();
-        unsubSnap = onSnapshot(
-          collection(db, TQM_CAPA_COLLECTION),
-          { includeMetadataChanges: true },
-          (snap) => {
-            clearFirestorePathBlockedByRules(TQM_CAPA_COLLECTION);
-            const remote: TqmCapaRecord[] = [];
-            snap.forEach((d) => {
-              const data = d.data() as TqmCapaRecord;
-              if (data) remote.push({ ...data, id: data.id || d.id, sy: data.sy || data.upd || 1 });
-            });
-            const local = readLocalCapas();
-            const merged = mergeCapas(local, remote);
-            const checked = !snap.metadata.fromCache ? queueMissingFromRemote(merged, remote) : merged;
-            saveLocalCapas(checked);
-            clearSyncedFromQueue(local, remote);
-            cb(checked);
-            if (!snap.metadata.fromCache) {
-              notifyFirestoreServerAlive();
-              flushPendingTqmCapas().catch(() => {});
-            }
-          },
-          (err) => {
-            if (isPermissionDeniedError(err)) {
-              markFirestorePathBlockedByRules(TQM_CAPA_COLLECTION);
-            }
-            cb(readLocalCapas());
-            scheduleRetry();
+  const attach = async () => {
+    if (cancelled || listenerActive || attaching) return;
+    attaching = true;
+    try {
+      const canAccess = await canAccessFirestorePath(TQM_CAPA_COLLECTION, false);
+      if (cancelled) return;
+      if (!canAccess) {
+        scheduleRetry();
+        return;
+      }
+      await ensureFirebaseAuth();
+      if (cancelled || listenerActive) return;
+      listenerActive = true;
+      unsubSnap = onSnapshot(
+        collection(db, TQM_CAPA_COLLECTION),
+        { includeMetadataChanges: true },
+        (snap) => {
+          clearFirestorePathBlockedByRules(TQM_CAPA_COLLECTION);
+          const remote: TqmCapaRecord[] = [];
+          snap.forEach((d) => {
+            const data = d.data() as TqmCapaRecord;
+            if (data) remote.push({ ...data, id: data.id || d.id, sy: data.sy || data.upd || 1 });
+          });
+          const local = readLocalCapas();
+          const merged = mergeCapas(local, remote);
+          const checked = !snap.metadata.fromCache ? queueMissingFromRemote(merged, remote) : merged;
+          saveLocalCapas(checked);
+          clearSyncedFromQueue(local, remote);
+          cb(checked);
+          if (!snap.metadata.fromCache) {
+            notifyFirestoreServerAlive();
+            flushPendingTqmCapas().catch(() => {});
           }
-        );
-      })
-      .catch(() => scheduleRetry());
+        },
+        (err) => {
+          listenerActive = false;
+          if (unsubSnap) {
+            try {
+              unsubSnap();
+            } catch {}
+            unsubSnap = null;
+          }
+          if (isPermissionDeniedError(err)) {
+            markFirestorePathBlockedByRules(TQM_CAPA_COLLECTION);
+          }
+          cb(readLocalCapas());
+          scheduleRetry();
+        }
+      );
+    } catch {
+      listenerActive = false;
+      scheduleRetry();
+    } finally {
+      attaching = false;
+    }
   };
 
   attach();
 
-  let lastResumeAt = 0;
   const handleOnline = () => {
     if (cancelled) return;
     flushPendingTqmCapas().catch(() => {});
-    pollTqmCapas().then((merged) => {
-      if (!cancelled) cb(merged);
-    }).catch(() => {});
-    attach();
-  };
-  const handleResume = () => {
-    if (cancelled) return;
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-    const now = Date.now();
-    if (now - lastResumeAt < 1500) return;
-    lastResumeAt = now;
-    handleOnline();
+    if (!listenerActive) {
+      attach();
+    }
   };
   if (typeof window !== 'undefined') {
     window.addEventListener('online', handleOnline);
-    window.addEventListener('focus', handleResume);
   }
-  if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', handleResume);
-  }
-
-  pollTimer = setInterval(() => {
-    if (cancelled) return;
-    flushPendingTqmCapas().catch(() => {});
-    pollTqmCapas().then((merged) => {
-      if (!cancelled) cb(merged);
-    }).catch(() => {});
-  }, 180000);
 
   return () => {
     cancelled = true;
+    listenerActive = false;
     unsubBus();
     if (retryTimer) clearTimeout(retryTimer);
-    if (pollTimer) clearInterval(pollTimer);
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', handleOnline);
-      window.removeEventListener('focus', handleResume);
-    }
-    if (typeof document !== 'undefined') {
-      document.removeEventListener('visibilitychange', handleResume);
     }
     if (unsubSnap) unsubSnap();
   };

@@ -15,6 +15,7 @@ import {
   markFirestorePathBlockedByRules,
   notifyCloudSyncBus,
   notifyFirestoreServerAlive,
+  safeLocalStorageSetItem,
   setDocOnlineWithAutoHeal,
   subscribeCloudSyncBus,
 } from '../firebase';
@@ -172,9 +173,7 @@ export function getStoredDispatches(): DispatchEntry[] {
 }
 
 export function saveStoredDispatches(entries: DispatchEntry[]) {
-  try {
-    localStorage.setItem(DISPATCH_STORAGE_KEY, JSON.stringify(entries));
-  } catch {}
+  safeLocalStorageSetItem(DISPATCH_STORAGE_KEY, JSON.stringify(entries));
 }
 
 export function getPendingDispatchQueue(): string[] {
@@ -190,7 +189,7 @@ function addPendingDispatchId(id: string) {
     const q = getPendingDispatchQueue();
     if (!q.includes(id)) {
       q.push(id);
-      localStorage.setItem(DISPATCH_PENDING_KEY, JSON.stringify(q));
+      safeLocalStorageSetItem(DISPATCH_PENDING_KEY, JSON.stringify(q));
     }
   } catch {}
 }
@@ -198,7 +197,7 @@ function addPendingDispatchId(id: string) {
 function removePendingDispatchId(id: string) {
   try {
     const q = getPendingDispatchQueue().filter((x) => x !== id);
-    localStorage.setItem(DISPATCH_PENDING_KEY, JSON.stringify(q));
+    safeLocalStorageSetItem(DISPATCH_PENDING_KEY, JSON.stringify(q));
   } catch {}
 }
 
@@ -426,9 +425,18 @@ export function subscribeDispatchEntries(
   onUpdate(getStoredDispatches());
 
   let unsub: () => void = () => {};
-  let pollTimer: ReturnType<typeof setInterval> | null = null;
+  let listenerActive = false;
+  let attaching = false;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let cancelled = false;
+
+  const scheduleRetry = () => {
+    if (cancelled || retryTimer) return;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      if (!cancelled) attachSnapshot().catch(() => {});
+    }, 3000);
+  };
 
   const unsubBus = subscribeCloudSyncBus((topic) => {
     if (!cancelled && (topic === 'dispatch' || topic === 'all')) {
@@ -437,13 +445,13 @@ export function subscribeDispatchEntries(
   });
 
   const attachSnapshot = async () => {
-    if (cancelled) return;
-    await ensureFirebaseAuth();
-    if (cancelled) return;
-
+    if (cancelled || listenerActive || attaching) return;
+    attaching = true;
     try {
+      await ensureFirebaseAuth();
+      if (cancelled || listenerActive) return;
       const colRef = collection(db, DISPATCH_COLLECTION);
-      unsub();
+      listenerActive = true;
       unsub = onSnapshot(
         colRef,
         { includeMetadataChanges: true },
@@ -470,76 +478,47 @@ export function subscribeDispatchEntries(
           }
         },
         (err) => {
+          listenerActive = false;
+          unsub = () => {};
           if (isPermissionDeniedError(err)) {
             markFirestorePathBlockedByRules(DISPATCH_COLLECTION);
           }
           lastDispatchSyncError = err.message;
           onSyncError?.(err.message);
-          unsub = () => {};
-          if (!cancelled && !retryTimer) {
-            retryTimer = setTimeout(() => {
-              retryTimer = null;
-              if (!cancelled) attachSnapshot().catch(() => {});
-            }, 3000);
-          }
+          scheduleRetry();
         }
       );
     } catch (e: any) {
+      listenerActive = false;
       lastDispatchSyncError = e?.message || 'Dispatch subscription failed';
       onSyncError?.(lastDispatchSyncError);
+      scheduleRetry();
+    } finally {
+      attaching = false;
     }
   };
 
   attachSnapshot();
 
-  let lastResumeAt = 0;
   const handleOnline = () => {
     if (cancelled) return;
     flushPendingDispatches().catch(() => {});
-    pollDispatchEntries()
-      .then((merged) => {
-        if (!cancelled) onUpdate(merged);
-      })
-      .catch(() => {});
-    attachSnapshot().catch(() => {});
-  };
-  const handleResume = () => {
-    if (cancelled) return;
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-    const now = Date.now();
-    if (now - lastResumeAt < 1500) return;
-    lastResumeAt = now;
-    handleOnline();
+    if (!listenerActive) {
+      attachSnapshot().catch(() => {});
+    }
   };
   if (typeof window !== 'undefined') {
     window.addEventListener('online', handleOnline);
-    window.addEventListener('focus', handleResume);
   }
-  if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', handleResume);
-  }
-
-  pollTimer = setInterval(() => {
-    flushPendingDispatches().catch(() => {});
-    pollDispatchEntries()
-      .then((merged) => {
-        if (!cancelled) onUpdate(merged);
-      })
-      .catch(() => {});
-  }, 180000);
 
   return () => {
     cancelled = true;
+    listenerActive = false;
     unsubBus();
     unsub();
-    if (pollTimer) clearInterval(pollTimer);
     if (retryTimer) clearTimeout(retryTimer);
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', handleOnline);
-      window.removeEventListener('focus', handleResume);
-    }
-    if (typeof document !== 'undefined') {
-      document.removeEventListener('visibilitychange', handleResume);
     }
   };
 }

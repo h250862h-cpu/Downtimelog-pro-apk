@@ -19,6 +19,7 @@ import {
   notifyCloudSyncBus,
   notifyFirestoreServerAlive,
   reconnectFirestoreNetwork,
+  safeLocalStorageSetItem,
   setDocOnlineWithAutoHeal,
   setDocWithTimeout,
   subscribeCloudSyncBus,
@@ -316,14 +317,17 @@ export async function pollMachineryConfig(): Promise<string[]> {
 export function subscribeMachineryConfig(onUpdate: (machines: string[]) => void) {
   onUpdate(getActiveMachines());
   let unsub: (() => void) | null = null;
+  let listenerActive = false;
+  let starting = false;
   let cancelled = false;
-  let lastResumeAt = 0;
 
   const start = async () => {
-    await ensureFirebaseAuth().catch(() => false);
-    if (cancelled) return;
+    if (cancelled || listenerActive || starting) return;
+    starting = true;
     try {
-      if (unsub) unsub();
+      await ensureFirebaseAuth().catch(() => false);
+      if (cancelled || listenerActive) return;
+      listenerActive = true;
       const configDoc = doc(db, 'app_config', 'machinery');
       unsub = onSnapshot(
         configDoc,
@@ -340,42 +344,36 @@ export function subscribeMachineryConfig(onUpdate: (machines: string[]) => void)
             onUpdate(getActiveMachines());
           }
         },
-        () => {}
+        () => {
+          listenerActive = false;
+          unsub = null;
+        }
       );
-    } catch {}
+    } catch {
+      listenerActive = false;
+    } finally {
+      starting = false;
+    }
   };
 
   start();
 
-  const handleResume = () => {
+  const handleOnline = () => {
     if (cancelled) return;
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-    const now = Date.now();
-    if (now - lastResumeAt < 2000) return;
-    lastResumeAt = now;
-    pollMachineryConfig()
-      .then((machines) => {
-        if (!cancelled) onUpdate(machines);
-      })
-      .catch(() => {});
+    if (!listenerActive) {
+      start();
+    }
   };
 
   if (typeof window !== 'undefined') {
-    window.addEventListener('online', handleResume);
-    window.addEventListener('focus', handleResume);
-  }
-  if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', handleResume);
+    window.addEventListener('online', handleOnline);
   }
 
   return () => {
     cancelled = true;
+    listenerActive = false;
     if (typeof window !== 'undefined') {
-      window.removeEventListener('online', handleResume);
-      window.removeEventListener('focus', handleResume);
-    }
-    if (typeof document !== 'undefined') {
-      document.removeEventListener('visibilitychange', handleResume);
+      window.removeEventListener('online', handleOnline);
     }
     if (unsub) unsub();
   };
@@ -426,9 +424,7 @@ export function getStoredEntries(): DowntimeEntry[] {
 }
 
 export function saveStoredEntries(entries: DowntimeEntry[]) {
-  try {
-    localStorage.setItem(LOG_KEY, JSON.stringify(entries.map((e) => normalizeDowntimeEntry(e))));
-  } catch {}
+  safeLocalStorageSetItem(LOG_KEY, JSON.stringify(entries.map((e) => normalizeDowntimeEntry(e))));
 }
 
 export function getInitialDemoEntries(): DowntimeEntry[] {
@@ -585,8 +581,8 @@ export function getPendingSyncQueue(): string[] {
     if (!raw) return [];
     const list: string[] = JSON.parse(raw);
     const filtered = list.filter((id) => typeof id === 'string' && !id.startsWith('SEED-'));
-    if (filtered.length !== list.length) {
-      localStorage.setItem(PENDING_QUEUE_KEY, JSON.stringify(filtered));
+      if (filtered.length !== list.length) {
+      safeLocalStorageSetItem(PENDING_QUEUE_KEY, JSON.stringify(filtered));
     }
     return filtered;
   } catch {
@@ -600,7 +596,7 @@ export function addToPendingSyncQueue(id: string) {
     const queue = getPendingSyncQueue();
     if (!queue.includes(id)) {
       queue.push(id);
-      localStorage.setItem(PENDING_QUEUE_KEY, JSON.stringify(queue));
+      safeLocalStorageSetItem(PENDING_QUEUE_KEY, JSON.stringify(queue));
     }
   } catch {}
 }
@@ -608,7 +604,7 @@ export function addToPendingSyncQueue(id: string) {
 export function removeFromPendingSyncQueue(id: string) {
   try {
     const queue = getPendingSyncQueue().filter((x) => x !== id);
-    localStorage.setItem(PENDING_QUEUE_KEY, JSON.stringify(queue));
+    safeLocalStorageSetItem(PENDING_QUEUE_KEY, JSON.stringify(queue));
   } catch {}
 }
 
@@ -921,44 +917,17 @@ export function subscribeFirebaseEntries(
     flushPendingSyncQueue().catch(() => {});
   }, 20000);
 
-  const pollInterval = setInterval(() => {
-    pollFirebaseEntries(onUpdate)
-      .then(() => {
-        if (!listenerActive) {
-          startLiveSync();
-        }
-      })
-      .catch(() => {});
-  }, 180000);
-
-  let lastResumeAt = 0;
   const handleOnline = () => {
+    if (cancelled) return;
     onSyncStatus('syncing', 'Network reconnected. Reconnecting to Firestore server...');
     reconnectFirestoreNetwork().catch(() => {});
     flushPendingSyncQueue().catch(() => {});
-    pollFirebaseEntries(onUpdate).catch(() => {});
-    if (!listenerActive) {
-      startLiveSync();
-    }
-  };
-  const handleResume = () => {
-    if (cancelled) return;
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-    const now = Date.now();
-    if (now - lastResumeAt < 1500) return;
-    lastResumeAt = now;
-    flushPendingSyncQueue().catch(() => {});
-    pollFirebaseEntries(onUpdate).catch(() => {});
     if (!listenerActive) {
       startLiveSync();
     }
   };
   if (typeof window !== 'undefined') {
     window.addEventListener('online', handleOnline);
-    window.addEventListener('focus', handleResume);
-  }
-  if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', handleResume);
   }
 
   return () => {
@@ -968,13 +937,8 @@ export function subscribeFirebaseEntries(
     if (unsubscribe) unsubscribe();
     if (bc) bc.close();
     clearInterval(flushInterval);
-    clearInterval(pollInterval);
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', handleOnline);
-      window.removeEventListener('focus', handleResume);
-    }
-    if (typeof document !== 'undefined') {
-      document.removeEventListener('visibilitychange', handleResume);
     }
   };
 }

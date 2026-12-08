@@ -426,6 +426,8 @@ export function subscribeUploadedBackgroundDispatches(
 ) {
   onUpdate(getLocalUploadedBackgroundDispatches());
   let unsub: () => void = () => {};
+  let listenerActive = false;
+  let starting = false;
   let cancelled = false;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -444,15 +446,17 @@ export function subscribeUploadedBackgroundDispatches(
   });
 
   const start = async () => {
-    await ensureFirebaseAuth();
-    if (cancelled) return;
-    if (!(await canAccessFirestorePath(HIST_UPLOAD_COLLECTION, false))) {
-      scheduleRetry();
-      return;
-    }
-    if (cancelled) return;
+    if (cancelled || listenerActive || starting) return;
+    starting = true;
     try {
-      unsub();
+      await ensureFirebaseAuth();
+      if (cancelled) return;
+      if (!(await canAccessFirestorePath(HIST_UPLOAD_COLLECTION, false))) {
+        scheduleRetry();
+        return;
+      }
+      if (cancelled || listenerActive) return;
+      listenerActive = true;
       unsub = onSnapshot(
         collection(db, HIST_UPLOAD_COLLECTION),
         { includeMetadataChanges: true },
@@ -477,6 +481,8 @@ export function subscribeUploadedBackgroundDispatches(
           }
         },
         (err) => {
+          listenerActive = false;
+          unsub = () => {};
           if (isPermissionDeniedError(err)) {
             markFirestorePathBlockedByRules(HIST_UPLOAD_COLLECTION);
           }
@@ -484,7 +490,10 @@ export function subscribeUploadedBackgroundDispatches(
         }
       );
     } catch {
+      listenerActive = false;
       scheduleRetry();
+    } finally {
+      starting = false;
     }
   };
   start();
@@ -492,42 +501,21 @@ export function subscribeUploadedBackgroundDispatches(
   const handleOnline = () => {
     if (cancelled) return;
     flushPendingUploadedBackgroundDispatches().catch(() => {});
-    pollUploadedBackgroundDispatches()
-      .then((merged) => {
-        if (!cancelled) onUpdate(merged);
-      })
-      .catch(() => {});
-    start();
-  };
-  const handleFocusOrVisibility = () => {
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-    handleOnline();
+    if (!listenerActive) {
+      start();
+    }
   };
   if (typeof window !== 'undefined') {
     window.addEventListener('online', handleOnline);
-    window.addEventListener('focus', handleFocusOrVisibility);
-    document.addEventListener('visibilitychange', handleFocusOrVisibility);
   }
-
-  const pollTimer = setInterval(() => {
-    if (cancelled) return;
-    flushPendingUploadedBackgroundDispatches().catch(() => {});
-    pollUploadedBackgroundDispatches()
-      .then((merged) => {
-        if (!cancelled) onUpdate(merged);
-      })
-      .catch(() => {});
-  }, 180000);
 
   return () => {
     cancelled = true;
+    listenerActive = false;
     unsubBus();
     if (retryTimer) clearTimeout(retryTimer);
-    clearInterval(pollTimer);
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', handleOnline);
-      window.removeEventListener('focus', handleFocusOrVisibility);
-      document.removeEventListener('visibilitychange', handleFocusOrVisibility);
     }
     unsub();
   };
@@ -954,6 +942,8 @@ export async function pollProductionPlans(): Promise<ProductionPlanItem[]> {
 export function subscribeProductionPlans(onUpdate: (items: ProductionPlanItem[]) => void) {
   onUpdate(getLocalProductionPlans());
   let unsub: () => void = () => {};
+  let listenerActive = false;
+  let starting = false;
   let cancelled = false;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -972,15 +962,17 @@ export function subscribeProductionPlans(onUpdate: (items: ProductionPlanItem[])
   });
 
   const start = async () => {
-    await ensureFirebaseAuth();
-    if (cancelled) return;
-    if (!(await canAccessFirestorePath(PLAN_COLLECTION, false))) {
-      scheduleRetry();
-      return;
-    }
-    if (cancelled) return;
+    if (cancelled || listenerActive || starting) return;
+    starting = true;
     try {
-      unsub();
+      await ensureFirebaseAuth();
+      if (cancelled) return;
+      if (!(await canAccessFirestorePath(PLAN_COLLECTION, false))) {
+        scheduleRetry();
+        return;
+      }
+      if (cancelled || listenerActive) return;
+      listenerActive = true;
       unsub = onSnapshot(
         collection(db, PLAN_COLLECTION),
         { includeMetadataChanges: true },
@@ -1005,6 +997,8 @@ export function subscribeProductionPlans(onUpdate: (items: ProductionPlanItem[])
           }
         },
         (err) => {
+          listenerActive = false;
+          unsub = () => {};
           if (isPermissionDeniedError(err)) {
             markFirestorePathBlockedByRules(PLAN_COLLECTION);
           }
@@ -1012,7 +1006,10 @@ export function subscribeProductionPlans(onUpdate: (items: ProductionPlanItem[])
         }
       );
     } catch {
+      listenerActive = false;
       scheduleRetry();
+    } finally {
+      starting = false;
     }
   };
   start();
@@ -1020,42 +1017,21 @@ export function subscribeProductionPlans(onUpdate: (items: ProductionPlanItem[])
   const handleOnline = () => {
     if (cancelled) return;
     flushPendingProductionPlans().catch(() => {});
-    pollProductionPlans()
-      .then((merged) => {
-        if (!cancelled) onUpdate(merged);
-      })
-      .catch(() => {});
-    start();
-  };
-  const handleFocusOrVisibility = () => {
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-    handleOnline();
+    if (!listenerActive) {
+      start();
+    }
   };
   if (typeof window !== 'undefined') {
     window.addEventListener('online', handleOnline);
-    window.addEventListener('focus', handleFocusOrVisibility);
-    document.addEventListener('visibilitychange', handleFocusOrVisibility);
   }
-
-  const pollTimer = setInterval(() => {
-    if (cancelled) return;
-    flushPendingProductionPlans().catch(() => {});
-    pollProductionPlans()
-      .then((merged) => {
-        if (!cancelled) onUpdate(merged);
-      })
-      .catch(() => {});
-  }, 180000);
 
   return () => {
     cancelled = true;
+    listenerActive = false;
     unsubBus();
     if (retryTimer) clearTimeout(retryTimer);
-    clearInterval(pollTimer);
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', handleOnline);
-      window.removeEventListener('focus', handleFocusOrVisibility);
-      document.removeEventListener('visibilitychange', handleFocusOrVisibility);
     }
     unsub();
   };

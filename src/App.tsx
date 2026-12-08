@@ -103,7 +103,6 @@ const TqmSystemView = lazy(() =>
   import('./components/TqmSystemView').then((m) => ({ default: m.TqmSystemView }))
 );
 import {
-  activateTakuAndAdminAccountsInApk,
   auth,
   completeGoogleRedirectSignIn,
   ensureActiveStaffCloudClaim,
@@ -111,7 +110,6 @@ import {
   fetchPlantUsersDirectory,
   getActiveSessionUser,
   getLocalPlantUsers,
-  hasPlantUsersServerLoaded,
   isPrimaryAdminEmail,
   PRIMARY_ADMIN_EMAIL,
   probeFirestoreCloudHealth,
@@ -121,7 +119,6 @@ import {
   setActiveSessionUser,
   subscribeCloudSyncBus,
   subscribePlantUsers,
-  subscribePlantUsersServerLoaded,
   testConnection,
   withTimeout,
 } from './firebase';
@@ -311,9 +308,6 @@ export default function App() {
   const [authLoading, setAuthLoading] = useState(true);
   const [firebaseReady, setFirebaseReady] = useState(false);
   const [plantUsers, setPlantUsers] = useState<PlantUserAccount[]>(() => getLocalPlantUsers());
-  const [plantUsersServerReady, setPlantUsersServerReady] = useState<boolean>(() =>
-    hasPlantUsersServerLoaded()
-  );
 
   // Active Navigation Tab & Sub-stage Navigation
   const [activeDowntimeTab, setActiveDowntimeTab] = useState<DowntimeTab>('status');
@@ -754,7 +748,6 @@ export default function App() {
       if (session && authed) {
         setUser(session);
         setPlantUsers(getLocalPlantUsers());
-        setPlantUsersServerReady(hasPlantUsersServerLoaded());
         const namePart = session.displayName || session.email.split('@')[0].toUpperCase();
         setCurrentReporter(namePart);
         setCurrentReporterName(namePart);
@@ -789,16 +782,18 @@ export default function App() {
 
     initFirebaseSession();
 
-    const unsubServerLoaded = subscribePlantUsersServerLoaded(() => {
-      if (mounted) setPlantUsersServerReady(true);
-    });
-
     const unsubAuth = onAuthStateChanged(auth, (currentUser) => {
       const localSession = getActiveSessionUser();
       const isCurrentlyOnline =
         typeof navigator === 'undefined' || navigator.onLine !== false;
       if (currentUser) {
         const isPrimaryEmail = isPrimaryAdminEmail(currentUser.email);
+        const normEmail = (currentUser.email || '').trim().toLowerCase();
+        const dirMatch = !localSession
+          ? getLocalPlantUsers().find(
+              (u) => u.uid === currentUser.uid || (u.email || '').trim().toLowerCase() === normEmail
+            )
+          : null;
         const resolvedUser = localSession
           ? {
               uid: currentUser.uid,
@@ -812,11 +807,16 @@ export default function App() {
           : isPrimaryEmail
           ? {
               uid: currentUser.uid,
-              email: (currentUser.email || PRIMARY_ADMIN_EMAIL).trim().toLowerCase(),
+              email: normEmail || PRIMARY_ADMIN_EMAIL,
               displayName: currentUser.displayName || 'PLANT ADMINISTRATOR',
               role: 'Plant Administrator',
             }
-          : currentUser;
+          : {
+              uid: currentUser.uid,
+              email: currentUser.email,
+              displayName: dirMatch?.displayName || currentUser.displayName || null,
+              role: dirMatch?.role || 'Machine Operator',
+            };
         setUser(resolvedUser);
         setAuthLoading(false);
         const namePart =
@@ -847,7 +847,6 @@ export default function App() {
 
     return () => {
       mounted = false;
-      unsubServerLoaded();
       unsubAuth();
     };
   }, []);
@@ -874,55 +873,6 @@ export default function App() {
     };
   }, [isUserSignedIn, firebaseReady, user?.uid, user?.email]);
 
-  const autoHealedTakuAndAdminsRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!isUserSignedIn || !firebaseReady || !plantUsersServerReady || !isOnline) return;
-    const email = (user?.email || '').trim().toLowerCase();
-    if (!email) return;
-    const isAdminSession =
-      isPrimaryAdminEmail(email) ||
-      plantUsers.some(
-        (u) =>
-          u.email.trim().toLowerCase() === email &&
-          u.status !== 'suspended' &&
-          !u.revoked &&
-          (u.role === 'Plant Administrator' || u.role === 'Production HOD')
-      );
-    if (!isAdminSession) return;
-    if (autoHealedTakuAndAdminsRef.current === email) return;
-
-    const takuMatch = plantUsers.find((u) => {
-      const em = (u.email || '').trim().toLowerCase();
-      const nm = (u.displayName || '').trim().toLowerCase();
-      return em.includes('taku') || nm.includes('taku');
-    });
-    const needsTakuHeal =
-      !takuMatch ||
-      takuMatch.status === 'suspended' ||
-      Boolean(takuMatch.revoked) ||
-      !takuMatch.permissions?.dieselGRN ||
-      !takuMatch.permissions?.dieselFuelRequest;
-
-    const needsAdminHeal = plantUsers.some(
-      (u) =>
-        (isPrimaryAdminEmail(u.email) ||
-          u.role === 'Plant Administrator' ||
-          u.role === 'Production HOD') &&
-        (u.status === 'suspended' ||
-          Boolean(u.revoked) ||
-          !u.permissions?.dieselHODApprove ||
-          !u.permissions?.dieselGRN ||
-          !u.permissions?.manageMachinesAndSync)
-    );
-
-    if (needsTakuHeal || needsAdminHeal) {
-      autoHealedTakuAndAdminsRef.current = email;
-      activateTakuAndAdminAccountsInApk(email).catch(() => {});
-    } else {
-      autoHealedTakuAndAdminsRef.current = email;
-    }
-  }, [isUserSignedIn, firebaseReady, plantUsersServerReady, isOnline, user?.email, plantUsers]);
-
   useEffect(() => {
     if (!isUserSignedIn || !firebaseReady || isSuspendedNow) return;
 
@@ -934,7 +884,7 @@ export default function App() {
         setPendingSyncCount(getUnifiedPendingQueueBreakdown().totalPending);
       },
       (status, msg) => {
-        setSyncStatus(status === 'error' ? 'syncing' : status);
+        setSyncStatus(status);
         if (msg) setSyncStatusMsg(msg);
         setPendingSyncCount(getUnifiedPendingQueueBreakdown().totalPending);
       }
@@ -1026,17 +976,19 @@ export default function App() {
       }
     }, 4000);
 
-    // Trigger React state updates whenever collection size, top/bottom item, or any row's upd/status timestamp changes
+    // Trigger React state updates whenever collection size, order, or any row's upd/status/deleted changes
     const listSig = <T extends Record<string, any>>(arr: T[] | undefined): string => {
       if (!arr || arr.length === 0) return '0';
-      let maxUpd = 0;
+      let hash = 2166136261;
       for (let i = 0; i < arr.length; i++) {
-        const u = Number(arr[i]?.upd || arr[i]?.createdAt || 0);
-        if (u > maxUpd) maxUpd = u;
+        const item = arr[i];
+        const token = `${item?.id || item?.uid || i}|${item?.upd || ''}|${item?.sy || ''}|${item?.status || ''}|${item?.deleted ? 1 : 0}|${item?.updatedAt || item?.createdAt || ''}`;
+        for (let c = 0; c < token.length; c++) {
+          hash ^= token.charCodeAt(c);
+          hash = Math.imul(hash, 16777619);
+        }
       }
-      const first = arr[0];
-      const last = arr[arr.length - 1];
-      return `${arr.length}:${maxUpd}:${first?.id || first?.uid || ''}:${first?.upd || first?.sy || first?.createdAt || first?.status || ''}:${last?.id || last?.uid || ''}:${last?.upd || last?.status || ''}`;
+      return `${arr.length}:${hash >>> 0}`;
     };
 
     const setListIfChanged = <T extends Record<string, any>>(
@@ -1050,7 +1002,9 @@ export default function App() {
     const applySyncDataIfChanged = (data: CloudSyncDiagnosticsResult['data']) => {
       setListIfChanged(setEntries, data.entries);
       setMachines((prev) =>
-        prev.length === data.machines.length && prev[0] === data.machines[0] ? prev : data.machines
+        prev.length === data.machines.length && prev.every((m, idx) => m === data.machines[idx])
+          ? prev
+          : data.machines
       );
       setListIfChanged(setDispatchEntries, data.dispatches);
       setListIfChanged(setSopProductionLogs, data.sopProduction);
@@ -1062,6 +1016,9 @@ export default function App() {
       setListIfChanged(setMonthlyPlans, data.plans);
       setDieselTank((prev) =>
         prev.currentLevelLitres === data.dieselTank.currentLevelLitres &&
+        prev.currentMeterReading === data.dieselTank.currentMeterReading &&
+        prev.totalReceivedLitres === data.dieselTank.totalReceivedLitres &&
+        prev.totalIssuedLitres === data.dieselTank.totalIssuedLitres &&
         prev.lastUpdatedAt === data.dieselTank.lastUpdatedAt &&
         prev.upd === data.dieselTank.upd
           ? prev
@@ -1162,9 +1119,13 @@ export default function App() {
       void runFullReconciliation(true);
     };
 
+    let lastResumeCheckAt = 0;
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState === 'visible') {
-        const elapsed = Date.now() - lastFullSyncAt;
+        const now = Date.now();
+        if (now - lastResumeCheckAt < 2500) return;
+        lastResumeCheckAt = now;
+        const elapsed = now - lastFullSyncAt;
         if (elapsed > 60000) {
           void runFullReconciliation(false);
         } else {
@@ -1856,7 +1817,6 @@ export default function App() {
     await flushOutboxesAndLogout();
     setUser(null);
     setPlantUsers([]);
-    setPlantUsersServerReady(false);
   };
 
   const handleManualSyncNow = async () => {
@@ -1930,7 +1890,6 @@ export default function App() {
         onLoginSuccess={() => {
           const session = getActiveSessionUser();
           setPlantUsers(getLocalPlantUsers());
-          setPlantUsersServerReady(hasPlantUsersServerLoaded());
           if (session) {
             setUser(session);
             const namePart = session.displayName || session.email.split('@')[0].toUpperCase();
@@ -3103,7 +3062,6 @@ export default function App() {
         onSuccess={() => {
           const session = getActiveSessionUser();
           setPlantUsers(getLocalPlantUsers());
-          setPlantUsersServerReady(hasPlantUsersServerLoaded());
           if (session) {
             setUser(session);
             const namePart = session.displayName || session.email.split('@')[0].toUpperCase();

@@ -91,8 +91,7 @@ export async function applyLiveAppUpdate(targetBuildId?: string): Promise<void> 
             if (reg.waiting) {
               reg.waiting.postMessage({ type: 'SKIP_WAITING' });
             }
-            // Unregister stale SW so reload fetches fresh index.html and assets directly from server
-            await reg.unregister();
+            await reg.update().catch(() => {});
           } catch {}
         })
       );
@@ -230,7 +229,12 @@ export function initProductionServiceWorkerAndUpdates(
   }
 
   let refreshingFromSw = false;
+  let hadControllerBefore = hasSw ? Boolean(navigator.serviceWorker.controller) : false;
   const handleControllerChange = () => {
+    if (!hadControllerBefore) {
+      hadControllerBefore = true;
+      return;
+    }
     if (refreshingFromSw || updateReloadInProgress) return;
     let alreadyReloaded = false;
     try {
@@ -295,7 +299,7 @@ export function initProductionServiceWorkerAndUpdates(
   let lastCheckAt = 0;
   const runMidSessionCheck = () => {
     const now = Date.now();
-    if (now - lastCheckAt < 12000) return;
+    if (now - lastCheckAt < 30000) return;
     lastCheckAt = now;
     if (hasSw) {
       navigator.serviceWorker
@@ -328,7 +332,7 @@ export function initProductionServiceWorkerAndUpdates(
     }
   } catch {}
 
-  const pollTimer = setInterval(runMidSessionCheck, 20000);
+  const pollTimer = setInterval(runMidSessionCheck, 60000);
   window.addEventListener('focus', runMidSessionCheck);
   window.addEventListener('online', runMidSessionCheck);
   window.addEventListener('pageshow', runMidSessionCheck);

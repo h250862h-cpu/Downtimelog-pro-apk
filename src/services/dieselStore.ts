@@ -395,6 +395,8 @@ export async function pollDieselTank(): Promise<DieselTankConfig> {
 export function subscribeDieselTank(onUpdate: (tank: DieselTankConfig) => void) {
   onUpdate(getLocalDieselTank());
   let unsub: () => void = () => {};
+  let listenerActive = false;
+  let starting = false;
   let cancelled = false;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -413,11 +415,12 @@ export function subscribeDieselTank(onUpdate: (tank: DieselTankConfig) => void) 
   });
 
   const start = async () => {
-    if (cancelled) return;
-    await ensureFirebaseAuth();
-    if (cancelled) return;
+    if (cancelled || listenerActive || starting) return;
+    starting = true;
     try {
-      unsub();
+      await ensureFirebaseAuth();
+      if (cancelled || listenerActive) return;
+      listenerActive = true;
       unsub = onSnapshot(
         doc(db, TANK_COLLECTION, 'main_bowser'),
         { includeMetadataChanges: true },
@@ -443,6 +446,7 @@ export function subscribeDieselTank(onUpdate: (tank: DieselTankConfig) => void) 
           }
         },
         (err) => {
+          listenerActive = false;
           if (isPermissionDeniedError(err)) {
             markFirestorePathBlockedByRules(TANK_COLLECTION);
             ensureActiveStaffCloudClaim().catch(() => {});
@@ -453,60 +457,33 @@ export function subscribeDieselTank(onUpdate: (tank: DieselTankConfig) => void) 
         }
       );
     } catch (e: any) {
+      listenerActive = false;
       lastDieselSyncError = e?.message || 'Diesel tank subscription failed';
       scheduleRetry();
+    } finally {
+      starting = false;
     }
   };
   start();
 
-  let lastResumeAt = 0;
   const handleOnline = () => {
     if (cancelled) return;
     flushPendingDieselData().catch(() => {});
-    pollDieselTank()
-      .then((t) => {
-        if (!cancelled) onUpdate(t);
-      })
-      .catch(() => {});
-    start();
-  };
-  const handleResume = () => {
-    if (cancelled) return;
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-    const now = Date.now();
-    if (now - lastResumeAt < 1500) return;
-    lastResumeAt = now;
-    handleOnline();
+    if (!listenerActive) {
+      start();
+    }
   };
   if (typeof window !== 'undefined') {
     window.addEventListener('online', handleOnline);
-    window.addEventListener('focus', handleResume);
   }
-  if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', handleResume);
-  }
-
-  const pollTimer = setInterval(() => {
-    if (cancelled) return;
-    flushPendingDieselData().catch(() => {});
-    pollDieselTank()
-      .then((t) => {
-        if (!cancelled) onUpdate(t);
-      })
-      .catch(() => {});
-  }, 180000);
 
   return () => {
     cancelled = true;
+    listenerActive = false;
     unsubBus();
     if (retryTimer) clearTimeout(retryTimer);
-    clearInterval(pollTimer);
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', handleOnline);
-      window.removeEventListener('focus', handleResume);
-    }
-    if (typeof document !== 'undefined') {
-      document.removeEventListener('visibilitychange', handleResume);
     }
     unsub();
   };
@@ -589,9 +566,10 @@ export async function pollDieselRequests(): Promise<DieselFuelRequest[]> {
 export function subscribeDieselRequests(onUpdate: (reqs: DieselFuelRequest[]) => void) {
   onUpdate(getLocalDieselRequests());
   let unsub: () => void = () => {};
+  let listenerActive = false;
+  let starting = false;
   let cancelled = false;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
-  let pollTimer: ReturnType<typeof setInterval> | null = null;
 
   const scheduleRetry = () => {
     if (cancelled || retryTimer) return;
@@ -608,11 +586,12 @@ export function subscribeDieselRequests(onUpdate: (reqs: DieselFuelRequest[]) =>
   });
 
   const start = async () => {
-    if (cancelled) return;
-    await ensureFirebaseAuth();
-    if (cancelled) return;
+    if (cancelled || listenerActive || starting) return;
+    starting = true;
     try {
-      unsub();
+      await ensureFirebaseAuth();
+      if (cancelled || listenerActive) return;
+      listenerActive = true;
       unsub = onSnapshot(
         collection(db, REQ_COLLECTION),
         { includeMetadataChanges: true },
@@ -638,6 +617,7 @@ export function subscribeDieselRequests(onUpdate: (reqs: DieselFuelRequest[]) =>
           }
         },
         (err) => {
+          listenerActive = false;
           if (isPermissionDeniedError(err)) {
             markFirestorePathBlockedByRules(REQ_COLLECTION);
             ensureActiveStaffCloudClaim().catch(() => {});
@@ -648,59 +628,33 @@ export function subscribeDieselRequests(onUpdate: (reqs: DieselFuelRequest[]) =>
         }
       );
     } catch (e: any) {
+      listenerActive = false;
       lastDieselSyncError = e?.message || 'Diesel request subscription failed';
       scheduleRetry();
+    } finally {
+      starting = false;
     }
   };
   start();
 
-  let lastResumeAt = 0;
   const handleOnline = () => {
     if (cancelled) return;
     flushPendingDieselData().catch(() => {});
-    pollDieselRequests()
-      .then((merged) => {
-        if (!cancelled) onUpdate(merged);
-      })
-      .catch(() => {});
-    start();
-  };
-  const handleResume = () => {
-    if (cancelled) return;
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-    const now = Date.now();
-    if (now - lastResumeAt < 1500) return;
-    lastResumeAt = now;
-    handleOnline();
+    if (!listenerActive) {
+      start();
+    }
   };
   if (typeof window !== 'undefined') {
     window.addEventListener('online', handleOnline);
-    window.addEventListener('focus', handleResume);
   }
-  if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', handleResume);
-  }
-
-  pollTimer = setInterval(() => {
-    if (cancelled) return;
-    pollDieselRequests()
-      .then((merged) => {
-        if (!cancelled) onUpdate(merged);
-      })
-      .catch(() => {});
-  }, 45000);
 
   return () => {
     cancelled = true;
+    listenerActive = false;
     unsubBus();
     if (retryTimer) clearTimeout(retryTimer);
-    if (pollTimer) clearInterval(pollTimer);
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', handleOnline);
-      window.removeEventListener('focus', handleResume);
-    }
-    if (typeof document !== 'undefined') {
-      document.removeEventListener('visibilitychange', handleResume);
     }
     unsub();
   };
@@ -783,9 +737,10 @@ export async function pollDieselGrns(): Promise<DieselGrnRecord[]> {
 export function subscribeDieselGrns(onUpdate: (grns: DieselGrnRecord[]) => void) {
   onUpdate(getLocalDieselGrns());
   let unsub: () => void = () => {};
+  let listenerActive = false;
+  let starting = false;
   let cancelled = false;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
-  let pollTimer: ReturnType<typeof setInterval> | null = null;
 
   const scheduleRetry = () => {
     if (cancelled || retryTimer) return;
@@ -802,11 +757,12 @@ export function subscribeDieselGrns(onUpdate: (grns: DieselGrnRecord[]) => void)
   });
 
   const start = async () => {
-    if (cancelled) return;
-    await ensureFirebaseAuth();
-    if (cancelled) return;
+    if (cancelled || listenerActive || starting) return;
+    starting = true;
     try {
-      unsub();
+      await ensureFirebaseAuth();
+      if (cancelled || listenerActive) return;
+      listenerActive = true;
       unsub = onSnapshot(
         collection(db, GRN_COLLECTION),
         { includeMetadataChanges: true },
@@ -832,6 +788,7 @@ export function subscribeDieselGrns(onUpdate: (grns: DieselGrnRecord[]) => void)
           }
         },
         (err) => {
+          listenerActive = false;
           if (isPermissionDeniedError(err)) {
             markFirestorePathBlockedByRules(GRN_COLLECTION);
             ensureActiveStaffCloudClaim().catch(() => {});
@@ -842,59 +799,33 @@ export function subscribeDieselGrns(onUpdate: (grns: DieselGrnRecord[]) => void)
         }
       );
     } catch (e: any) {
+      listenerActive = false;
       lastDieselSyncError = e?.message || 'Diesel GRN subscription failed';
       scheduleRetry();
+    } finally {
+      starting = false;
     }
   };
   start();
 
-  let lastResumeAt = 0;
   const handleOnline = () => {
     if (cancelled) return;
     flushPendingDieselData().catch(() => {});
-    pollDieselGrns()
-      .then((merged) => {
-        if (!cancelled) onUpdate(merged);
-      })
-      .catch(() => {});
-    start();
-  };
-  const handleResume = () => {
-    if (cancelled) return;
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-    const now = Date.now();
-    if (now - lastResumeAt < 1500) return;
-    lastResumeAt = now;
-    handleOnline();
+    if (!listenerActive) {
+      start();
+    }
   };
   if (typeof window !== 'undefined') {
     window.addEventListener('online', handleOnline);
-    window.addEventListener('focus', handleResume);
   }
-  if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', handleResume);
-  }
-
-  pollTimer = setInterval(() => {
-    if (cancelled) return;
-    pollDieselGrns()
-      .then((merged) => {
-        if (!cancelled) onUpdate(merged);
-      })
-      .catch(() => {});
-  }, 45000);
 
   return () => {
     cancelled = true;
+    listenerActive = false;
     unsubBus();
     if (retryTimer) clearTimeout(retryTimer);
-    if (pollTimer) clearInterval(pollTimer);
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', handleOnline);
-      window.removeEventListener('focus', handleResume);
-    }
-    if (typeof document !== 'undefined') {
-      document.removeEventListener('visibilitychange', handleResume);
     }
     unsub();
   };

@@ -101,7 +101,7 @@ export default defineConfig(() => {
               handler: 'NetworkFirst',
               options: {
                 cacheName: 'lgplast-html-nav-v2',
-                networkTimeoutSeconds: 2,
+                networkTimeoutSeconds: 5,
                 expiration: {
                   maxEntries: 10,
                   maxAgeSeconds: 3 * 24 * 60 * 60,
