@@ -17,6 +17,7 @@ import {
   UserCheck,
   Users,
 } from 'lucide-react';
+import firebaseConfig from '../../firebase-applet-config.json';
 import { ActiveAppModule } from '../types/attendance';
 import { LgplastLogo } from './LgplastLogo';
 
@@ -228,7 +229,7 @@ export const ModuleDashboard: React.FC<ModuleDashboardProps> = ({
           </span>
         </div>
         <div className="text-[11px] text-slate-500 font-mono">
-          Firebase Sync: <span className="text-slate-300">downtime-log-d484f</span>
+          Firebase Sync: <span className="text-slate-300">{firebaseConfig.projectId}</span>
         </div>
       </div>
     </div>

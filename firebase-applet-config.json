@@ -1,12 +1,12 @@
 {
-  "projectId": "downtime-log-d484f",
-  "appId": "1:405935525098:web:756898b8f546367182db93",
-  "apiKey": "AIzaSyDXbVQIK-Cmb6zDV8o3X4IaEJhf1mZRGBQ",
-  "authDomain": "downtime-log-d484f.firebaseapp.com",
-  "firestoreDatabaseId": "(default)",
-  "storageBucket": "downtime-log-d484f.firebasestorage.app",
-  "messagingSenderId": "405935525098",
-  "measurementId": "G-KEFD4QYV60",
-  "oAuthClientId": "",
+  "projectId": "gen-lang-client-0029874652",
+  "appId": "1:138331201715:web:34152e69cf7bbdcab710c6",
+  "apiKey": "AIzaSyBPxtXalA9ux7iktiFI4uIDKoRkwRPjHRk",
+  "authDomain": "gen-lang-client-0029874652.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-694bd85a-3b7d-4c99-9447-430a9cd675d9",
+  "storageBucket": "gen-lang-client-0029874652.firebasestorage.app",
+  "messagingSenderId": "138331201715",
+  "measurementId": "",
+  "oAuthClientId": "138331201715-ehmdoj0tnbgjhuu1qr5bkl5u0gfnr0ag.apps.googleusercontent.com",
   "recaptchaSiteKey": ""
 }

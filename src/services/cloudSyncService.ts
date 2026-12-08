@@ -1,4 +1,6 @@
 import {
+  auth,
+  ensureActiveStaffCloudClaim,
   fetchPlantUsersDirectory,
   flushPendingPlantUsers,
   getPendingPlantUsersCount,
@@ -321,6 +323,60 @@ export async function flushAllPendingOutboxesFast(): Promise<{
   const pendingAfter = getUnifiedPendingQueueBreakdown();
   const flushedTotal = flushCounts.reduce((s, n) => s + (Number(n) || 0), 0);
   return { flushedTotal, pendingAfter };
+}
+
+let autoRetryTimer: ReturnType<typeof setTimeout> | null = null;
+let autoRetryAttempts = 0;
+
+/**
+ * Clears transient cooldowns if requested, self-heals staff claims if blocked,
+ * and flushes all pending outboxes automatically.
+ */
+export async function flushAllPendingOutboxesWithAutoHeal(
+  forceResetCooldown: boolean = false
+): Promise<{
+  flushedTotal: number;
+  pendingAfter: PendingSyncBreakdown;
+}> {
+  if (forceResetCooldown) {
+    resetFirestorePathAccessCache();
+    await ensureActiveStaffCloudClaim().catch(() => false);
+  }
+  return flushAllPendingOutboxesFast();
+}
+
+/**
+ * Automatically retries uploading any queued or temporarily blocked offline/failed entries
+ * without requiring the user to tap manual sync buttons.
+ */
+export function scheduleAutoOutboxRetry(delayMs: number = 1500): void {
+  if (typeof window === 'undefined') return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  if (!auth.currentUser) return;
+  const breakdown = getUnifiedPendingQueueBreakdown();
+  if (breakdown.totalPending === 0 && breakdown.ruleBlockedPending === 0) {
+    autoRetryAttempts = 0;
+    return;
+  }
+  if (autoRetryTimer) return;
+  autoRetryTimer = setTimeout(async () => {
+    autoRetryTimer = null;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    if (!auth.currentUser) return;
+    try {
+      const currentBreakdown = getUnifiedPendingQueueBreakdown();
+      const shouldReset = currentBreakdown.totalPending === 0 && currentBreakdown.ruleBlockedPending > 0;
+      const res = await flushAllPendingOutboxesWithAutoHeal(shouldReset);
+      const remaining = res.pendingAfter.totalPending + res.pendingAfter.ruleBlockedPending;
+      if (remaining > 0 && autoRetryAttempts < 4) {
+        autoRetryAttempts++;
+        const nextDelay = Math.min(20000, 2500 * Math.pow(2, autoRetryAttempts - 1));
+        scheduleAutoOutboxRetry(nextDelay);
+      } else if (remaining === 0) {
+        autoRetryAttempts = 0;
+      }
+    } catch {}
+  }, delayMs);
 }
 
 /**

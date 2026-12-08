@@ -313,6 +313,23 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
     return () => window.removeEventListener('online', onOnline);
   }, []);
 
+  useEffect(() => {
+    if (totalDieselPending === 0) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    const timer = setTimeout(() => {
+      void runDieselCloudSync(false);
+    }, 3500);
+    return () => clearTimeout(timer);
+  }, [totalDieselPending]);
+
+  const formatDieselUploadWarning = (subject: string, err?: string): string => {
+    const isPerm = /permission|insufficient|rules/i.test(err || '');
+    if (isPerm) {
+      return `${subject} saved on this device, but Cloud permissions blocked upload (${err}). Auto-retrying in background — verify account clearance & published Firestore Rules.`;
+    }
+    return `${subject} saved on this device — auto-uploading online in background (${err || 'reconnecting'}). No manual sync needed.`;
+  };
+
   // Tank calibration modal/card (Admin only)
   const [showCalibrate, setShowCalibrate] = useState(false);
   const [calCap, setCalCap] = useState(String(liveTank.capacityLitres));
@@ -518,7 +535,7 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
       setCloudBanner({
         text: res.ok
           ? 'Tank calibration saved online across all devices.'
-          : `Calibration queued locally only — cloud sync failed (${res.error || 'offline'}). Tap "Upload Pending" once online.`,
+          : formatDieselUploadWarning('Calibration', res.error),
         isError: !res.ok,
       });
     } finally {
@@ -573,12 +590,9 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
       setReqBanner({
         text: res.ok
           ? `Fuel Request ${res.request.requestNo} (${res.request.requestedLitres} L) saved ONLINE & live alert sent to Production HOD.`
-          : `Warning: Request ${res.request.requestNo} saved on this device ONLY — Cloud upload failed (${res.error || 'offline'}). Tap "Upload Pending" so HOD sees it on other devices.`,
+          : formatDieselUploadWarning(`Request ${res.request.requestNo}`, res.error),
         isError: !res.ok,
       });
-      if (!res.ok) {
-        void runDieselCloudSync(false);
-      }
     } finally {
       setSavingReq(false);
     }
@@ -623,7 +637,7 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
       setHodBanner({
         text: res.ok
           ? `Approved ${res.updated.requestNo} ONLINE & Generated Portrait PDF Voucher (1-Time Issue)! Bowser Meter Dispense section is now UNLOCKED for ${res.updated.driverName}.`
-          : `Warning: Approved ${res.updated.requestNo} locally, but Cloud upload did not finish (${res.error || 'offline'}). Tap "Upload Pending" so other devices see the approval.`,
+          : formatDieselUploadWarning(`Approval ${res.updated.requestNo}`, res.error),
         isError: !res.ok,
       });
     } finally {
@@ -700,7 +714,7 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
       setDispenseBanner({
         text: res.ok
           ? `Recorded ${res.updatedRequest.actualLitresTaken} L dispensed ONLINE (${firstNum} -> ${secondNum})! Bowser tank level reduced to ${res.updatedTank?.currentLevelLitres.toLocaleString()} L across all devices.`
-          : `Warning: Recorded ${res.updatedRequest.actualLitresTaken} L on this device ONLY — Cloud upload failed (${res.error || 'offline'}). Tap "Upload Pending" to share with other devices.`,
+          : formatDieselUploadWarning(`Dispense (${res.updatedRequest.actualLitresTaken} L)`, res.error),
         isError: !res.ok,
       });
     } finally {
@@ -774,10 +788,9 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
         });
       } else {
         setGrnBanner({
-          text: `WARNING: GRN ${res.grn.grnNo} was created on this device ONLY — Cloud upload did NOT complete (${res.error || 'check network or login clearance'}). Other devices will NOT see it until uploaded. Tap "Upload Pending Records Online Now" above.`,
+          text: formatDieselUploadWarning(`GRN ${res.grn.grnNo}`, res.error),
           isError: true,
         });
-        void runDieselCloudSync(false);
       }
     } finally {
       setSavingGrn(false);
@@ -830,11 +843,8 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
       setLedgerBanner(
         res.ok
           ? `GRN ${res.grn.grnNo} updated ONLINE (+${res.grn.litresAdded} L) & synced across all devices.`
-          : `GRN ${res.grn.grnNo} updated locally only — Cloud upload failed (${res.error || 'offline'}). Tap "Upload Pending Records Online Now".`
+          : formatDieselUploadWarning(`GRN ${res.grn.grnNo} update`, res.error)
       );
-      if (!res.ok) {
-        void runDieselCloudSync(false);
-      }
     } finally {
       setSavingEditGrn(false);
     }
@@ -900,8 +910,8 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
                 {syncingCloud
                   ? 'Syncing Cloud...'
                   : totalDieselPending > 0
-                  ? `Upload Pending Online (${totalDieselPending})`
-                  : 'Sync Cloud Now'}
+                  ? `Auto-Uploading (${totalDieselPending})`
+                  : 'Cloud Live'}
               </span>
             </button>
 
@@ -939,7 +949,7 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
               )}
               <span>
                 {totalDieselPending > 0
-                  ? `${totalDieselPending} Diesel record(s) are cached on this device waiting to upload online (GRNs: ${pendingGrnIds.length}, Requests: ${pendingReqIds.length}). Other devices will see them once uploaded.`
+                  ? `${totalDieselPending} Diesel record(s) queued for automatic online upload (GRNs: ${pendingGrnIds.length}, Requests: ${pendingReqIds.length}) — syncing automatically.`
                   : cloudBanner?.text}
               </span>
             </div>
@@ -950,7 +960,7 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
                 disabled={syncingCloud}
                 className="rounded-lg bg-amber-500 hover:bg-amber-400 px-3 py-1 text-[11px] font-black text-slate-950 transition"
               >
-                {syncingCloud ? 'Uploading...' : 'Upload Pending Records Online Now'}
+                {syncingCloud ? 'Uploading...' : 'Retry Now'}
               </button>
             )}
           </div>

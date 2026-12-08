@@ -270,6 +270,22 @@ export function getLastDieselSyncError(): string | null {
   return lastDieselSyncError;
 }
 
+let dieselAutoRetryTimer: ReturnType<typeof setTimeout> | null = null;
+function scheduleDieselBackgroundUpload(isPermissionError: boolean = false) {
+  if (typeof window === 'undefined') return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  if (dieselAutoRetryTimer) return;
+  dieselAutoRetryTimer = setTimeout(() => {
+    dieselAutoRetryTimer = null;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    if (isPermissionError) {
+      void syncAllPendingDieselNow();
+    } else {
+      void flushPendingDieselData();
+    }
+  }, isPermissionError ? 6000 : 2000);
+}
+
 async function writeDieselDocOnlineWithAutoHeal(
   colName: string,
   docId: string,
@@ -279,8 +295,19 @@ async function writeDieselDocOnlineWithAutoHeal(
     await setDocOnlineWithAutoHeal(colName, docId, payload, 15000);
     lastDieselSyncError = null;
   } catch (err: any) {
+    if (!isPermissionDeniedError(err) && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      try {
+        await ensureFirebaseAuth().catch(() => false);
+        await setDocOnlineWithAutoHeal(colName, docId, payload, 15000);
+        lastDieselSyncError = null;
+        return;
+      } catch (retryErr: any) {
+        err = retryErr;
+      }
+    }
     lastDieselSyncError = isPermissionDeniedError(err)
-      ? `Cloud permission denied on ${colName} — ensure staff account is active & Firestore Rules published.`
+      ? `Cloud permission denied on ${colName} — publish updated Firestore Rules in Firebase Console or verify account clearance.`
       : err?.message || `Failed syncing ${colName} to cloud`;
     throw err;
   }
@@ -356,13 +383,18 @@ export async function saveDieselTankConfig(
     notifyCloudSyncBus('diesel');
     return { ok: true };
   } catch (err: any) {
-    if (isPermissionDeniedError(err)) {
+    const permErr = isPermissionDeniedError(err);
+    if (permErr) {
       markFirestorePathBlockedByRules(TANK_COLLECTION);
     }
     try {
       localStorage.setItem(TANK_PENDING_KEY, '1');
     } catch {}
-    return { ok: false, error: err?.message || 'Cloud sync failed — queued for automatic retry' };
+    scheduleDieselBackgroundUpload(permErr);
+    return {
+      ok: false,
+      error: err?.message || 'Cloud sync interrupted — auto-retrying online upload',
+    };
   }
 }
 
@@ -530,11 +562,16 @@ export async function saveDieselRequest(
     notifyCloudSyncBus('diesel');
     return { ok: true };
   } catch (err: any) {
-    if (isPermissionDeniedError(err)) {
+    const permErr = isPermissionDeniedError(err);
+    if (permErr) {
       markFirestorePathBlockedByRules(REQ_COLLECTION);
     }
     addToQueue(REQ_PENDING_KEY, updated.id);
-    return { ok: false, error: err?.message || 'Cloud sync failed — queued for automatic retry' };
+    scheduleDieselBackgroundUpload(permErr);
+    return {
+      ok: false,
+      error: err?.message || 'Cloud sync interrupted — auto-retrying online upload',
+    };
   }
 }
 
@@ -701,11 +738,16 @@ export async function saveDieselGrn(
     notifyCloudSyncBus('diesel');
     return { ok: true };
   } catch (err: any) {
-    if (isPermissionDeniedError(err)) {
+    const permErr = isPermissionDeniedError(err);
+    if (permErr) {
       markFirestorePathBlockedByRules(GRN_COLLECTION);
     }
     addToQueue(GRN_PENDING_KEY, updated.id);
-    return { ok: false, error: err?.message || 'Cloud sync failed — queued for automatic retry' };
+    scheduleDieselBackgroundUpload(permErr);
+    return {
+      ok: false,
+      error: err?.message || 'Cloud sync interrupted — auto-retrying online upload',
+    };
   }
 }
 

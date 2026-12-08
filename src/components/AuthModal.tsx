@@ -8,6 +8,7 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
+import firebaseConfig from '../../firebase-applet-config.json';
 import { loginWithEmail, loginWithGoogle, sendUserPasswordReset } from '../firebase';
 
 interface AuthModalProps {
@@ -127,7 +128,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             <div>
               <h3 className="text-base font-bold text-slate-100">Sign In to DowntimeLog</h3>
               <p className="text-[11px] text-slate-400">
-                Role-Secured Plant Access • <code className="text-amber-300">downtime-log-d484f</code>
+                Role-Secured Plant Access • <code className="text-amber-300">{firebaseConfig.projectId}</code>
               </p>
             </div>
           </div>

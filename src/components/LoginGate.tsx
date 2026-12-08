@@ -19,6 +19,7 @@ import {
   UserCheck,
   UserPlus,
 } from 'lucide-react';
+import firebaseConfig from '../../firebase-applet-config.json';
 import {
   adminCreateOperatorAccount,
   loginWithEmail,
@@ -364,7 +365,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onLoginSuccess }) => {
                       <span>{copiedDomain ? 'Copied' : 'Copy'}</span>
                     </button>
                     <a
-                      href="https://console.firebase.google.com/project/downtime-log-d484f/authentication/settings"
+                      href={`https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 rounded-lg bg-amber-500 hover:bg-amber-400 px-2 py-1 text-[10px] font-bold text-slate-950 shrink-0"

@@ -9,6 +9,7 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
+import firebaseConfig from '../../firebase-applet-config.json';
 import { fmtT, r2, toTimestamp } from '../services/downtimeCalc';
 import { DowntimeEntry } from '../types';
 import { LgplastLogo } from './LgplastLogo';
@@ -223,7 +224,7 @@ export const SignedCertificateModal: React.FC<SignedCertificateModalProps> = ({
 
         {/* Footer */}
         <div className="mt-4 border-t border-slate-800 pt-3 flex items-center justify-between text-xs text-slate-400 print:hidden">
-          <span>Synced with Firebase: downtime-log-d484f</span>
+          <span>Synced with Firebase: {firebaseConfig.projectId}</span>
           <button
             onClick={onClose}
             className="rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 font-medium text-slate-300 hover:bg-slate-750"

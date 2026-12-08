@@ -33,6 +33,7 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
+import firebaseConfig from '../../firebase-applet-config.json';
 import {
   activateTakuAndAdminAccountsInApk,
   adminCreateOperatorAccount,
@@ -1203,7 +1204,7 @@ git push -u origin main`}
               <li>
                 Add your <code className="text-amber-300">.onrender.com</code> domain inside{' '}
                 <a
-                  href="https://console.firebase.google.com/project/downtime-log-d484f/authentication/settings"
+                  href={`https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`}
                   target="_blank"
                   rel="noreferrer"
                   className="text-sky-400 underline font-semibold"
@@ -1224,7 +1225,7 @@ git push -u origin main`}
                 <span>Open Render Deploy</span>
               </a>
               <a
-                href="https://console.firebase.google.com/project/downtime-log-d484f/authentication/settings"
+                href={`https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`}
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-750 px-3 py-1.5 text-[11px] font-semibold text-slate-200 transition"
@@ -2771,7 +2772,7 @@ git push -u origin main`}
               <span>Online Firebase Cloud Sync &amp; Server Diagnostics</span>
             </h3>
             <p className="text-xs text-slate-400">
-              Active Project: <b className="text-slate-200 font-mono">downtime-log-d484f</b> (Database: <code className="text-slate-300">(default)</code>) •{' '}
+              Active Project: <b className="text-slate-200 font-mono">{firebaseConfig.projectId}</b> (Database: <code className="text-slate-300">{firebaseConfig.firestoreDatabaseId || '(default)'}</code>) •{' '}
               <span className={syncStatus === 'error' ? 'text-rose-400 font-semibold' : 'text-slate-300'}>
                 {syncStatusMessage}
               </span>

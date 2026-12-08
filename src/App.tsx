@@ -205,10 +205,12 @@ import {
 import {
   CloudSyncDiagnosticsResult,
   flushAllPendingOutboxesFast,
+  flushAllPendingOutboxesWithAutoHeal,
   flushOutboxesAndLogout,
   getUnifiedPendingQueueBreakdown,
   repairAllPendingSyncQueues,
   runFullCloudSyncNow,
+  scheduleAutoOutboxRetry,
 } from './services/cloudSyncService';
 import {
   checkForLiveServerUpdate,
@@ -964,10 +966,15 @@ export default function App() {
 
     let tickCount = 0;
     const pendingTimer = setInterval(() => {
-      const pendingTotal = getUnifiedPendingQueueBreakdown().totalPending;
+      const breakdown = getUnifiedPendingQueueBreakdown();
+      const pendingTotal = breakdown.totalPending;
       setPendingSyncCount(pendingTotal);
       tickCount++;
-      if (pendingTotal > 0 && tickCount % 2 === 0 && typeof navigator !== 'undefined' && navigator.onLine !== false) {
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.onLine !== false &&
+        (pendingTotal > 0 || (breakdown.ruleBlockedPending > 0 && tickCount % 5 === 0))
+      ) {
         void runLightweightHeartbeat();
       }
       const err = getLastSyncError();
@@ -1081,9 +1088,11 @@ export default function App() {
       if (keepAliveInFlight) return;
       keepAliveInFlight = true;
       try {
-        const pendingNow = getUnifiedPendingQueueBreakdown().totalPending;
-        if (pendingNow > 0) {
-          const out = await flushAllPendingOutboxesFast();
+        const breakdown = getUnifiedPendingQueueBreakdown();
+        if (breakdown.totalPending > 0 || breakdown.ruleBlockedPending > 0) {
+          const out = await flushAllPendingOutboxesWithAutoHeal(
+            breakdown.totalPending === 0 && breakdown.ruleBlockedPending > 0
+          );
           setPendingSyncCount(out.pendingAfter.totalPending);
         }
         const health = await probeFirestoreCloudHealth().catch(() => ({ ok: false, latencyMs: 0 }));
@@ -1103,16 +1112,20 @@ export default function App() {
     // Repair stale queues & flush any pending outbox immediately on Always-Online startup
     repairAllPendingSyncQueues();
     setPendingSyncCount(getUnifiedPendingQueueBreakdown().totalPending);
-    flushAllPendingOutboxesFast()
+    flushAllPendingOutboxesWithAutoHeal(true)
       .then((out) => setPendingSyncCount(out.pendingAfter.totalPending))
       .catch(() => {});
     const initialPullTimer = setTimeout(() => {
       void runFullReconciliation(true);
     }, 1000);
 
-    // Refresh pending badge instantaneously when any store saves or clears items (onSnapshot handles live push)
+    // Refresh pending badge instantaneously and schedule background auto-upload when any store queues items
     const unsubSyncBus = subscribeCloudSyncBus(() => {
-      setPendingSyncCount(getUnifiedPendingQueueBreakdown().totalPending);
+      const breakdown = getUnifiedPendingQueueBreakdown();
+      setPendingSyncCount(breakdown.totalPending);
+      if (breakdown.totalPending > 0 || breakdown.ruleBlockedPending > 0) {
+        scheduleAutoOutboxRetry(1500);
+      }
     });
 
     const handleOnlineNow = () => {

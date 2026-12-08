@@ -505,7 +505,7 @@ export async function setDocOnlineWithAutoHeal(
 ): Promise<void> {
   const authed = await ensureFirebaseAuth().catch(() => false);
   if (!authed || !auth.currentUser) {
-    throw new Error('Offline or unauthenticated — queued for cloud sync');
+    throw new Error('Offline or unauthenticated — queued for automatic cloud upload');
   }
   const targetRef = doc(db, collectionName, docId);
   const cleanPayload = deepSanitizeForFirestore(payload);
@@ -514,12 +514,32 @@ export async function setDocOnlineWithAutoHeal(
     clearFirestorePathBlockedByRules(collectionName);
   } catch (err: any) {
     if (isPermissionDeniedError(err)) {
+      await auth.currentUser?.getIdToken(true).catch(() => {});
       const healed = await ensureActiveStaffCloudClaim().catch(() => false);
       if (healed) {
         clearFirestorePathBlockedByRules(collectionName);
-        await setDocWithTimeout(targetRef, cleanPayload, { merge: true }, timeoutMs);
-        clearFirestorePathBlockedByRules(collectionName);
-        return;
+        try {
+          await setDocWithTimeout(targetRef, cleanPayload, { merge: true }, timeoutMs);
+          clearFirestorePathBlockedByRules(collectionName);
+          return;
+        } catch (retryErr: any) {
+          if (isPermissionDeniedError(retryErr)) {
+            markFirestorePathBlockedByRules(collectionName);
+            console.error(
+              'Firestore permission denied after self-heal:',
+              JSON.stringify({
+                path: `${collectionName}/${docId}`,
+                uid: auth.currentUser?.uid,
+                email: auth.currentUser?.email,
+                error: retryErr?.message || String(retryErr),
+              })
+            );
+            throw new Error(
+              `Missing or insufficient permissions on ${collectionName}. Publish updated Firestore Rules in Firebase Console or verify account status.`
+            );
+          }
+          throw retryErr;
+        }
       }
       markFirestorePathBlockedByRules(collectionName);
     }
@@ -1006,6 +1026,8 @@ export async function ensureActiveStaffCloudClaim(): Promise<boolean> {
       const normEmail = (current.email || '').trim().toLowerCase();
       if (!normEmail) return false;
 
+      await current.getIdToken(true).catch(() => {});
+
       if (isPrimaryAdminEmail(normEmail)) {
         await ensurePrimaryAdminPlantUserDoc(
           current.uid,
@@ -1033,6 +1055,23 @@ export async function ensureActiveStaffCloudClaim(): Promise<boolean> {
       }
 
       if (ownAccount && ownAccount.status !== 'suspended' && !ownAccount.revoked) {
+        if (!ownAccount.status || ownAccount.revoked === undefined || !ownAccount.uid) {
+          await setDocWithTimeout(
+            doc(db, 'plant_users', current.uid),
+            deepSanitizeForFirestore({
+              uid: current.uid,
+              email: normEmail,
+              displayName:
+                (ownAccount.displayName || current.displayName || '').trim() ||
+                normEmail.split('@')[0].toUpperCase(),
+              role: ownAccount.role || 'Machine Operator',
+              status: 'active',
+              revoked: false,
+              upd: Date.now(),
+            }),
+            { merge: true }
+          ).catch(() => {});
+        }
         const synced = await tryClaimPlantUserInviteDoc(
           current.uid,
           normEmail,
@@ -1065,6 +1104,7 @@ export async function ensureActiveStaffCloudClaim(): Promise<boolean> {
         signInMethod,
         current.displayName
       );
+      resetFirestorePathAccessCache();
       return true;
     } catch {
       return false;
@@ -1119,6 +1159,7 @@ async function finalizeAuthenticatedPlantSession(
     Boolean(firebaseUser.providerData?.some((p) => p.providerId === 'password'));
   const signInMethod: 'password' | 'google' = isPasswordLogin ? 'password' : 'google';
 
+  let hasOwnServerDoc = false;
   if (isMaster) {
     await ensurePrimaryAdminPlantUserDoc(
       firebaseUser.uid,
@@ -1126,19 +1167,24 @@ async function finalizeAuthenticatedPlantSession(
       Boolean(firebaseUser.emailVerified),
       firebaseUser.displayName
     );
+    hasOwnServerDoc = true;
   } else {
     const ownSnap = await getDocFromServer(doc(db, 'plant_users', firebaseUser.uid)).catch(() => null);
     const existingOwn: PlantUserAccount | null =
       ownSnap && ownSnap.exists()
         ? { ...(ownSnap.data() as PlantUserAccount), uid: firebaseUser.uid }
         : null;
-    await tryClaimPlantUserInviteDoc(
+    hasOwnServerDoc = Boolean(existingOwn);
+    const claimed = await tryClaimPlantUserInviteDoc(
       firebaseUser.uid,
       email,
       Boolean(firebaseUser.emailVerified),
       signInMethod,
       existingOwn
     );
+    if (claimed) {
+      hasOwnServerDoc = true;
+    }
   }
 
   let latestUsers = await fetchPlantUsersDirectory();
@@ -1152,13 +1198,16 @@ async function finalizeAuthenticatedPlantSession(
     );
   }
 
-  if (!isMaster && !matched && email) {
-    matched = await autoProvisionOpenPlantUserProfile(
+  if (!isMaster && !hasOwnServerDoc && email) {
+    const provisioned = await autoProvisionOpenPlantUserProfile(
       firebaseUser.uid,
       email,
       signInMethod,
       firebaseUser.displayName
     );
+    if (!matched) {
+      matched = provisioned;
+    }
     latestUsers = getLocalPlantUsers();
   }
 
@@ -1886,7 +1935,14 @@ export async function fetchPlantUsersDirectory(): Promise<PlantUserAccount[]> {
       if (!ownAccount && currentEmail) {
         const inv = await fetchActiveInviteForEmail(currentUid, currentEmail).catch(() => null);
         if (inv) {
-          ownAccount = { ...inv, uid: currentUid, sy: inv.sy || inv.upd || 1 };
+          const claimedOwn = await tryClaimPlantUserInviteDoc(
+            currentUid,
+            currentEmail,
+            Boolean(auth.currentUser.emailVerified),
+            isPasswordUser ? 'password' : 'google',
+            null
+          );
+          ownAccount = claimedOwn || { ...inv, uid: currentUid, sy: inv.sy || inv.upd || 1 };
         }
       }
       if (!ownAccount && currentEmail && !isPrimaryAdminEmail(currentEmail)) {

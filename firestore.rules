@@ -26,16 +26,21 @@ service cloud.firestore {
     }
 
     function isBoundedPayload() {
-      return incoming().keys().size() >= 1 && incoming().keys().size() <= 100;
+      return incoming().keys().size() >= 1 && incoming().keys().size() <= 150;
     }
 
     function isVerifiedPrimaryAdmin() {
       return isSignedIn()
+        && ('email' in request.auth.token)
         && request.auth.token.email is string
         && request.auth.token.email.lower() in ['h250862h@hit.ac.zw', 'farooq@lg.com']
         && (
-          request.auth.token.email_verified == true
-          || request.auth.token.firebase.sign_in_provider in ['password', 'google.com']
+          request.auth.token.get('email_verified', false) == true
+          || (
+            'firebase' in request.auth.token
+            && request.auth.token.firebase is map
+            && request.auth.token.firebase.get('sign_in_provider', '') in ['password', 'google.com']
+          )
         );
     }
 
@@ -49,19 +54,25 @@ service cloud.firestore {
 
     function isExplicitlySuspended() {
       return hasUserDoc()
-        && (userDoc().status == 'suspended' || userDoc().revoked == true);
+        && (
+          userDoc().get('status', 'active') == 'suspended'
+          || userDoc().get('revoked', false) == true
+        );
     }
 
     function isActiveUserDoc() {
       return hasUserDoc()
-        && userDoc().status != 'suspended'
-        && userDoc().revoked != true;
+        && userDoc().get('status', 'active') != 'suspended'
+        && userDoc().get('revoked', false) != true;
     }
 
     function isAdmin() {
       return isSignedIn() && (
         isVerifiedPrimaryAdmin()
-        || (isActiveUserDoc() && userDoc().role in ['Plant Administrator', 'Production HOD'])
+        || (
+          isActiveUserDoc()
+          && userDoc().get('role', '') in ['Plant Administrator', 'Production HOD']
+        )
       );
     }
 
@@ -70,13 +81,13 @@ service cloud.firestore {
     }
 
     function isValidPlantUser(data) {
-      return data.email is string
+      return ('email' in data) && data.email is string
         && data.email.size() >= 3
         && data.email.size() <= 160
-        && data.role is string
+        && ('role' in data) && data.role is string
         && data.role.size() >= 2
         && data.role.size() <= 80
-        && data.displayName is string
+        && ('displayName' in data) && data.displayName is string
         && data.displayName.size() >= 1
         && data.displayName.size() <= 160
         && (!('uid' in data) || isValidDocId(data.uid))
@@ -97,16 +108,16 @@ service cloud.firestore {
     }
 
     function isNotSoftDeleted(data) {
-      return (!('deleted' in data) || data.deleted != true)
-        && (!('del' in data) || data.del != 1);
+      return data.get('deleted', false) != true
+        && data.get('del', 0) != 1;
     }
 
     function isValidSoftDeleteOrActive(data) {
       return isNotSoftDeleted(data)
         || (
           isAdmin()
-          && ('deleted' in data && data.deleted == true)
-          && (!('del' in data) || data.del != 1)
+          && data.get('deleted', false) == true
+          && data.get('del', 0) != 1
           && (!('deletedBy' in data) || (data.deletedBy is string && data.deletedBy.size() <= 160))
           && (!('deletedAt' in data) || (data.deletedAt is string && data.deletedAt.size() <= 60))
         );
@@ -114,21 +125,24 @@ service cloud.firestore {
 
     function hasEmailClaimAccess() {
       return isSignedIn()
+        && ('email' in request.auth.token)
         && request.auth.token.email is string
         && request.auth.token.email.size() >= 3;
     }
 
     function matchesActiveInviteRecord(inviteData) {
-      return inviteData.email == request.auth.token.email.lower()
-        && inviteData.status == 'active'
-        && inviteData.revoked != true
-        && incoming().uid == request.auth.uid
-        && incoming().email == request.auth.token.email.lower()
-        && incoming().role == inviteData.role
-        && (!('department' in inviteData) || incoming().department == inviteData.department)
-        && (!('permissions' in inviteData) || incoming().permissions == inviteData.permissions)
-        && incoming().status == 'active'
-        && incoming().revoked == false;
+      return inviteData.get('email', '') is string
+        && inviteData.get('email', '').lower() == request.auth.token.email.lower()
+        && inviteData.get('status', 'active') == 'active'
+        && inviteData.get('revoked', false) != true
+        && incoming().get('uid', '') == request.auth.uid
+        && incoming().get('email', '') is string
+        && incoming().get('email', '').lower() == request.auth.token.email.lower()
+        && incoming().get('role', '') == inviteData.get('role', '')
+        && (!('department' in inviteData) || incoming().get('department', '') == inviteData.department)
+        && (!('permissions' in inviteData) || incoming().get('permissions', {}) == inviteData.permissions)
+        && incoming().get('status', 'active') == 'active'
+        && incoming().get('revoked', false) == false;
     }
 
     function isNonPrivilegedIncomingPermissions(data) {
@@ -147,12 +161,27 @@ service cloud.firestore {
       return hasEmailClaimAccess()
         && userId == request.auth.uid
         && !hasUserDoc()
-        && incoming().uid == request.auth.uid
-        && incoming().email == request.auth.token.email.lower()
-        && !(incoming().role in ['Plant Administrator', 'Production HOD'])
-        && (!('status' in incoming()) || incoming().status == 'active')
-        && (!('revoked' in incoming()) || incoming().revoked == false)
+        && incoming().get('uid', '') == request.auth.uid
+        && incoming().get('email', '') is string
+        && incoming().get('email', '').lower() == request.auth.token.email.lower()
+        && !(incoming().get('role', '') in ['Plant Administrator', 'Production HOD'])
+        && incoming().get('status', 'active') == 'active'
+        && incoming().get('revoked', false) == false
         && isNonPrivilegedIncomingPermissions(incoming());
+    }
+
+    function canSelfSyncOwnMetadata(userId) {
+      return hasEmailClaimAccess()
+        && userId == request.auth.uid
+        && hasUserDoc()
+        && !isExplicitlySuspended()
+        && incoming().get('uid', '') == request.auth.uid
+        && incoming().get('email', '') is string
+        && incoming().get('email', '').lower() == request.auth.token.email.lower()
+        && incoming().get('role', '') == existing().get('role', 'Machine Operator')
+        && (!('permissions' in existing()) ? isNonPrivilegedIncomingPermissions(incoming()) : incoming().get('permissions', {}) == existing().permissions)
+        && incoming().get('status', 'active') == existing().get('status', 'active')
+        && incoming().get('revoked', false) == existing().get('revoked', false);
     }
 
     function canClaimAdminInvite(userId) {
@@ -187,7 +216,7 @@ service cloud.firestore {
             )
             && (
               !('upd' in existing())
-              || get(/databases/$(database)/documents/plant_user_invites/$(emailToInviteId(request.auth.token.email))).data.upd > existing().upd
+              || get(/databases/$(database)/documents/plant_user_invites/$(emailToInviteId(request.auth.token.email))).data.get('upd', 0) > existing().upd
             )
           )
           || (
@@ -197,7 +226,7 @@ service cloud.firestore {
             )
             && (
               !('upd' in existing())
-              || get(/databases/$(database)/documents/plant_users/$(('invite_' + emailToInviteId(request.auth.token.email)))).data.upd > existing().upd
+              || get(/databases/$(database)/documents/plant_users/$(('invite_' + emailToInviteId(request.auth.token.email)))).data.get('upd', 0) > existing().upd
             )
           )
         );
@@ -223,8 +252,10 @@ service cloud.firestore {
           arr.size() == 0
           || (
             arr[0] is map
+            && ('name' in arr[0])
             && arr[0].name is string
             && arr[0].name.size() <= 160
+            && ('designation' in arr[0])
             && arr[0].designation is string
             && arr[0].designation.size() <= 120
           )
@@ -247,40 +278,54 @@ service cloud.firestore {
 
     function isValidScrapSalesInvoice(data) {
       return isNotSoftDeleted(data)
+        && ('invoiceNo' in data)
         && data.invoiceNo is string
         && data.invoiceNo.size() >= 3
         && data.invoiceNo.size() <= 60
         && (!('receiptNo' in data) || (data.receiptNo is string && data.receiptNo.size() <= 60))
+        && ('date' in data)
         && data.date is string
         && data.date.size() <= 20
+        && ('buyerName' in data)
         && data.buyerName is string
         && data.buyerName.size() <= 150
+        && ('totalScrapQntyKg' in data)
         && data.totalScrapQntyKg is number
         && data.totalScrapQntyKg >= 0
+        && ('totalNetKg' in data)
         && data.totalNetKg is number
         && data.totalNetKg >= 0
+        && ('totalCost' in data)
         && data.totalCost is number
         && data.totalCost >= 0
         && (!('hodConfirmedByName' in data) || (data.hodConfirmedByName is string && data.hodConfirmedByName.size() <= 120))
+        && ('status' in data)
         && data.status is string
         && data.status in ['ISSUED', 'PAID'];
     }
 
     function isValidTqmCapa(data) {
       return isNotSoftDeleted(data)
+        && ('capaNo' in data)
         && data.capaNo is string
         && data.capaNo.size() >= 3
         && data.capaNo.size() <= 60
+        && ('date' in data)
         && data.date is string
         && data.date.size() <= 20
+        && ('title' in data)
         && data.title is string
         && data.title.size() <= 250
+        && ('machine' in data)
         && data.machine is string
         && data.machine.size() <= 100
+        && ('ishikawaCategory' in data)
         && data.ishikawaCategory is string
         && data.ishikawaCategory.size() <= 40
+        && ('severity' in data)
         && data.severity is string
         && data.severity.size() <= 30
+        && ('status' in data)
         && data.status is string
         && data.status.size() <= 30;
     }
@@ -302,19 +347,23 @@ service cloud.firestore {
             hasEmailClaimAccess()
             && userId == ('invite_' + emailToInviteId(request.auth.token.email))
             && resource != null
-            && existing().email == request.auth.token.email.lower()
+            && ('email' in existing())
+            && existing().email is string
+            && existing().email.lower() == request.auth.token.email.lower()
           )
         );
       allow list: if isAdmin()
         || (
           hasEmailClaimAccess()
-          && existing().email == request.auth.token.email.lower()
+          && ('email' in existing())
+          && existing().email is string
+          && existing().email.lower() == request.auth.token.email.lower()
         );
       allow create: if isValidDocId(userId)
         && isBoundedPayload()
         && isValidPlantUser(incoming())
         && (isAdmin() || canClaimAdminInvite(userId) || canSelfRegisterStandardUser(userId));
-      allow update: if (isAdmin() || canSyncNewerAdminInvite(userId))
+      allow update: if (isAdmin() || canSyncNewerAdminInvite(userId) || canSelfSyncOwnMetadata(userId))
         && isValidDocId(userId)
         && isBoundedPayload()
         && isValidPlantUser(incoming());
