@@ -44,38 +44,224 @@ const GRN_KEY = 'lgplast_diesel_grns_v1';
 const GRN_PENDING_KEY = 'lgplast_diesel_grns_pending_v1';
 const GRN_COLLECTION = 'diesel_grn_records';
 
+function normalizeDieselString(val: unknown, fallback: string = ''): string {
+  if (typeof val === 'string') return val;
+  if (typeof val === 'number') return Number.isFinite(val) ? String(val) : fallback;
+  if (typeof val === 'boolean') return val ? 'true' : 'false';
+  if (val && typeof val === 'object') {
+    const obj = val as Record<string, any>;
+    if (typeof obj.toDate === 'function') {
+      try {
+        const d = obj.toDate();
+        if (d instanceof Date && !Number.isNaN(d.getTime())) return d.toISOString();
+      } catch {}
+    }
+    if (typeof obj.seconds === 'number' && Number.isFinite(obj.seconds)) {
+      const d = new Date(obj.seconds * 1000);
+      if (!Number.isNaN(d.getTime())) return d.toISOString();
+    }
+  }
+  return fallback;
+}
+
+function normalizeDieselDateYmd(val: unknown, fallback: string = ''): string {
+  const s = normalizeDieselString(val, fallback).trim();
+  if (!s) return fallback;
+  const isoMatch = s.match(/^(\d{4}-\d{2}-\d{2})(?:T|$)/);
+  return isoMatch ? isoMatch[1] : s;
+}
+
+function normalizeDieselNumber(val: unknown, fallback: number): number {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : fallback;
+  if (typeof val === 'string' && val.trim() !== '') {
+    const parsed = Number(val);
+    return Number.isFinite(parsed) ? parsed : fallback;
+  }
+  return fallback;
+}
+
+function normalizeDieselOptionalNumber(val: unknown): number | undefined {
+  if (val === null || val === undefined || val === '') return undefined;
+  if (typeof val === 'number') return Number.isFinite(val) ? val : undefined;
+  if (typeof val === 'string' && val.trim() !== '') {
+    const parsed = Number(val);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  return undefined;
+}
+
+function normalizeDieselShift(val: unknown): 'Day' | 'Night' {
+  return normalizeDieselString(val, 'Day').trim().toLowerCase() === 'night' ? 'Night' : 'Day';
+}
+
+function normalizeDieselStatus(val: unknown): DieselFuelRequest['status'] {
+  const s = normalizeDieselString(val, 'PENDING_HOD').trim().toUpperCase();
+  if (s === 'APPROVED_FOR_DISPENSE' || s === 'DISPENSED' || s === 'REJECTED' || s === 'PENDING_HOD') {
+    return s;
+  }
+  return 'PENDING_HOD';
+}
+
+export function normalizeDieselTank(raw: unknown): DieselTankConfig {
+  if (!raw || typeof raw !== 'object') return DEFAULT_TANK_CONFIG;
+  const src = raw as Record<string, any>;
+  return {
+    id: 'main_bowser',
+    tankName: normalizeDieselString(src.tankName, DEFAULT_TANK_CONFIG.tankName) || DEFAULT_TANK_CONFIG.tankName,
+    capacityLitres: Math.max(1, normalizeDieselNumber(src.capacityLitres, DEFAULT_TANK_CONFIG.capacityLitres)),
+    currentLevelLitres: normalizeDieselNumber(src.currentLevelLitres, DEFAULT_TANK_CONFIG.currentLevelLitres),
+    currentMeterReading: Math.max(0, normalizeDieselNumber(src.currentMeterReading, DEFAULT_TANK_CONFIG.currentMeterReading)),
+    totalReceivedLitres: normalizeDieselNumber(src.totalReceivedLitres, DEFAULT_TANK_CONFIG.totalReceivedLitres),
+    totalIssuedLitres: normalizeDieselNumber(src.totalIssuedLitres, DEFAULT_TANK_CONFIG.totalIssuedLitres),
+    lastUpdatedAt: normalizeDieselString(src.lastUpdatedAt, DEFAULT_TANK_CONFIG.lastUpdatedAt),
+    lastUpdatedBy: normalizeDieselString(src.lastUpdatedBy, DEFAULT_TANK_CONFIG.lastUpdatedBy),
+    upd: normalizeDieselNumber(src.upd, 1),
+    sy: normalizeDieselOptionalNumber(src.sy),
+  };
+}
+
+export function normalizeDieselRequest(raw: unknown, fallbackId?: string): DieselFuelRequest | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const src = raw as Record<string, any>;
+  const id = normalizeDieselString(src.id || fallbackId, '').trim();
+  if (!id) return null;
+  const status = normalizeDieselStatus(src.status);
+  const upd = normalizeDieselOptionalNumber(src.upd);
+  const sy = normalizeDieselOptionalNumber(src.sy);
+  const reqDate = normalizeDieselDateYmd(src.date, '');
+  const purposeStr = normalizeDieselString(src.purpose, '').trim();
+  const hodApprovedByStr = normalizeDieselString(src.hodApprovedBy, '').trim();
+  const hodNotesStr = normalizeDieselString(src.hodNotes, '').trim();
+  const hodSigStr = normalizeDieselString(src.hodSignature, '');
+  const driverReqSigStr = normalizeDieselString(src.driverRequestSignature, '');
+  const driverDispSigStr = normalizeDieselString(src.driverDispenseSignature, '');
+  const pdfGeneratedAtStr = normalizeDieselString(src.pdfGeneratedAt, '').trim();
+  const hodApprovedAtStr = normalizeDieselString(src.hodApprovedAt, '').trim();
+  const dispensedAtStr = normalizeDieselString(src.dispensedAt, '').trim();
+  const dateReceivedStr = normalizeDieselDateYmd(src.dateReceived, '');
+  const tankEffectStr = normalizeDieselString(src.tankEffect, '');
+
+  return {
+    id,
+    requestNo: normalizeDieselString(src.requestNo, id) || id,
+    date: reqDate,
+    dateReceived: dateReceivedStr || undefined,
+    shift: normalizeDieselShift(src.shift),
+    vehicleOrForklift: normalizeDieselString(src.vehicleOrForklift, 'Forklift'),
+    driverName: normalizeDieselString(src.driverName, 'Driver'),
+    driverEmail: normalizeDieselString(src.driverEmail, ''),
+    requestedLitres: normalizeDieselNumber(src.requestedLitres, 0),
+    purpose: purposeStr || undefined,
+    tankEffect: tankEffectStr === 'ADDING' || tankEffectStr === 'REMOVING' ? tankEffectStr : undefined,
+    driverRequestSignature: driverReqSigStr,
+    requestedAt: normalizeDieselString(src.requestedAt, reqDate || new Date().toISOString()),
+    status,
+    hodApprovedBy: hodApprovedByStr || undefined,
+    hodApprovedLitres: normalizeDieselOptionalNumber(src.hodApprovedLitres),
+    hodNotes: hodNotesStr || undefined,
+    hodSignature: hodSigStr || undefined,
+    hodApprovedAt: hodApprovedAtStr || undefined,
+    pdfGeneratedOnce: Boolean(src.pdfGeneratedOnce),
+    pdfGeneratedAt: pdfGeneratedAtStr || undefined,
+    pdfUnlockedDispense: Boolean(src.pdfUnlockedDispense),
+    firstMeterReading: normalizeDieselOptionalNumber(src.firstMeterReading),
+    secondMeterReading: normalizeDieselOptionalNumber(src.secondMeterReading),
+    actualLitresTaken: normalizeDieselOptionalNumber(src.actualLitresTaken),
+    qntySigned: normalizeDieselOptionalNumber(src.qntySigned),
+    driverDispenseSignature: driverDispSigStr || undefined,
+    dispensedAt: dispensedAtStr || undefined,
+    tankLevelBefore: normalizeDieselOptionalNumber(src.tankLevelBefore),
+    tankLevelAfter: normalizeDieselOptionalNumber(src.tankLevelAfter),
+    isHistoricalCsv: Boolean(src.isHistoricalCsv),
+    upd,
+    ...(sy !== undefined ? { sy } : {}),
+  } as DieselFuelRequest;
+}
+
+export function normalizeDieselGrn(raw: unknown, fallbackId?: string): DieselGrnRecord | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const src = raw as Record<string, any>;
+  const id = normalizeDieselString(src.id || fallbackId, '').trim();
+  if (!id) return null;
+  const grnDate = normalizeDieselDateYmd(src.date, '');
+  const dateReqStr = normalizeDieselDateYmd(src.dateRequested, '');
+  const deliveryNoteStr = normalizeDieselString(src.deliveryNoteNo, '').trim();
+  const purposeStr = normalizeDieselString(src.purpose, '').trim();
+  const notesStr = normalizeDieselString(src.notes, '').trim();
+  const hodVerifiedStr = normalizeDieselString(src.hodVerifiedBy, '').trim();
+  const upd = normalizeDieselOptionalNumber(src.upd);
+  const sy = normalizeDieselOptionalNumber(src.sy);
+
+  return {
+    id,
+    grnNo: normalizeDieselString(src.grnNo, id) || id,
+    date: grnDate,
+    dateRequested: dateReqStr || undefined,
+    shift: normalizeDieselShift(src.shift),
+    supplierName: normalizeDieselString(src.supplierName, 'Supplier'),
+    deliveryNoteNo: deliveryNoteStr || undefined,
+    purpose: purposeStr || undefined,
+    tankEffect: 'ADDING',
+    requestedLitres: normalizeDieselOptionalNumber(src.requestedLitres),
+    receiverName: normalizeDieselString(src.receiverName, 'Receiver'),
+    receiverEmail: normalizeDieselString(src.receiverEmail, ''),
+    firstMeterReading: normalizeDieselNumber(src.firstMeterReading, 0),
+    secondMeterReading: normalizeDieselNumber(src.secondMeterReading, 0),
+    litresAdded: normalizeDieselNumber(src.litresAdded, 0),
+    unitPrice: normalizeDieselOptionalNumber(src.unitPrice),
+    totalCost: normalizeDieselOptionalNumber(src.totalCost),
+    notes: notesStr || undefined,
+    supplierSignature: normalizeDieselString(src.supplierSignature, ''),
+    receiverSignature: normalizeDieselString(src.receiverSignature, ''),
+    hodVerifiedBy: hodVerifiedStr || undefined,
+    tankLevelBefore: normalizeDieselNumber(src.tankLevelBefore, 0),
+    tankLevelAfter: normalizeDieselNumber(src.tankLevelAfter, 0),
+    createdAt: normalizeDieselString(src.createdAt, grnDate || new Date().toISOString()),
+    isHistoricalCsv: Boolean(src.isHistoricalCsv),
+    upd,
+    ...(sy !== undefined ? { sy } : {}),
+  } as DieselGrnRecord;
+}
+
 export function recomputeDieselTankFromLedger(
   baseTank: DieselTankConfig,
   requests: DieselFuelRequest[],
   grns: DieselGrnRecord[],
   updatedByLabel?: string
 ): DieselTankConfig {
+  const safeBase = normalizeDieselTank(baseTank);
+  const safeReqs = Array.isArray(requests) ? requests.filter(Boolean) : [];
+  const safeGrns = Array.isArray(grns) ? grns.filter(Boolean) : [];
+
   const totalReceivedLitres = r2(
-    grns.reduce((s, g) => s + (Number(g.litresAdded) || 0), 0)
+    safeGrns.reduce((s, g) => s + (Number(g.litresAdded) || 0), 0)
   );
   const totalIssuedLitres = r2(
-    requests
+    safeReqs
       .filter((r) => r.status === 'DISPENSED')
       .reduce((s, r) => s + (Number(r.actualLitresTaken) || 0), 0)
   );
   const currentLevelLitres = r2(totalReceivedLitres - totalIssuedLitres);
 
-  let highestMeter = Number(baseTank.currentMeterReading) || 0;
+  let highestMeter = Number(safeBase.currentMeterReading) || 0;
   // Bowser meter reading ONLY advances when dispensing/taking fuel FROM the tank, never when adding bulk fuel into the tank.
-  requests.forEach((r) => {
-    if (typeof r.secondMeterReading === 'number' && r.secondMeterReading > highestMeter) {
-      highestMeter = r.secondMeterReading;
+  safeReqs.forEach((r) => {
+    const second = Number(r.secondMeterReading);
+    if (Number.isFinite(second) && second > highestMeter) {
+      highestMeter = second;
     }
   });
 
   return {
-    ...baseTank,
+    ...safeBase,
     id: 'main_bowser',
+    tankName: safeBase.tankName || DEFAULT_TANK_CONFIG.tankName,
+    capacityLitres: Number(safeBase.capacityLitres) || DEFAULT_TANK_CONFIG.capacityLitres,
     totalReceivedLitres,
     totalIssuedLitres,
     currentLevelLitres,
     currentMeterReading: highestMeter,
-    lastUpdatedBy: updatedByLabel || baseTank.lastUpdatedBy || 'Ledger Sync',
+    lastUpdatedBy: updatedByLabel || safeBase.lastUpdatedBy || 'Ledger Sync',
   };
 }
 
@@ -88,7 +274,7 @@ export const DEFAULT_TANK_CONFIG: DieselTankConfig = {
   totalReceivedLitres: 5013,
   totalIssuedLitres: 5485,
   lastUpdatedAt: new Date().toISOString(),
-  lastUpdatedBy: 'DESEAL REPORTS CSV (+5,013 L - 5,485 L = -472 L)',
+  lastUpdatedBy: 'DIESEL REPORTS CSV (+5,013 L - 5,485 L = -472 L)',
   upd: 1,
 };
 
@@ -98,8 +284,12 @@ function ensureDieselCsvSeeded() {
   dieselCsvSeedChecked = true;
   try {
     const alreadySeeded = localStorage.getItem(DIESEL_CSV_SEED_VERSION) === '1';
-    const existingReqs = readLocalList<DieselFuelRequest>(REQ_KEY);
-    const existingGrns = readLocalList<DieselGrnRecord>(GRN_KEY);
+    const existingReqs = readLocalList<DieselFuelRequest>(REQ_KEY)
+      .map((x) => normalizeDieselRequest(x))
+      .filter((x): x is DieselFuelRequest => Boolean(x));
+    const existingGrns = readLocalList<DieselGrnRecord>(GRN_KEY)
+      .map((x) => normalizeDieselGrn(x))
+      .filter((x): x is DieselGrnRecord => Boolean(x));
 
     if (!alreadySeeded || existingReqs.length === 0 || existingGrns.length === 0) {
       const mergedReqs = mergeById(SEEDED_DIESEL_REQUESTS, existingReqs);
@@ -111,7 +301,7 @@ function ensureDieselCsvSeeded() {
       try {
         const rawTank = localStorage.getItem(TANK_KEY);
         if (rawTank) {
-          const parsed = JSON.parse(rawTank) as DieselTankConfig;
+          const parsed = normalizeDieselTank(JSON.parse(rawTank));
           if (parsed && parsed.id === 'main_bowser') {
             baseTank = parsed;
           }
@@ -127,7 +317,7 @@ function ensureDieselCsvSeeded() {
         },
         mergedReqs,
         mergedGrns,
-        'DESEAL REPORTS CSV Sync (Positives - Negatives)'
+        'DIESEL REPORTS CSV Sync (Positives - Negatives)'
       );
       localStorage.setItem(TANK_KEY, JSON.stringify(recomputed));
       localStorage.removeItem('lgplast_diesel_csv_seed_v1');
@@ -141,7 +331,9 @@ function readLocalList<T>(key: string): T[] {
     const raw = localStorage.getItem(key);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is T => Boolean(x && typeof x === 'object'))
+      : [];
   } catch {
     return [];
   }
@@ -250,10 +442,6 @@ function queueMissingDieselRecords<
   return mutated ? next : merged;
 }
 
-function sanitizeObj<T extends Record<string, any>>(obj: T): T {
-  return deepSanitizeForFirestore(obj);
-}
-
 function getSafeMonotonicUpd(existingUpd?: number, list?: Array<{ upd?: number }>): number {
   let maxUpd = existingUpd || 0;
   if (list && list.length > 0) {
@@ -291,15 +479,16 @@ async function writeDieselDocOnlineWithAutoHeal(
   docId: string,
   payload: Record<string, any>
 ): Promise<void> {
+  const safePayload = deepSanitizeForFirestore(payload);
   try {
-    await setDocOnlineWithAutoHeal(colName, docId, payload, 15000);
+    await setDocOnlineWithAutoHeal(colName, docId, safePayload, 15000);
     lastDieselSyncError = null;
   } catch (err: any) {
     if (!isPermissionDeniedError(err) && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
       await new Promise((resolve) => setTimeout(resolve, 400));
       try {
         await ensureFirebaseAuth().catch(() => false);
-        await setDocOnlineWithAutoHeal(colName, docId, payload, 15000);
+        await setDocOnlineWithAutoHeal(colName, docId, safePayload, 15000);
         lastDieselSyncError = null;
         return;
       } catch (retryErr: any) {
@@ -336,10 +525,13 @@ export function getLocalDieselTank(): DieselTankConfig {
   try {
     const raw = localStorage.getItem(TANK_KEY);
     if (!raw) return DEFAULT_TANK_CONFIG;
-    const parsed = JSON.parse(raw) as DieselTankConfig;
-    if (!parsed || parsed.id !== 'main_bowser') return DEFAULT_TANK_CONFIG;
-    const reqs = readLocalList<DieselFuelRequest>(REQ_KEY);
-    const grns = readLocalList<DieselGrnRecord>(GRN_KEY);
+    const parsed = normalizeDieselTank(JSON.parse(raw));
+    const reqs = readLocalList<DieselFuelRequest>(REQ_KEY)
+      .map((x) => normalizeDieselRequest(x))
+      .filter((x): x is DieselFuelRequest => Boolean(x));
+    const grns = readLocalList<DieselGrnRecord>(GRN_KEY)
+      .map((x) => normalizeDieselGrn(x))
+      .filter((x): x is DieselGrnRecord => Boolean(x));
     if (reqs.length > 0 || grns.length > 0) {
       return recomputeDieselTankFromLedger(parsed, reqs, grns);
     }
@@ -351,7 +543,7 @@ export function getLocalDieselTank(): DieselTankConfig {
 
 export function saveLocalDieselTank(tank: DieselTankConfig) {
   try {
-    localStorage.setItem(TANK_KEY, JSON.stringify(tank));
+    localStorage.setItem(TANK_KEY, JSON.stringify(normalizeDieselTank(tank)));
   } catch {}
 }
 
@@ -359,9 +551,10 @@ export async function saveDieselTankConfig(
   tank: DieselTankConfig
 ): Promise<{ ok: boolean; error?: string }> {
   const existing = getLocalDieselTank();
-  const nextUpd = getSafeMonotonicUpd(Math.max(tank.upd || 0, existing.upd || 0));
+  const normTank = normalizeDieselTank(tank);
+  const nextUpd = getSafeMonotonicUpd(Math.max(normTank.upd || 0, existing.upd || 0));
   const next: DieselTankConfig = {
-    ...tank,
+    ...normTank,
     id: 'main_bowser',
     upd: nextUpd,
     lastUpdatedAt: new Date().toISOString(),
@@ -404,15 +597,21 @@ export async function pollDieselTank(): Promise<DieselTankConfig> {
     await ensureFirebaseAuth();
     const snap = await getDocServerFirst(doc(db, TANK_COLLECTION, 'main_bowser'));
     if (snap.exists()) {
-      const remote = snap.data() as DieselTankConfig;
+      const remote = normalizeDieselTank(snap.data());
       clearFirestorePathBlockedByRules(TANK_COLLECTION);
       lastDieselSyncError = null;
       if ((remote.upd || 0) >= (local.upd || 0)) {
-        saveLocalDieselTank(remote);
+        const reqs = getLocalDieselRequests();
+        const grns = getLocalDieselGrns();
+        const resolved =
+          reqs.length > 0 || grns.length > 0
+            ? recomputeDieselTankFromLedger(remote, reqs, grns)
+            : remote;
+        saveLocalDieselTank(resolved);
         try {
           localStorage.removeItem(TANK_PENDING_KEY);
         } catch {}
-        return remote;
+        return resolved;
       }
     }
   } catch (err: any) {
@@ -460,13 +659,19 @@ export function subscribeDieselTank(onUpdate: (tank: DieselTankConfig) => void) 
         (snap) => {
           const local = getLocalDieselTank();
           if (snap.exists()) {
-            const remote = snap.data() as DieselTankConfig;
+            const remote = normalizeDieselTank(snap.data());
             if ((remote.upd || 0) >= (local.upd || 0)) {
-              saveLocalDieselTank(remote);
+              const reqs = getLocalDieselRequests();
+              const grns = getLocalDieselGrns();
+              const resolved =
+                reqs.length > 0 || grns.length > 0
+                  ? recomputeDieselTankFromLedger(remote, reqs, grns)
+                  : remote;
+              saveLocalDieselTank(resolved);
               try {
                 localStorage.removeItem(TANK_PENDING_KEY);
               } catch {}
-              onUpdate(remote);
+              onUpdate(resolved);
             } else {
               onUpdate(local);
             }
@@ -527,7 +732,9 @@ export function subscribeDieselTank(onUpdate: (tank: DieselTankConfig) => void) 
 // ======================================================
 export function getLocalDieselRequests(): DieselFuelRequest[] {
   ensureDieselCsvSeeded();
-  return readLocalList<DieselFuelRequest>(REQ_KEY);
+  return readLocalList<DieselFuelRequest>(REQ_KEY)
+    .map((x) => normalizeDieselRequest(x))
+    .filter((x): x is DieselFuelRequest => Boolean(x));
 }
 
 export async function saveDieselRequest(
@@ -535,13 +742,14 @@ export async function saveDieselRequest(
   options?: { preserveUpd?: boolean }
 ): Promise<{ ok: boolean; error?: string }> {
   const existingReqs = getLocalDieselRequests();
-  const prevItem = existingReqs.find((x) => x.id === req.id);
+  const normReq = normalizeDieselRequest(req) || req;
+  const prevItem = existingReqs.find((x) => x.id === normReq.id);
   const nextUpd =
-    options?.preserveUpd && req.upd
-      ? req.upd
+    options?.preserveUpd && normReq.upd
+      ? normReq.upd
       : getSafeMonotonicUpd(prevItem?.upd, existingReqs);
   const updated: DieselFuelRequest = {
-    ...req,
+    ...normReq,
     upd: nextUpd,
     sy: 0,
   };
@@ -581,8 +789,11 @@ export async function pollDieselRequests(): Promise<DieselFuelRequest[]> {
     const snap = await getCollectionDocsServerFirst(collection(db, REQ_COLLECTION));
     const remote: DieselFuelRequest[] = [];
     snap.forEach((d) => {
-      const raw = d.data() as DieselFuelRequest & { sy?: number };
-      remote.push({ ...raw, id: d.id, sy: raw.sy || raw.upd || 1 } as DieselFuelRequest);
+      if (!d.exists()) return;
+      const raw = d.data() as (DieselFuelRequest & { sy?: number }) | undefined;
+      const normalized = normalizeDieselRequest(raw, d.id);
+      if (!normalized) return;
+      remote.push({ ...normalized, sy: normalized.sy || normalized.upd || 1 });
     });
     const local = getLocalDieselRequests();
     const merged = queueMissingDieselRecords(REQ_PENDING_KEY, mergeById(local, remote), remote);
@@ -636,8 +847,11 @@ export function subscribeDieselRequests(onUpdate: (reqs: DieselFuelRequest[]) =>
         (snap) => {
           const remote: DieselFuelRequest[] = [];
           snap.forEach((d) => {
-            const raw = d.data() as DieselFuelRequest & { sy?: number };
-            remote.push({ ...raw, id: d.id, sy: raw.sy || raw.upd || 1 } as DieselFuelRequest);
+            if (!d.exists()) return;
+            const raw = d.data() as (DieselFuelRequest & { sy?: number }) | undefined;
+            const normalized = normalizeDieselRequest(raw, d.id);
+            if (!normalized) return;
+            remote.push({ ...normalized, sy: normalized.sy || normalized.upd || 1 });
           });
           const local = getLocalDieselRequests();
           const mergedRaw = mergeById(local, remote);
@@ -703,7 +917,9 @@ export function subscribeDieselRequests(onUpdate: (reqs: DieselFuelRequest[]) =>
 // ======================================================
 export function getLocalDieselGrns(): DieselGrnRecord[] {
   ensureDieselCsvSeeded();
-  return readLocalList<DieselGrnRecord>(GRN_KEY);
+  return readLocalList<DieselGrnRecord>(GRN_KEY)
+    .map((x) => normalizeDieselGrn(x))
+    .filter((x): x is DieselGrnRecord => Boolean(x));
 }
 
 export async function saveDieselGrn(
@@ -711,13 +927,14 @@ export async function saveDieselGrn(
   options?: { preserveUpd?: boolean }
 ): Promise<{ ok: boolean; error?: string }> {
   const existingGrns = getLocalDieselGrns();
-  const prevItem = existingGrns.find((x) => x.id === grn.id);
+  const normGrn = normalizeDieselGrn(grn) || grn;
+  const prevItem = existingGrns.find((x) => x.id === normGrn.id);
   const nextUpd =
-    options?.preserveUpd && grn.upd
-      ? grn.upd
+    options?.preserveUpd && normGrn.upd
+      ? normGrn.upd
       : getSafeMonotonicUpd(prevItem?.upd, existingGrns);
   const updated: DieselGrnRecord = {
-    ...grn,
+    ...normGrn,
     upd: nextUpd,
     sy: 0,
   };
@@ -757,8 +974,11 @@ export async function pollDieselGrns(): Promise<DieselGrnRecord[]> {
     const snap = await getCollectionDocsServerFirst(collection(db, GRN_COLLECTION));
     const remote: DieselGrnRecord[] = [];
     snap.forEach((d) => {
-      const raw = d.data() as DieselGrnRecord & { sy?: number };
-      remote.push({ ...raw, id: d.id, sy: raw.sy || raw.upd || 1 } as DieselGrnRecord);
+      if (!d.exists()) return;
+      const raw = d.data() as (DieselGrnRecord & { sy?: number }) | undefined;
+      const normalized = normalizeDieselGrn(raw, d.id);
+      if (!normalized) return;
+      remote.push({ ...normalized, sy: normalized.sy || normalized.upd || 1 });
     });
     const local = getLocalDieselGrns();
     const merged = queueMissingDieselRecords(GRN_PENDING_KEY, mergeById(local, remote), remote);
@@ -812,8 +1032,11 @@ export function subscribeDieselGrns(onUpdate: (grns: DieselGrnRecord[]) => void)
         (snap) => {
           const remote: DieselGrnRecord[] = [];
           snap.forEach((d) => {
-            const raw = d.data() as DieselGrnRecord & { sy?: number };
-            remote.push({ ...raw, id: d.id, sy: raw.sy || raw.upd || 1 } as DieselGrnRecord);
+            if (!d.exists()) return;
+            const raw = d.data() as (DieselGrnRecord & { sy?: number }) | undefined;
+            const normalized = normalizeDieselGrn(raw, d.id);
+            if (!normalized) return;
+            remote.push({ ...normalized, sy: normalized.sy || normalized.upd || 1 });
           });
           const local = getLocalDieselGrns();
           const mergedRaw = mergeById(local, remote);
@@ -1128,7 +1351,7 @@ export async function approveFuelRequestAndUnlockPdf(params: {
   approvedLitres: number;
   hodNotes: string;
   hodSignature: string;
-}): Promise<{ ok: boolean; updated?: DieselFuelRequest; error?: string }> {
+}): Promise<{ ok: boolean; updated?: DieselFuelRequest; error?: string; pdfError?: string }> {
   const { request, tank, hodName, approvedLitres, hodNotes, hodSignature } = params;
 
   if (request.pdfGeneratedOnce || request.status !== 'PENDING_HOD') {
@@ -1154,9 +1377,14 @@ export async function approveFuelRequestAndUnlockPdf(params: {
   };
 
   const res = await saveDieselRequest(updated);
-  await generateFuelRequestApprovalPdf(updated, tank);
+  let pdfError: string | undefined;
+  try {
+    await generateFuelRequestApprovalPdf(updated, tank);
+  } catch (err: any) {
+    pdfError = err?.message || 'PDF download was blocked by the browser.';
+  }
 
-  return { ok: res.ok, updated, error: res.error };
+  return { ok: res.ok, updated, error: res.error, pdfError };
 }
 
 export async function rejectFuelRequest(params: {
@@ -1297,6 +1525,7 @@ export async function recordFuelGrnAndTopUpTank(params: {
   grn?: DieselGrnRecord;
   updatedTank?: DieselTankConfig;
   error?: string;
+  pdfError?: string;
 }> {
   if (!params.supplierName.trim()) {
     return { ok: false, error: 'Fuel Supplier name is required.' };
@@ -1397,13 +1626,19 @@ export async function recordFuelGrnAndTopUpTank(params: {
 
   const grnSave = await saveDieselGrn(grn);
   const tankSave = await saveDieselTankConfig(updatedTank);
-  await generateFuelGrnPdf(grn);
+  let pdfError: string | undefined;
+  try {
+    await generateFuelGrnPdf(grn);
+  } catch (err: any) {
+    pdfError = err?.message || 'GRN PDF download was blocked by the browser.';
+  }
 
   return {
     ok: grnSave.ok && tankSave.ok,
     grn,
     updatedTank,
     error: grnSave.error || tankSave.error,
+    pdfError,
   };
 }
 

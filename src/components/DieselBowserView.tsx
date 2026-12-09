@@ -23,11 +23,15 @@ import {
 } from 'lucide-react';
 import {
   approveFuelRequestAndUnlockPdf,
+  DEFAULT_TANK_CONFIG,
   dispenseFuelWithMeterReadings,
   exportDieselExcelWorkbook,
   getPendingDieselGrnIds,
   getPendingDieselRequestIds,
   hasPendingDieselTankSync,
+  normalizeDieselGrn,
+  normalizeDieselRequest,
+  normalizeDieselTank,
   recomputeDieselTankFromLedger,
   recordFuelGrnAndTopUpTank,
   rejectFuelRequest,
@@ -69,8 +73,8 @@ const DieselSignaturePad: React.FC<DieselSignaturePadProps> = ({
     canvas: HTMLCanvasElement
   ) => {
     const rect = canvas.getBoundingClientRect();
-    const scaleX = canvas.width / rect.width;
-    const scaleY = canvas.height / rect.height;
+    const scaleX = rect.width > 0 ? canvas.width / rect.width : 1;
+    const scaleY = rect.height > 0 ? canvas.height / rect.height : 1;
     let clientX = 0;
     let clientY = 0;
     if ('touches' in e && e.touches.length > 0) {
@@ -224,10 +228,29 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
   const canGrn = isAdmin || Boolean(permissions.dieselGRN);
   const canExportExcel = Boolean(isAdmin);
 
+  const safeTank = useMemo(
+    () => (tank && typeof tank === 'object' ? normalizeDieselTank(tank) : DEFAULT_TANK_CONFIG),
+    [tank]
+  );
+  const safeRequests = useMemo(
+    () =>
+      Array.isArray(requests)
+        ? requests.map((r) => normalizeDieselRequest(r)).filter((r): r is DieselFuelRequest => Boolean(r))
+        : [],
+    [requests]
+  );
+  const safeGrns = useMemo(
+    () =>
+      Array.isArray(grns)
+        ? grns.map((g) => normalizeDieselGrn(g)).filter((g): g is DieselGrnRecord => Boolean(g))
+        : [],
+    [grns]
+  );
+
   // Live tank level is strictly (Total Positives ADDING) - (Total Negatives REMOVING)
   const liveTank = useMemo(
-    () => recomputeDieselTankFromLedger(tank, requests, grns),
-    [tank, requests, grns]
+    () => recomputeDieselTankFromLedger(safeTank, safeRequests, safeGrns),
+    [safeTank, safeRequests, safeGrns]
   );
 
   const allowedSubTabs = useMemo<DieselSubTab[]>(() => {
@@ -241,15 +264,17 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
   }, [canRequestFuel, canHodApprove, canGrn]);
 
   const [subTab, setSubTab] = useState<DieselSubTab>(() => allowedSubTabs[0] || 'request');
+  const onSubTabHandledRef = useRef(onSubTabHandled);
+  onSubTabHandledRef.current = onSubTabHandled;
 
   useEffect(() => {
     if (requestedSubTab && allowedSubTabs.includes(requestedSubTab)) {
       setSubTab(requestedSubTab);
-      onSubTabHandled?.();
+      onSubTabHandledRef.current?.();
     } else if (!allowedSubTabs.includes(subTab) && allowedSubTabs.length > 0) {
       setSubTab(allowedSubTabs[0]);
     }
-  }, [requestedSubTab, allowedSubTabs, subTab, onSubTabHandled]);
+  }, [requestedSubTab, allowedSubTabs, subTab]);
 
   const shiftInfo = getCurrentShift();
   const todayStr = ymd(new Date());
@@ -259,25 +284,28 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
 
   const pendingGrnIds = useMemo(() => {
     const queueSet = new Set(getPendingDieselGrnIds());
-    grns.forEach((g) => {
-      if (!g.isHistoricalCsv && (!g.sy || (g.upd && g.upd > g.sy))) {
+    safeGrns.forEach((g) => {
+      if (g?.id && !g.isHistoricalCsv && (!g.sy || (g.upd && g.upd > g.sy))) {
         queueSet.add(g.id);
       }
     });
     return Array.from(queueSet);
-  }, [grns]);
+  }, [safeGrns]);
 
   const pendingReqIds = useMemo(() => {
     const queueSet = new Set(getPendingDieselRequestIds());
-    requests.forEach((r) => {
-      if (!r.isHistoricalCsv && (!r.sy || (r.upd && r.upd > r.sy))) {
+    safeRequests.forEach((r) => {
+      if (r?.id && !r.isHistoricalCsv && (!r.sy || (r.upd && r.upd > r.sy))) {
         queueSet.add(r.id);
       }
     });
     return Array.from(queueSet);
-  }, [requests]);
+  }, [safeRequests]);
 
-  const pendingTankUpload = useMemo(() => hasPendingDieselTankSync(), [tank, grns, requests]);
+  const pendingTankUpload = useMemo(
+    () => hasPendingDieselTankSync(),
+    [safeTank, safeGrns, safeRequests]
+  );
   const totalDieselPending = pendingGrnIds.length + pendingReqIds.length + (pendingTankUpload ? 1 : 0);
 
   const runDieselCloudSync = async (showConfirmation = false) => {
@@ -351,8 +379,8 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
 
   // Stage 2: HOD Approval + 1-Time PDF State
   const pendingHodList = useMemo(
-    () => requests.filter((r) => r.status === 'PENDING_HOD'),
-    [requests]
+    () => safeRequests.filter((r) => r.status === 'PENDING_HOD'),
+    [safeRequests]
   );
   const [selectedHodId, setSelectedHodId] = useState<string | null>(null);
   const activeHodReq = useMemo(
@@ -365,6 +393,9 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
   const [hodSignature, setHodSignature] = useState('');
   const [hodBanner, setHodBanner] = useState<{ text: string; isError?: boolean } | null>(null);
   const [savingHod, setSavingHod] = useState(false);
+
+  // Stage 4 Receiver state declared before sync effect
+  const [grnReceiver, setGrnReceiver] = useState(currentUserName || 'Receiving Officer');
 
   useEffect(() => {
     if (currentUserName && currentUserName !== 'OPERATOR') {
@@ -382,7 +413,7 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
 
   useEffect(() => {
     if (activeHodReq) {
-      setHodApprovedLitresInput(String(activeHodReq.requestedLitres));
+      setHodApprovedLitresInput(String(activeHodReq.requestedLitres ?? ''));
       setHodNotesInput('');
       setHodSignature('');
     }
@@ -391,13 +422,13 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
   // Stage 3: Driver Bowser Meter Dispense State (Unlocked only after Stage 2 PDF)
   const unlockedDispenseList = useMemo(
     () =>
-      requests.filter(
+      safeRequests.filter(
         (r) =>
           r.status === 'APPROVED_FOR_DISPENSE' &&
           r.pdfGeneratedOnce === true &&
           r.pdfUnlockedDispense === true
       ),
-    [requests]
+    [safeRequests]
   );
   const [selectedDispenseId, setSelectedDispenseId] = useState<string | null>(null);
   const activeDispenseReq = useMemo(
@@ -419,7 +450,11 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
     setFirstMeterInput(String(liveTank.currentMeterReading));
     setSecondMeterInput('');
     setDispenseSignature('');
-  }, [activeDispenseReq?.id, liveTank.currentMeterReading]);
+  }, [activeDispenseReq?.id]);
+
+  useEffect(() => {
+    setFirstMeterInput(String(liveTank.currentMeterReading));
+  }, [liveTank.currentMeterReading]);
 
   const liveDispenseTaken = useMemo(() => {
     const f = Number(firstMeterInput);
@@ -433,7 +468,6 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
   const [grnShift, setGrnShift] = useState<'Day' | 'Night'>(shiftInfo.shift);
   const [grnSupplier, setGrnSupplier] = useState('');
   const [grnDeliveryNote, setGrnDeliveryNote] = useState('');
-  const [grnReceiver, setGrnReceiver] = useState(currentUserName || 'Receiving Officer');
   const [grnFirstMeter, setGrnFirstMeter] = useState(String(liveTank.currentMeterReading));
   const [grnLitresAdded, setGrnLitresAdded] = useState('');
   const [grnUnitPrice, setGrnUnitPrice] = useState('');
@@ -473,43 +507,45 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
   const [ledgerBanner, setLedgerBanner] = useState<string | null>(null);
 
   const filteredRequests = useMemo(() => {
-    return requests.filter((r) => {
-      if (ledgerFrom && r.date < ledgerFrom) return false;
-      if (ledgerTo && r.date > ledgerTo) return false;
+    return safeRequests.filter((r) => {
+      const rDate = r.date || '';
+      if (ledgerFrom && rDate < ledgerFrom) return false;
+      if (ledgerTo && rDate > ledgerTo) return false;
       if (ledgerSearch.trim()) {
         const q = ledgerSearch.toLowerCase();
         const hit =
-          r.requestNo.toLowerCase().includes(q) ||
-          r.vehicleOrForklift.toLowerCase().includes(q) ||
-          r.driverName.toLowerCase().includes(q) ||
+          (r.requestNo || '').toLowerCase().includes(q) ||
+          (r.vehicleOrForklift || '').toLowerCase().includes(q) ||
+          (r.driverName || '').toLowerCase().includes(q) ||
           (r.hodApprovedBy || '').toLowerCase().includes(q);
         if (!hit) return false;
       }
       return true;
     });
-  }, [requests, ledgerFrom, ledgerTo, ledgerSearch]);
+  }, [safeRequests, ledgerFrom, ledgerTo, ledgerSearch]);
 
   const liveStageRequests = useMemo(() => {
-    return requests
+    return safeRequests
       .filter((r) => !r.isHistoricalCsv)
       .slice(0, 12);
-  }, [requests]);
+  }, [safeRequests]);
 
   const filteredGrns = useMemo(() => {
-    return grns.filter((g) => {
-      if (ledgerFrom && g.date < ledgerFrom) return false;
-      if (ledgerTo && g.date > ledgerTo) return false;
+    return safeGrns.filter((g) => {
+      const gDate = g.date || '';
+      if (ledgerFrom && gDate < ledgerFrom) return false;
+      if (ledgerTo && gDate > ledgerTo) return false;
       if (ledgerSearch.trim()) {
         const q = ledgerSearch.toLowerCase();
         const hit =
-          g.grnNo.toLowerCase().includes(q) ||
-          g.supplierName.toLowerCase().includes(q) ||
-          g.receiverName.toLowerCase().includes(q);
+          (g.grnNo || '').toLowerCase().includes(q) ||
+          (g.supplierName || '').toLowerCase().includes(q) ||
+          (g.receiverName || '').toLowerCase().includes(q);
         if (!hit) return false;
       }
       return true;
     });
-  }, [grns, ledgerFrom, ledgerTo, ledgerSearch]);
+  }, [safeGrns, ledgerFrom, ledgerTo, ledgerSearch]);
 
   const tankPct =
     liveTank.capacityLitres > 0
@@ -537,6 +573,11 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
           ? 'Tank calibration saved online across all devices.'
           : formatDieselUploadWarning('Calibration', res.error),
         isError: !res.ok,
+      });
+    } catch (err: any) {
+      setCloudBanner({
+        text: err?.message || 'Could not save tank calibration.',
+        isError: true,
       });
     } finally {
       setSavingCal(false);
@@ -593,6 +634,11 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
           : formatDieselUploadWarning(`Request ${res.request.requestNo}`, res.error),
         isError: !res.ok,
       });
+    } catch (err: any) {
+      setReqBanner({
+        text: err?.message || 'Failed submitting fuel request. Please try again.',
+        isError: true,
+      });
     } finally {
       setSavingReq(false);
     }
@@ -636,9 +682,16 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
       setHodNotesInput('');
       setHodBanner({
         text: res.ok
-          ? `Approved ${res.updated.requestNo} ONLINE & Generated Portrait PDF Voucher (1-Time Issue)! Bowser Meter Dispense section is now UNLOCKED for ${res.updated.driverName}.`
+          ? res.pdfError
+            ? `Approved ${res.updated.requestNo} ONLINE & unlocked Bowser Meter Entry for ${res.updated.driverName} (PDF popup blocked: ${res.pdfError}).`
+            : `Approved ${res.updated.requestNo} ONLINE & Generated Portrait PDF Voucher (1-Time Issue)! Bowser Meter Dispense section is now UNLOCKED for ${res.updated.driverName}.`
           : formatDieselUploadWarning(`Approval ${res.updated.requestNo}`, res.error),
         isError: !res.ok,
+      });
+    } catch (err: any) {
+      setHodBanner({
+        text: err?.message || 'Failed approving request. Please try again.',
+        isError: true,
       });
     } finally {
       setSavingHod(false);
@@ -661,6 +714,11 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
           ? `Declined fuel request ${activeHodReq.requestNo} online.`
           : `Declined ${activeHodReq.requestNo} locally only — cloud retry queued (${res.error || 'offline'}).`,
         isError: !res.ok,
+      });
+    } catch (err: any) {
+      setHodBanner({
+        text: err?.message || 'Failed declining request. Please try again.',
+        isError: true,
       });
     } finally {
       setSavingHod(false);
@@ -713,9 +771,14 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
       setDispenseSignature('');
       setDispenseBanner({
         text: res.ok
-          ? `Recorded ${res.updatedRequest.actualLitresTaken} L dispensed ONLINE (${firstNum} -> ${secondNum})! Bowser tank level reduced to ${res.updatedTank?.currentLevelLitres.toLocaleString()} L across all devices.`
+          ? `Recorded ${res.updatedRequest.actualLitresTaken} L dispensed ONLINE (${firstNum} -> ${secondNum})! Bowser tank level reduced to ${Number(res.updatedTank?.currentLevelLitres ?? liveTank.currentLevelLitres ?? 0).toLocaleString()} L across all devices.`
           : formatDieselUploadWarning(`Dispense (${res.updatedRequest.actualLitresTaken} L)`, res.error),
         isError: !res.ok,
+      });
+    } catch (err: any) {
+      setDispenseBanner({
+        text: err?.message || 'Failed recording dispense meter readings.',
+        isError: true,
       });
     } finally {
       setSavingDispense(false);
@@ -783,7 +846,9 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
       setGrnReceiverSig('');
       if (res.ok) {
         setGrnBanner({
-          text: `GRN ${res.grn.grnNo} SAVED ONLINE (+${res.grn.litresAdded} L from ${res.grn.supplierName}) & Portrait PDF Generated! Bowser meter stays unchanged at ${res.grn.firstMeterReading.toLocaleString()} and live tank balance (${res.updatedTank?.currentLevelLitres.toLocaleString()} L) is visible on all devices.`,
+          text: res.pdfError
+            ? `GRN ${res.grn.grnNo} SAVED ONLINE (+${res.grn.litresAdded} L from ${res.grn.supplierName}). Portrait PDF can be downloaded from Fuel Ledger (${res.pdfError}).`
+            : `GRN ${res.grn.grnNo} SAVED ONLINE (+${res.grn.litresAdded} L from ${res.grn.supplierName}) & Portrait PDF Generated! Bowser meter stays unchanged at ${Number(res.grn.firstMeterReading || 0).toLocaleString()} and live tank balance (${Number(res.updatedTank?.currentLevelLitres ?? liveTank.currentLevelLitres ?? 0).toLocaleString()} L) is visible on all devices.`,
           isError: false,
         });
       } else {
@@ -792,6 +857,11 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
           isError: true,
         });
       }
+    } catch (err: any) {
+      setGrnBanner({
+        text: err?.message || 'Failed saving Fuel GRN. Please try again.',
+        isError: true,
+      });
     } finally {
       setSavingGrn(false);
     }
@@ -845,6 +915,11 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
           ? `GRN ${res.grn.grnNo} updated ONLINE (+${res.grn.litresAdded} L) & synced across all devices.`
           : formatDieselUploadWarning(`GRN ${res.grn.grnNo} update`, res.error)
       );
+    } catch (err: any) {
+      setCloudBanner({
+        text: err?.message || 'Failed updating Fuel GRN.',
+        isError: true,
+      });
     } finally {
       setSavingEditGrn(false);
     }
@@ -856,16 +931,36 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
       return;
     }
     setLedgerBanner('Generating Diesel Bowser Excel (.xlsx) in background...');
-    await exportDieselExcelWorkbook(requests, grns, liveTank, ledgerFrom, ledgerTo, canExportExcel);
-    setLedgerBanner(
-      `Downloaded LGPLAST Diesel Bowser Usage & GRN Excel (.xlsx) covering ${filteredRequests.length} fuel issues & ${filteredGrns.length} GRNs (Net Balance: ${liveTank.currentLevelLitres.toLocaleString()} L).`
-    );
+    try {
+      await exportDieselExcelWorkbook(safeRequests, safeGrns, liveTank, ledgerFrom, ledgerTo, canExportExcel);
+      setLedgerBanner(
+        `Downloaded LGPLAST Diesel Bowser Usage & GRN Excel (.xlsx) covering ${filteredRequests.length} fuel issues & ${filteredGrns.length} GRNs (Net Balance: ${Number(liveTank.currentLevelLitres || 0).toLocaleString()} L).`
+      );
+    } catch (err: any) {
+      setLedgerBanner(err?.message || 'Failed exporting Diesel Excel workbook.');
+    }
+  };
+
+  const handleDownloadAuditPdf = async (r: DieselFuelRequest) => {
+    try {
+      await generateFuelRequestApprovalPdf(r, liveTank);
+    } catch (err: any) {
+      setLedgerBanner(err?.message || `Could not download Voucher PDF for ${r.requestNo}.`);
+    }
+  };
+
+  const handleDownloadGrnPdf = async (g: DieselGrnRecord) => {
+    try {
+      await generateFuelGrnPdf(g);
+    } catch (err: any) {
+      setLedgerBanner(err?.message || `Could not download GRN PDF for ${g.grnNo}.`);
+    }
   };
 
   return (
     <div className="space-y-5">
       <datalist id="diesel-plant-staff-list">
-        {catalog.staffRoster.map((s) => (
+        {(catalog?.staffRoster || []).map((s) => (
           <option key={`${s.id}-${s.name}`} value={s.name}>
             {s.designation}
           </option>
@@ -972,7 +1067,7 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
             <div className="flex items-center justify-between text-xs">
               <span className="font-bold text-slate-300 flex items-center gap-1.5">
                 <Fuel className="h-4 w-4 text-amber-400" />
-                {tank.tankName}
+                {liveTank.tankName || 'Main Factory Diesel Bowser Tank'}
               </span>
               <span
                 className={`font-black tabular-nums ${
@@ -2220,7 +2315,7 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
                                 : 'bg-amber-500/20 text-amber-300'
                             }`}
                           >
-                            {r.status.replace(/_/g, ' ')}
+                            {String(r.status || 'PENDING_HOD').replace(/_/g, ' ')}
                           </span>
                         </td>
                         <td className="px-2.5 py-2 text-center">
@@ -2244,7 +2339,7 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
                           {r.status === 'DISPENSED' && isAdmin ? (
                             <button
                               type="button"
-                              onClick={() => generateFuelRequestApprovalPdf(r, liveTank)}
+                              onClick={() => void handleDownloadAuditPdf(r)}
                               className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[10px] font-bold text-slate-200 hover:bg-slate-700"
                             >
                               <FileText className="h-3 w-3" />
@@ -2462,7 +2557,9 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
                             +{g.litresAdded} L
                           </td>
                           <td className="px-2.5 py-2 text-right font-bold text-white">
-                            {g.tankLevelAfter.toLocaleString()} L
+                            {typeof g.tankLevelAfter === 'number' && Number.isFinite(g.tankLevelAfter)
+                              ? `${g.tankLevelAfter.toLocaleString()} L`
+                              : '—'}
                           </td>
                           <td className="px-2.5 py-2 text-center">
                             {isPendingGrn ? (
@@ -2496,7 +2593,7 @@ export const DieselBowserView: React.FC<DieselBowserViewProps> = ({
                               )}
                               <button
                                 type="button"
-                                onClick={() => generateFuelGrnPdf(g)}
+                                onClick={() => void handleDownloadGrnPdf(g)}
                                 className="inline-flex items-center gap-1 rounded border border-sky-500/40 bg-sky-500/15 px-2 py-1 text-[10px] font-bold text-sky-300 hover:bg-sky-500/25"
                               >
                                 <FileText className="h-3 w-3" />

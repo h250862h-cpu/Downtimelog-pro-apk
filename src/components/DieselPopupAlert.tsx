@@ -10,6 +10,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { normalizeDieselGrn, normalizeDieselRequest } from '../services/dieselStore';
 import { ymd } from '../services/downtimeCalc';
 import { DieselFuelRequest, DieselGrnRecord, UserPermissions } from '../types';
 
@@ -47,9 +48,16 @@ export const DieselPopupAlert: React.FC<DieselPopupAlertProps> = ({
     Boolean(permissions.dieselGRN) ||
     Boolean(permissions.dieselFuelRequest);
 
+  const safeRequests = Array.isArray(requests)
+    ? requests.map((r) => normalizeDieselRequest(r)).filter((r): r is DieselFuelRequest => Boolean(r))
+    : [];
+  const safeGrns = Array.isArray(grns)
+    ? grns.map((g) => normalizeDieselGrn(g)).filter((g): g is DieselGrnRecord => Boolean(g))
+    : [];
+
   // Alert 1: Production HOD receives live cross-device pop-up when any Fuel Request is submitted
   const pendingHodRequests = canApproveHod
-    ? requests.filter(
+    ? safeRequests.filter(
         (r) =>
           r.status === 'PENDING_HOD' &&
           !dismissedKeys.includes(`DIESEL_${r.id}_PENDING_HOD`)
@@ -58,7 +66,7 @@ export const DieselPopupAlert: React.FC<DieselPopupAlertProps> = ({
 
   // Alert 2: Diesel / Forklift / Bowser staff receive live pop-up once HOD approves & unlocks Stage 3
   const unlockedForDriver = canRequestOrDispense
-    ? requests.filter(
+    ? safeRequests.filter(
         (r) =>
           r.status === 'APPROVED_FOR_DISPENSE' &&
           r.pdfUnlockedDispense &&
@@ -68,7 +76,7 @@ export const DieselPopupAlert: React.FC<DieselPopupAlertProps> = ({
 
   // Alert 2B: Rejected Fuel Requests communicated back to Drivers / Requesters cross-device
   const recentRejected = canRequestOrDispense
-    ? requests.filter((r) => {
+    ? safeRequests.filter((r) => {
         if (r.isHistoricalCsv || r.status !== 'REJECTED') return false;
         const isFresh =
           r.date === todayStr || (typeof r.upd === 'number' && nowMs - r.upd <= 24 * 3600 * 1000);
@@ -79,7 +87,7 @@ export const DieselPopupAlert: React.FC<DieselPopupAlertProps> = ({
 
   // Alert 3: Newly added OR updated non-historical Fuel GRNs (within 48h or today)
   const recentGrns = canSeeGrnNotice
-    ? grns.filter((g) => {
+    ? safeGrns.filter((g) => {
         if (g.isHistoricalCsv) return false;
         const isFresh =
           g.date === todayStr || (typeof g.upd === 'number' && nowMs - g.upd <= 48 * 3600 * 1000);
@@ -90,7 +98,7 @@ export const DieselPopupAlert: React.FC<DieselPopupAlertProps> = ({
 
   // Alert 4: Recently Dispensed vouchers (cross-device confirmation for HOD / Admin)
   const recentDispensed = canApproveHod
-    ? requests.filter((r) => {
+    ? safeRequests.filter((r) => {
         if (r.isHistoricalCsv || r.status !== 'DISPENSED') return false;
         const isFresh =
           r.date === todayStr || (typeof r.upd === 'number' && nowMs - r.upd <= 24 * 3600 * 1000);
@@ -374,10 +382,11 @@ export const DieselPopupAlert: React.FC<DieselPopupAlertProps> = ({
       {recentGrns.length > 0 && (() => {
         const latest = recentGrns[0];
         const key = `ACK_DIESEL_GRN_${latest.id}`;
+        const createdMs = latest.createdAt ? Date.parse(latest.createdAt) : Number.NaN;
         const isUpdated = Boolean(
           latest.upd &&
-            latest.createdAt &&
-            latest.upd - Date.parse(latest.createdAt) > 15000
+            Number.isFinite(createdMs) &&
+            latest.upd - createdMs > 15000
         );
         return (
           <div className="pointer-events-auto w-full rounded-xl border border-slate-300 bg-white text-slate-900 shadow-2xl ring-1 ring-slate-900/15 overflow-hidden">

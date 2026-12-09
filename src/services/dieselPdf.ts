@@ -21,14 +21,20 @@ export async function generateFuelRequestApprovalPdf(
 
   const pageWidth = doc.internal.pageSize.getWidth();
 
+  const reqNo = String(req?.requestNo || req?.id || 'VOUCHER');
+  const reqDate = String(req?.date || '');
+  const reqShift = String(req?.shift || 'Day');
+  const reqStatus = String(req?.status || 'PENDING_HOD').replace(/_/g, ' ');
+  const tankName = String(tank?.tankName || 'Main Factory Diesel Bowser Tank');
+
   drawLgplastPdfHeader(
     doc,
     'DIESEL BOWSER FUEL ISSUE VOUCHER',
     'AUTHORIZED FORKLIFT & FLEET FUEL RELEASE FORM',
     [
-      `Voucher: ${req.requestNo}`,
-      `Date: ${req.date} (${req.shift})`,
-      `Status: ${req.status.replace(/_/g, ' ')}`,
+      `Voucher: ${reqNo}`,
+      `Date: ${reqDate} (${reqShift})`,
+      `Status: ${reqStatus}`,
     ]
   );
 
@@ -40,9 +46,9 @@ export async function generateFuelRequestApprovalPdf(
   doc.setTextColor(30, 41, 59);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7.5);
-  doc.text(`Tank: ${tank.tankName}`, 13, 38.7);
+  doc.text(`Tank: ${tankName}`, 13, 38.7);
   doc.text(
-    `Opening Tank Level: ${Number(tank.currentLevelLitres || 0).toLocaleString()} L  |  Current Bowser Meter: ${Number(tank.currentMeterReading || 0).toLocaleString()}`,
+    `Opening Tank Level: ${Number(tank?.currentLevelLitres || 0).toLocaleString()} L  |  Current Bowser Meter: ${Number(tank?.currentMeterReading || 0).toLocaleString()}`,
     pageWidth - 13,
     38.7,
     { align: 'right' }
@@ -54,18 +60,18 @@ export async function generateFuelRequestApprovalPdf(
     margin: { left: 10, right: 10 },
     head: [['Authorization Field', 'Recorded Particulars']],
     body: [
-      ['Voucher / Request No.', req.requestNo],
-      ['Date & Shift', `${req.date}  •  ${req.shift} Shift`],
-      ['Vehicle / Forklift / Equipment', req.vehicleOrForklift],
-      ['Driver / Requester Name', req.driverName],
-      ['Fuel Requested (Litres)', `${Number(req.requestedLitres || 0).toFixed(2)} Litres`],
+      ['Voucher / Request No.', reqNo],
+      ['Date & Shift', `${reqDate}  •  ${reqShift} Shift`],
+      ['Vehicle / Forklift / Equipment', String(req?.vehicleOrForklift || 'Forklift')],
+      ['Driver / Requester Name', String(req?.driverName || 'Driver')],
+      ['Fuel Requested (Litres)', `${Number(req?.requestedLitres || 0).toFixed(2)} Litres`],
       [
         'Approved Allowance (HOD)',
-        `${Number(req.hodApprovedLitres ?? req.requestedLitres ?? 0).toFixed(2)} Litres`,
+        `${Number(req?.hodApprovedLitres ?? req?.requestedLitres ?? 0).toFixed(2)} Litres`,
       ],
-      ['Purpose / Operational Area', req.purpose || 'Factory Forklift & Material Handling'],
-      ['Production HOD Decision', req.hodApprovedBy ? `APPROVED BY ${req.hodApprovedBy}` : 'PENDING'],
-      ['HOD Approval Remarks', req.hodNotes || 'Standard authorized issue from Bowser Tank'],
+      ['Purpose / Operational Area', String(req?.purpose || 'Factory Forklift & Material Handling')],
+      ['Production HOD Decision', req?.hodApprovedBy ? `APPROVED BY ${String(req.hodApprovedBy)}` : 'PENDING'],
+      ['HOD Approval Remarks', String(req?.hodNotes || 'Standard authorized issue from Bowser Tank')],
     ],
     styles: { fontSize: 8.5, cellPadding: 2.8, textColor: [15, 23, 42] },
     headStyles: { fillColor: [15, 47, 102], textColor: [255, 255, 255], fontStyle: 'bold' },
@@ -204,14 +210,20 @@ export async function generateFuelGrnPdf(grn: DieselGrnRecord) {
 
   const pageWidth = doc.internal.pageSize.getWidth();
 
+  const grnNo = String(grn?.grnNo || grn?.id || 'GRN');
+  const grnDate = String(grn?.date || '');
+  const grnShift = String(grn?.shift || 'Day');
+  const supplierName = String(grn?.supplierName || 'Supplier');
+  const receiverName = String(grn?.receiverName || 'Receiver');
+
   drawLgplastPdfHeader(
     doc,
     'DIESEL BOWSER TANK GRN',
     'GOODS RECEIVED NOTE  •  BULK FUEL OFFLOAD & METER VERIFICATION',
       [
-        `GRN No: ${grn.grnNo}`,
-        `Date: ${grn.date} (${grn.shift})`,
-        `Litres: +${Number(grn.litresAdded || 0).toFixed(2)} L`,
+        `GRN No: ${grnNo}`,
+        `Date: ${grnDate} (${grnShift})`,
+        `Litres: +${Number(grn?.litresAdded || 0).toFixed(2)} L`,
       ]
   );
 
@@ -220,33 +232,33 @@ export async function generateFuelGrnPdf(grn: DieselGrnRecord) {
     margin: { left: 10, right: 10 },
     head: [['Fuel Delivery & Tank Receipt Field', 'Verified Record']],
     body: [
-      ['GRN Reference Number', grn.grnNo],
-      ['Date & Shift', `${grn.date}  •  ${grn.shift} Shift`],
-      ['Fuel Supplier Name', grn.supplierName],
-      ['Supplier Delivery Note / Invoice No.', grn.deliveryNoteNo || 'N/A'],
-      ['Receiving Officer (LG PLAST)', grn.receiverName],
-      ['HOD / Admin Verifier', grn.hodVerifiedBy || grn.receiverName],
-      ...(Number(grn.firstMeterReading || 0) === Number(grn.secondMeterReading || 0)
+      ['GRN Reference Number', grnNo],
+      ['Date & Shift', `${grnDate}  •  ${grnShift} Shift`],
+      ['Fuel Supplier Name', supplierName],
+      ['Supplier Delivery Note / Invoice No.', String(grn?.deliveryNoteNo || 'N/A')],
+      ['Receiving Officer (LG PLAST)', receiverName],
+      ['HOD / Admin Verifier', String(grn?.hodVerifiedBy || receiverName)],
+      ...(Number(grn?.firstMeterReading || 0) === Number(grn?.secondMeterReading || 0)
         ? [
             [
               'Bowser Meter Reading (Unchanged)',
-              `${Number(grn.firstMeterReading || 0).toFixed(2)} (Same before & after offload)`,
+              `${Number(grn?.firstMeterReading || 0).toFixed(2)} (Same before & after offload)`,
             ],
           ]
         : [
-            ['First Meter Reading (Before Offload)', Number(grn.firstMeterReading || 0).toFixed(2)],
-            ['Second Meter Reading (After Offload)', Number(grn.secondMeterReading || 0).toFixed(2)],
+            ['First Meter Reading (Before Offload)', Number(grn?.firstMeterReading || 0).toFixed(2)],
+            ['Second Meter Reading (After Offload)', Number(grn?.secondMeterReading || 0).toFixed(2)],
           ]),
-      ['Net Litres Added into Bowser Tank', `+${Number(grn.litresAdded || 0).toFixed(2)} Litres`],
-      ['Tank Level Before Offload', `${Number(grn.tankLevelBefore || 0).toFixed(2)} Litres`],
-      ['Tank Level After Offload (Updated)', `${Number(grn.tankLevelAfter || 0).toFixed(2)} Litres`],
+      ['Net Litres Added into Bowser Tank', `+${Number(grn?.litresAdded || 0).toFixed(2)} Litres`],
+      ['Tank Level Before Offload', `${Number(grn?.tankLevelBefore || 0).toFixed(2)} Litres`],
+      ['Tank Level After Offload (Updated)', `${Number(grn?.tankLevelAfter || 0).toFixed(2)} Litres`],
       [
         'Unit Price / Total Value',
-        typeof grn.unitPrice === 'number' && grn.unitPrice > 0
-          ? `$${grn.unitPrice.toFixed(2)} / L   (Total: $${(grn.totalCost || grn.unitPrice * grn.litresAdded).toFixed(2)})`
+        typeof grn?.unitPrice === 'number' && Number.isFinite(grn.unitPrice) && grn.unitPrice > 0
+          ? `$${grn.unitPrice.toFixed(2)} / L   (Total: $${Number(grn.totalCost || grn.unitPrice * Number(grn.litresAdded || 0)).toFixed(2)})`
           : 'Not specified',
       ],
-      ['Delivery Remarks / Seals Check', grn.notes || 'Sealed & verified clean offload'],
+      ['Delivery Remarks / Seals Check', String(grn?.notes || 'Sealed & verified clean offload')],
     ],
     styles: { fontSize: 8.5, cellPadding: 2.8, textColor: [15, 23, 42] },
     headStyles: { fillColor: [15, 47, 102], textColor: [255, 255, 255], fontStyle: 'bold' },

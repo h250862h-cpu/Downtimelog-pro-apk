@@ -25,6 +25,16 @@ export function ensureLgplastLogoLoaded(): Promise<string | null> {
   if (logoLoadPromise) return logoLoadPromise;
 
   logoLoadPromise = new Promise((resolve) => {
+    let settled = false;
+    const finish = (result: string | null, resetPromise = false) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (resetPromise) logoLoadPromise = null;
+      resolve(result);
+    };
+    const timer = setTimeout(() => finish(null, true), 2500);
+
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
@@ -41,16 +51,14 @@ export function ensureLgplastLogoLoaded(): Promise<string | null> {
           ctx.fillRect(0, 0, w, h);
           ctx.drawImage(img, 0, 0, w, h);
           cachedLogoDataUrl = canvas.toDataURL('image/png');
-          resolve(cachedLogoDataUrl);
+          finish(cachedLogoDataUrl, false);
           return;
         }
       } catch {}
-      logoLoadPromise = null;
-      resolve(null);
+      finish(null, true);
     };
     img.onerror = () => {
-      logoLoadPromise = null;
-      resolve(null);
+      finish(null, true);
     };
     img.src = LGPLAST_LOGO_PATH;
   });

@@ -1,4 +1,5 @@
-import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazyWithRetry } from './utils/lazyWithRetry';
 import { onAuthStateChanged } from 'firebase/auth';
 import {
   Activity,
@@ -51,55 +52,53 @@ import { SopPopupAlert, SopSubTab } from './components/SopPopupAlert';
 import { SpecialOrderPopupAlert } from './components/SpecialOrderPopupAlert';
 import type { SpecialOrderSubTab } from './components/SpecialOrdersView';
 import type { TqmSubTab } from './components/TqmSystemView';
+import { DieselBowserView } from './components/DieselBowserView';
 import polymerWatermarkImg from './assets/images/polymer_3d_watermark_1795109115357.jpg';
 
-const AttendanceLoggerApp = lazy(() =>
+const AttendanceLoggerApp = lazyWithRetry(() =>
   import('./components/AttendanceLoggerApp').then((m) => ({ default: m.AttendanceLoggerApp }))
 );
-const DailyHoursView = lazy(() =>
+const DailyHoursView = lazyWithRetry(() =>
   import('./components/DailyHoursView').then((m) => ({ default: m.DailyHoursView }))
 );
-const DieselBowserView = lazy(() =>
-  import('./components/DieselBowserView').then((m) => ({ default: m.DieselBowserView }))
-);
-const DispatchSystemView = lazy(() =>
+const DispatchSystemView = lazyWithRetry(() =>
   import('./components/DispatchSystemView').then((m) => ({ default: m.DispatchSystemView }))
 );
-const LogDowntimeView = lazy(() =>
+const LogDowntimeView = lazyWithRetry(() =>
   import('./components/LogDowntimeView').then((m) => ({ default: m.LogDowntimeView }))
 );
-const PeriodProductionReportView = lazy(() =>
+const PeriodProductionReportView = lazyWithRetry(() =>
   import('./components/PeriodProductionReportView').then((m) => ({
     default: m.PeriodProductionReportView,
   }))
 );
-const PeriodReportView = lazy(() =>
+const PeriodReportView = lazyWithRetry(() =>
   import('./components/PeriodReportView').then((m) => ({ default: m.PeriodReportView }))
 );
-const PowerCutAndGeneratorView = lazy(() =>
+const PowerCutAndGeneratorView = lazyWithRetry(() =>
   import('./components/PowerCutAndGeneratorView').then((m) => ({
     default: m.PowerCutAndGeneratorView,
   }))
 );
-const ProductionPlanningView = lazy(() =>
+const ProductionPlanningView = lazyWithRetry(() =>
   import('./components/ProductionPlanningView').then((m) => ({ default: m.ProductionPlanningView }))
 );
-const QualityTrialView = lazy(() =>
+const QualityTrialView = lazyWithRetry(() =>
   import('./components/QualityTrialView').then((m) => ({ default: m.QualityTrialView }))
 );
-const ScrapSalesView = lazy(() =>
+const ScrapSalesView = lazyWithRetry(() =>
   import('./components/ScrapSalesView').then((m) => ({ default: m.ScrapSalesView }))
 );
-const SopFloorApkView = lazy(() =>
+const SopFloorApkView = lazyWithRetry(() =>
   import('./components/SopFloorApkView').then((m) => ({ default: m.SopFloorApkView }))
 );
-const SpecialOrdersView = lazy(() =>
+const SpecialOrdersView = lazyWithRetry(() =>
   import('./components/SpecialOrdersView').then((m) => ({ default: m.SpecialOrdersView }))
 );
-const SyncAndMachinesView = lazy(() =>
+const SyncAndMachinesView = lazyWithRetry(() =>
   import('./components/SyncAndMachinesView').then((m) => ({ default: m.SyncAndMachinesView }))
 );
-const TqmSystemView = lazy(() =>
+const TqmSystemView = lazyWithRetry(() =>
   import('./components/TqmSystemView').then((m) => ({ default: m.TqmSystemView }))
 );
 import {
@@ -1021,16 +1020,18 @@ export default function App() {
       setListIfChanged(setSopHandovers, data.sopHandovers);
       setListIfChanged(setUploadedBackgroundDispatches, data.histDispatches);
       setListIfChanged(setMonthlyPlans, data.plans);
-      setDieselTank((prev) =>
-        prev.currentLevelLitres === data.dieselTank.currentLevelLitres &&
-        prev.currentMeterReading === data.dieselTank.currentMeterReading &&
-        prev.totalReceivedLitres === data.dieselTank.totalReceivedLitres &&
-        prev.totalIssuedLitres === data.dieselTank.totalIssuedLitres &&
-        prev.lastUpdatedAt === data.dieselTank.lastUpdatedAt &&
-        prev.upd === data.dieselTank.upd
-          ? prev
-          : data.dieselTank
-      );
+      if (data.dieselTank && typeof data.dieselTank === 'object') {
+        setDieselTank((prev) =>
+          prev.currentLevelLitres === data.dieselTank.currentLevelLitres &&
+          prev.currentMeterReading === data.dieselTank.currentMeterReading &&
+          prev.totalReceivedLitres === data.dieselTank.totalReceivedLitres &&
+          prev.totalIssuedLitres === data.dieselTank.totalIssuedLitres &&
+          prev.lastUpdatedAt === data.dieselTank.lastUpdatedAt &&
+          prev.upd === data.dieselTank.upd
+            ? prev
+            : data.dieselTank
+        );
+      }
       setListIfChanged(setDieselRequests, data.dieselRequests);
       setListIfChanged(setDieselGrns, data.dieselGrns);
       setListIfChanged(setPowerCutLogs, data.powerCutLogs);
@@ -1881,6 +1882,10 @@ export default function App() {
     setActiveDowntimeTab(tab);
     setMobileMenuOpen(false);
   };
+
+  const handleDieselSubTabHandled = useCallback(() => {
+    setRequestedDieselSubTab(null);
+  }, []);
 
   // 1. Initial Auth Loading Screen
   if (authLoading) {
@@ -2790,7 +2795,7 @@ export default function App() {
                     currentUserName={user.displayName || currentReporter}
                     currentUserEmail={user.email || ''}
                     requestedSubTab={requestedDieselSubTab}
-                    onSubTabHandled={() => setRequestedDieselSubTab(null)}
+                    onSubTabHandled={handleDieselSubTabHandled}
                   />
                 )}
 
