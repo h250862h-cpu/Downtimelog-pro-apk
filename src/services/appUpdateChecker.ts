@@ -15,7 +15,7 @@ export function getCanonicalSharedAppUrl(): string {
   if (typeof window === 'undefined' || !window.location?.origin) {
     return OFFICIAL_APK_URL;
   }
-  const host = window.location.hostname.toLowerCase();
+  const host = (window.location.hostname || '').toLowerCase();
   if (host.endsWith('.run.app')) {
     if (host.startsWith('ais-dev-')) {
       return window.location.origin.replace('//ais-dev-', '//ais-pre-');

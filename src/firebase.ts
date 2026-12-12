@@ -241,15 +241,12 @@ let pendingAuthPromise: Promise<boolean> | null = null;
  * and verifies an active authenticated Firebase user before issuing Firestore requests.
  */
 export async function ensureFirebaseAuth(): Promise<boolean> {
-  try {
-    await auth.authStateReady();
-  } catch {}
   if (auth.currentUser) return true;
   if (pendingAuthPromise) return pendingAuthPromise;
 
   pendingAuthPromise = (async () => {
     try {
-      await auth.authStateReady().catch(() => {});
+      await withTimeout(auth.authStateReady(), 2500, 'Auth hydration timed out').catch(() => {});
       return Boolean(auth.currentUser);
     } finally {
       pendingAuthPromise = null;
@@ -767,7 +764,7 @@ export function isCreatedPlantAccountEmail(
   if (isPrimaryAdminEmail(normEmail)) return true;
 
   const users = plantUsersList || getLocalPlantUsers();
-  const matched = users.find((u) => u.email.trim().toLowerCase() === normEmail);
+  const matched = users.find((u) => (u?.email || '').trim().toLowerCase() === normEmail);
   if (matched && (matched.status === 'suspended' || matched.revoked)) {
     return false;
   }
@@ -777,26 +774,27 @@ export function isCreatedPlantAccountEmail(
 export const PLANT_USER_INVITES_COLLECTION = 'plant_user_invites';
 
 export function emailToInviteId(email: string): string {
-  return email
+  return String(email || '')
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9._-]/g, '_');
 }
 
 export function normalizePlantLoginIdentifier(identifier: string): string {
-  const norm = identifier.trim().toLowerCase();
+  const norm = String(identifier || '').trim().toLowerCase();
   if (!norm) return '';
   return norm.includes('@') ? norm : `${norm}@plant.co.zw`;
 }
 
 function cacheVerifiedUserLocally(account: PlantUserAccount) {
   const existing = getLocalPlantUsers();
+  const normAccEmail = (account?.email || '').trim().toLowerCase();
   const next = [
     account,
     ...existing.filter(
       (u) =>
-        u.uid !== account.uid &&
-        u.email.trim().toLowerCase() !== account.email.trim().toLowerCase()
+        u?.uid !== account.uid &&
+        (u?.email || '').trim().toLowerCase() !== normAccEmail
     ),
   ];
   saveLocalPlantUsers(ensureSystemMasterAdminInList(next));
@@ -1240,12 +1238,16 @@ async function finalizeAuthenticatedPlantSession(
  */
 export async function completeGoogleRedirectSignIn(): Promise<PlantSessionUser | null> {
   try {
-    const result = await getRedirectResult(auth);
+    const result = await withTimeout(
+      getRedirectResult(auth),
+      2500,
+      'Google redirect check timed out'
+    );
     if (result?.user) {
       return await finalizeAuthenticatedPlantSession(result.user);
     }
   } catch {
-    // Redirect completion not active or already consumed
+    // Redirect completion not active or timed out in embedded context
   }
   return null;
 }
@@ -1318,7 +1320,7 @@ export function resolveUserPermissions(
   }
 
   const users = plantUsersList || getLocalPlantUsers();
-  const matched = users.find((u) => u.email.trim().toLowerCase() === normEmail);
+  const matched = users.find((u) => (u?.email || '').trim().toLowerCase() === normEmail);
   if (matched?.status === 'suspended' || matched?.revoked) {
     return { ...ZERO_PERMISSIONS };
   }
@@ -1336,7 +1338,27 @@ export function resolveUserPermissions(
 export function getActiveSessionUser(): PlantSessionUser | null {
   try {
     const raw = localStorage.getItem('plant_active_session');
-    if (raw) return JSON.parse(raw);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const emailStr = typeof parsed.email === 'string' ? parsed.email.trim() : '';
+        const uidStr = typeof parsed.uid === 'string' && parsed.uid ? parsed.uid : emailStr;
+        if (!uidStr && !emailStr) return null;
+        return {
+          ...parsed,
+          uid: uidStr || 'session-user',
+          email: emailStr,
+          displayName:
+            typeof parsed.displayName === 'string'
+              ? parsed.displayName
+              : emailStr
+              ? emailStr.split('@')[0].toUpperCase()
+              : 'OPERATOR',
+          role: typeof parsed.role === 'string' && parsed.role ? parsed.role : 'Machine Operator',
+          isAdmin: Boolean(parsed.isAdmin || isPrimaryAdminEmail(emailStr)),
+        };
+      }
+    }
   } catch {}
   return null;
 }
@@ -1452,8 +1474,9 @@ export async function loginWithEmail(identifier: string, pass: string) {
     const legacyCom = `${rawIdent}@plant.com`;
     if (!candidateEmails.includes(legacyCom)) candidateEmails.push(legacyCom);
     const localMatch = getLocalPlantUsers().find((u) => {
-      const em = (u.email || '').trim().toLowerCase();
-      return em.startsWith(`${rawIdent}@`) || u.displayName.trim().toLowerCase() === rawIdent;
+      const em = (u?.email || '').trim().toLowerCase();
+      const dn = (u?.displayName || '').trim().toLowerCase();
+      return em.startsWith(`${rawIdent}@`) || (dn && dn === rawIdent);
     });
     if (localMatch?.email && !candidateEmails.includes(localMatch.email.trim().toLowerCase())) {
       candidateEmails.push(localMatch.email.trim().toLowerCase());
@@ -1633,13 +1656,52 @@ function getDefaultMasterAdminList(): PlantUserAccount[] {
   ];
 }
 
+function normalizePlantUserRecord(raw: unknown, fallbackIdx = 0): PlantUserAccount | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = raw as Record<string, any>;
+  const email = typeof r.email === 'string' ? r.email.trim().toLowerCase() : '';
+  const uid =
+    typeof r.uid === 'string' && r.uid.trim()
+      ? r.uid.trim()
+      : email
+      ? `staff_${emailToInviteId(email)}`
+      : `staff_unknown_${fallbackIdx}`;
+  const displayName =
+    typeof r.displayName === 'string' && r.displayName.trim()
+      ? r.displayName.trim()
+      : email
+      ? email.split('@')[0].toUpperCase()
+      : 'Plant User';
+  const role: PlantRole =
+    typeof r.role === 'string' && r.role.trim()
+      ? (r.role as PlantRole)
+      : 'Machine Operator';
+  return {
+    ...(r as PlantUserAccount),
+    uid,
+    email,
+    displayName,
+    role,
+    department: typeof r.department === 'string' && r.department.trim() ? r.department : 'Operations',
+    status: r.status === 'suspended' ? 'suspended' : 'active',
+    revoked: Boolean(r.revoked),
+    permissions:
+      r.permissions && typeof r.permissions === 'object'
+        ? { ...ZERO_PERMISSIONS, ...r.permissions }
+        : getDefaultPermissionsForRole(role),
+  };
+}
+
 export function getLocalPlantUsers(): PlantUserAccount[] {
   try {
     const raw = localStorage.getItem('dt_plant_users');
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        return ensureSystemMasterAdminInList(parsed);
+        const cleaned = parsed
+          .map((item, idx) => normalizePlantUserRecord(item, idx))
+          .filter((u): u is PlantUserAccount => Boolean(u));
+        return ensureSystemMasterAdminInList(cleaned);
       }
     }
   } catch {}
@@ -1743,19 +1805,22 @@ function queueLocalPlantUsersMissingFromRemote(
 }
 
 function ensureSystemMasterAdminInList(list: PlantUserAccount[]): PlantUserAccount[] {
-  const normalized = list.map((u) => {
-    const normEmail = (u?.email || '').trim().toLowerCase();
-    if (!isPrimaryAdminEmail(normEmail)) return u;
-    return {
-      ...u,
-      email: getCanonicalPrimaryAdminEmail(normEmail),
-      role: 'Plant Administrator' as PlantRole,
-      department: u.department || 'Management',
-      permissions: { ...FULL_ADMIN_PERMISSIONS },
-      status: 'active' as const,
-      revoked: false,
-    };
-  });
+  const normalized = list
+    .map((item, idx) => normalizePlantUserRecord(item, idx))
+    .filter((u): u is PlantUserAccount => Boolean(u))
+    .map((u) => {
+      const normEmail = (u.email || '').trim().toLowerCase();
+      if (!isPrimaryAdminEmail(normEmail)) return u;
+      return {
+        ...u,
+        email: getCanonicalPrimaryAdminEmail(normEmail),
+        role: 'Plant Administrator' as PlantRole,
+        department: u.department || 'Management',
+        permissions: { ...FULL_ADMIN_PERMISSIONS },
+        status: 'active' as const,
+        revoked: false,
+      };
+    });
 
   const defaults = getDefaultMasterAdminList();
   const missing = defaults.filter(
@@ -1778,7 +1843,8 @@ function isRealAuthUid(uid?: string): boolean {
 
 function mergePlantUsers(local: PlantUserAccount[], remote: PlantUserAccount[]): PlantUserAccount[] {
   const byEmail = new Map<string, PlantUserAccount>();
-  const addOrMerge = (candidate: PlantUserAccount) => {
+  const addOrMerge = (rawCandidate: PlantUserAccount) => {
+    const candidate = normalizePlantUserRecord(rawCandidate);
     if (!candidate?.email) return;
     const normEmail = candidate.email.trim().toLowerCase();
     const normalized: PlantUserAccount = { ...candidate, email: normEmail };
@@ -1881,7 +1947,7 @@ function isCurrentSignedInUserAdminHint(): boolean {
   const email = (auth.currentUser?.email || getActiveSessionUser()?.email || '').trim().toLowerCase();
   if (!email) return false;
   if (isPrimaryAdminEmail(email)) return true;
-  const cached = getLocalPlantUsers().find((u) => u.email.trim().toLowerCase() === email);
+  const cached = getLocalPlantUsers().find((u) => (u?.email || '').trim().toLowerCase() === email);
   return Boolean(
     cached &&
       cached.status !== 'suspended' &&
@@ -2014,7 +2080,7 @@ export async function fetchPlantUsersDirectory(): Promise<PlantUserAccount[]> {
     const fallbackOwn =
       ownAccount ||
       (!serverReachable && currentEmail
-        ? getLocalPlantUsers().find((u) => u.email.trim().toLowerCase() === currentEmail) || null
+        ? getLocalPlantUsers().find((u) => (u?.email || '').trim().toLowerCase() === currentEmail) || null
         : null);
     const scopedList = ensureSystemMasterAdminInList(fallbackOwn ? [fallbackOwn] : []);
     saveLocalPlantUsers(scopedList);
@@ -2030,7 +2096,7 @@ function isAuthorizedAdminEmail(email: string): boolean {
   const norm = normalizePlantLoginIdentifier(email);
   if (!norm) return false;
   if (isPrimaryAdminEmail(norm)) return true;
-  const staff = getLocalPlantUsers().find((u) => u.email.trim().toLowerCase() === norm);
+  const staff = getLocalPlantUsers().find((u) => (u?.email || '').trim().toLowerCase() === norm);
   if (
     staff &&
     staff.status !== 'suspended' &&
@@ -2351,7 +2417,7 @@ export async function adminCreateOperatorAccount(
     }
 
     const resolvedDisplayName =
-      displayName.trim() || existingLocal?.displayName || normalizedEmail.split('@')[0].toUpperCase();
+      String(displayName || '').trim() || existingLocal?.displayName || normalizedEmail.split('@')[0].toUpperCase();
     const effectiveRole: PlantRole = role;
     const effectivePermissions: UserPermissions = permissions
       ? { ...ZERO_PERMISSIONS, ...permissions }
@@ -2367,7 +2433,7 @@ export async function adminCreateOperatorAccount(
       role: effectiveRole,
       department: department || 'Plant Floor',
       permissions: effectivePermissions,
-      createdBy: adminAuthorizerEmail.trim(),
+      createdBy: String(adminAuthorizerEmail || '').trim(),
       createdAt: existingLocal?.createdAt || new Date(nowMs).toISOString(),
       status: 'active',
       authMethod,
@@ -2382,7 +2448,7 @@ export async function adminCreateOperatorAccount(
       ...stored.filter(
         (u) =>
           u.uid !== newAccount.uid &&
-          u.email.trim().toLowerCase() !== normalizedEmail
+          String(u.email || '').trim().toLowerCase() !== normalizedEmail
       ),
     ];
     saveLocalPlantUsers(ensureSystemMasterAdminInList(updatedLocal));
@@ -2524,9 +2590,9 @@ export async function adminUpdateUserAccess(
     );
   }
 
-  const normEmail = targetUser.email.trim().toLowerCase();
+  const normEmail = String(targetUser?.email || '').trim().toLowerCase();
   const isRootMaster = isPrimaryAdminEmail(normEmail);
-  const nextDisplayName = updates.displayName?.trim() || targetUser.displayName;
+  const nextDisplayName = String(updates.displayName || '').trim() || targetUser.displayName;
   const nextStatus = isRootMaster ? 'active' : updates.status || targetUser.status || 'active';
   const nowMs = Date.now();
 
@@ -2551,7 +2617,7 @@ export async function adminUpdateUserAccess(
   // Persist locally & queue first so outbox guarantees delivery across devices
   const stored = getLocalPlantUsers();
   const idx = stored.findIndex(
-    (u) => u.uid === updatedAccount.uid || u.email.toLowerCase() === normEmail
+    (u) => u.uid === updatedAccount.uid || String(u.email || '').toLowerCase() === normEmail
   );
   if (idx >= 0) {
     stored[idx] = updatedAccount;
@@ -2872,7 +2938,7 @@ export async function activateTakuAndAdminAccountsInApk(
   );
   let adminCount = 0;
   for (const adm of adminTargets) {
-    const normEmail = adm.email.trim().toLowerCase();
+    const normEmail = String(adm?.email || '').trim().toLowerCase();
     if (!normEmail) continue;
     const isMaster = isPrimaryAdminEmail(normEmail);
     const isSignedInAsThisMaster = isMaster && normEmail === signedInMasterEmail;
@@ -3005,7 +3071,7 @@ export async function deletePlantUserAccount(uid: string) {
   const revokedRecord: PlantUserAccount = existing
     ? {
         ...existing,
-        email: existing.email.trim().toLowerCase(),
+        email: String(existing.email || `${uid}@plant.co.zw`).trim().toLowerCase(),
         status: 'suspended',
         revoked: true,
         revokedAt: nowIso,

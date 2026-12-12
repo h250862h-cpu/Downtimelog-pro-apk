@@ -40,18 +40,18 @@ export const DigitalSignaturePad: React.FC<DigitalSignaturePadProps> = ({
   const [history, setHistory] = useState<ImageData[]>([]);
 
   useEffect(() => {
-    if (isOpen) {
-      setRole(initialRole);
-      setSignerName(initialName);
-      setBadgeId(initialBadge);
-      setAgreedToCompliance(false);
-      setHasSignature(false);
-      setValidationError(null);
-      setHistory([]);
+    if (!isOpen) return;
+    setRole(initialRole);
+    setSignerName(initialName);
+    setBadgeId(initialBadge);
+    setAgreedToCompliance(false);
+    setHasSignature(false);
+    setValidationError(null);
+    setHistory([]);
 
-      // Setup canvas on next tick
-      setTimeout(initCanvas, 50);
-    }
+    // Setup canvas on next tick
+    const timer = setTimeout(initCanvas, 50);
+    return () => clearTimeout(timer);
   }, [isOpen, initialRole, initialName, initialBadge]);
 
   const initCanvas = () => {
@@ -62,9 +62,10 @@ export const DigitalSignaturePad: React.FC<DigitalSignaturePadProps> = ({
 
     // High DPI scaling
     const rect = canvas.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return;
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = rect.width * dpr;
-    canvas.height = rect.height * dpr;
+    canvas.width = Math.max(1, Math.round(rect.width * dpr));
+    canvas.height = Math.max(1, Math.round(rect.height * dpr));
     ctx.scale(dpr, dpr);
 
     // Clean background

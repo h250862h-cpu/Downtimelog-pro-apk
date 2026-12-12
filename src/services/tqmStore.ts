@@ -44,7 +44,14 @@ import {
   normalizeMachineName,
 } from '../types';
 import { ParsedAttendanceMessage, QCInspectionRecord } from '../types/attendance';
-import { getSummaryRows, saveFileBlob, ymd } from './downtimeCalc';
+import {
+  coerceSafeDateYmd,
+  coerceSafeNumber,
+  coerceSafeString,
+  getSummaryRows,
+  saveFileBlob,
+  ymd,
+} from './downtimeCalc';
 import { isScrapSaleConfirmedForExcel } from './scrapSalesStore';
 
 const TQM_CAPA_STORAGE_KEY = 'lgplast_tqm_capa_v1';
@@ -59,6 +66,69 @@ function round1(n: number): number {
   return Math.round((Number(n) || 0) * 10) / 10;
 }
 
+export function normalizeTqmCapa(raw: unknown, fallbackId?: string): TqmCapaRecord | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = raw as Record<string, any>;
+  const id = coerceSafeString(r.id || fallbackId, '').trim();
+  if (!id) return null;
+
+  const shiftStr = coerceSafeString(r.shift, 'Day').toLowerCase();
+  const ish = coerceSafeString(r.ishikawaCategory, 'Machine');
+  const safeIshikawa: TqmIshikawaCategory =
+    ish === 'Machine' ||
+    ish === 'Material' ||
+    ish === 'Method' ||
+    ish === 'Man' ||
+    ish === 'Measurement' ||
+    ish === 'Environment'
+      ? ish
+      : 'Machine';
+  const sev = coerceSafeString(r.severity, 'MEDIUM');
+  const safeSev: TqmCapaSeverity =
+    sev === 'LOW' || sev === 'MEDIUM' || sev === 'HIGH' || sev === 'CRITICAL' ? sev : 'MEDIUM';
+  const st = coerceSafeString(r.status, 'OPEN');
+  const safeStatus: TqmCapaRecord['status'] =
+    st === 'OPEN' || st === 'IN_PROGRESS' || st === 'VERIFIED_CLOSED' ? st : 'OPEN';
+
+  const rawRefs = Array.isArray(r.linkedRefs) ? r.linkedRefs : [];
+  return {
+    ...(r as TqmCapaRecord),
+    id,
+    capaNo: coerceSafeString(r.capaNo, id),
+    date: coerceSafeDateYmd(r.date, ''),
+    shift: shiftStr.startsWith('n') ? 'Night' : 'Day',
+    title: coerceSafeString(r.title, 'Untitled CAPA'),
+    machine: normalizeMachineName(coerceSafeString(r.machine, '')),
+    product: coerceSafeString(r.product, ''),
+    ishikawaCategory: safeIshikawa,
+    severity: safeSev,
+    status: safeStatus,
+    problemStatement: coerceSafeString(r.problemStatement, ''),
+    rootCause5Why: coerceSafeString(r.rootCause5Why, ''),
+    containmentAction: coerceSafeString(r.containmentAction, ''),
+    correctiveAction: coerceSafeString(r.correctiveAction, ''),
+    preventiveAction: coerceSafeString(r.preventiveAction, ''),
+    estimatedCopqUsd: coerceSafeNumber(r.estimatedCopqUsd, 0),
+    scrapImpactKg: coerceSafeNumber(r.scrapImpactKg, 0),
+    downtimeImpactMins: coerceSafeNumber(r.downtimeImpactMins, 0),
+    linkedRefs: rawRefs
+      .filter((ref: unknown): ref is Record<string, any> => Boolean(ref && typeof ref === 'object' && !Array.isArray(ref)))
+      .map((ref) => ({
+        module: coerceSafeString(ref.module, 'QC_INSPECTION') as TqmLinkedEntityRef['module'],
+        recordId: coerceSafeString(ref.recordId, ''),
+        label: coerceSafeString(ref.label, ''),
+        date: ref.date != null ? coerceSafeDateYmd(ref.date, '') : undefined,
+      })),
+    ownerName: coerceSafeString(r.ownerName, ''),
+    targetDueDate: coerceSafeDateYmd(r.targetDueDate, ''),
+    raisedByName: coerceSafeString(r.raisedByName, ''),
+    raisedByEmail: coerceSafeString(r.raisedByEmail, ''),
+    raisedAt: coerceSafeString(r.raisedAt, ''),
+    upd: coerceSafeNumber(r.upd, 1),
+    sy: r.sy !== undefined ? coerceSafeNumber(r.sy, 0) : undefined,
+  };
+}
+
 // ======================================================
 // FIRESTORE + OUTBOX PERSISTENCE (CAPA & NCR REGISTER)
 // ======================================================
@@ -68,7 +138,10 @@ function readLocalCapas(): TqmCapaRecord[] {
     const raw = localStorage.getItem(TQM_CAPA_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((c) => normalizeTqmCapa(c))
+      .filter((c): c is TqmCapaRecord => Boolean(c));
   } catch {
     return [];
   }
@@ -151,11 +224,11 @@ function clearSyncedFromQueue(local: TqmCapaRecord[], remote: TqmCapaRecord[]): 
 
 function mergeCapas(local: TqmCapaRecord[], remote: TqmCapaRecord[]): TqmCapaRecord[] {
   const map: Record<string, TqmCapaRecord> = {};
-  local.forEach((c) => {
-    if (c?.id) map[c.id] = c;
+  (Array.isArray(local) ? local : []).forEach((c) => {
+    if (c && typeof c === 'object' && c.id) map[c.id] = c;
   });
-  remote.forEach((c) => {
-    if (!c?.id) return;
+  (Array.isArray(remote) ? remote : []).forEach((c) => {
+    if (!c || typeof c !== 'object' || !c.id) return;
     const ex = map[c.id];
     if (!ex || (c.upd || 0) >= (ex.upd || 0)) {
       map[c.id] = c;
@@ -190,9 +263,12 @@ export function getLocalTqmCapas(): TqmCapaRecord[] {
 }
 
 export function generateNextTqmCapaNo(existing: TqmCapaRecord[], dateStr: string): string {
-  const ym = (dateStr || ymd(new Date())).slice(0, 7).replace(/-/g, '');
+  const safeDate = coerceSafeDateYmd(dateStr, ymd(new Date()));
+  const ym = safeDate.slice(0, 7).replace(/-/g, '');
   const prefix = `TQM-CAPA-${ym}-`;
-  const count = existing.filter((c) => (c.capaNo || '').startsWith(prefix)).length;
+  const count = (Array.isArray(existing) ? existing : []).filter((c) =>
+    coerceSafeString(c?.capaNo, '').startsWith(prefix)
+  ).length;
   return `${prefix}${String(count + 1).padStart(3, '0')}`;
 }
 
@@ -202,11 +278,11 @@ export async function saveTqmCapaToFirebase(
 ): Promise<{ ok: boolean; error?: string }> {
   const existingCapas = readLocalCapas();
   const prevCapa = existingCapas.find((c) => c.id === capa.id);
-  const updated: TqmCapaRecord = {
+  const updated = normalizeTqmCapa({
     ...capa,
     upd: options?.preserveUpd && capa.upd ? capa.upd : getSafeMonotonicUpd(prevCapa?.upd),
     sy: 0,
-  };
+  }) as TqmCapaRecord;
 
   const mergedLocal = mergeCapas(existingCapas, [updated]);
   saveLocalCapas(mergedLocal);
@@ -275,7 +351,8 @@ export async function pollTqmCapas(): Promise<TqmCapaRecord[]> {
     const docs: TqmCapaRecord[] = [];
     snap.forEach((d) => {
       const data = d.data() as TqmCapaRecord;
-      if (data) docs.push({ ...data, id: data.id || d.id, sy: data.sy || data.upd || 1 });
+      const norm = normalizeTqmCapa({ ...data, id: data?.id || d.id, sy: data?.sy || data?.upd || 1 }, d.id);
+      if (norm) docs.push(norm);
     });
     const local = readLocalCapas();
     const merged = mergeCapas(local, docs);
@@ -333,7 +410,8 @@ export function subscribeTqmCapas(cb: (items: TqmCapaRecord[]) => void): () => v
           const remote: TqmCapaRecord[] = [];
           snap.forEach((d) => {
             const data = d.data() as TqmCapaRecord;
-            if (data) remote.push({ ...data, id: data.id || d.id, sy: data.sy || data.upd || 1 });
+            const norm = normalizeTqmCapa({ ...data, id: data?.id || d.id, sy: data?.sy || data?.upd || 1 }, d.id);
+            if (norm) remote.push(norm);
           });
           const local = readLocalCapas();
           const merged = mergeCapas(local, remote);
@@ -570,12 +648,19 @@ export interface TqmUnifiedSnapshot {
   allLinkedEntityCatalog: TqmLinkedEntityRef[];
 }
 
-function inDateRange(dateStr: string | undefined, fromDate: string, toDate: string): boolean {
-  if (!dateStr) return false;
-  const d = dateStr.slice(0, 10);
+function inDateRange(dateStr: unknown, fromDate: string, toDate: string): boolean {
+  const safe = coerceSafeDateYmd(dateStr, '');
+  if (!safe) return false;
+  const d = safe.slice(0, 10);
   if (fromDate && d < fromDate) return false;
   if (toDate && d > toDate) return false;
   return true;
+}
+
+function safeObjArr<T>(arr: unknown): T[] {
+  return Array.isArray(arr)
+    ? arr.filter((x): x is T => Boolean(x && typeof x === 'object' && !Array.isArray(x)))
+    : [];
 }
 
 export function buildUnifiedTqmAnalytics(input: TqmAnalyticsInput): TqmUnifiedSnapshot {
@@ -585,57 +670,62 @@ export function buildUnifiedTqmAnalytics(input: TqmAnalyticsInput): TqmUnifiedSn
   const toDate = input.toDate || today;
 
   // 1. Filter records in period cleanly
-  const sopProd = input.sopProductionLogs.filter((r) => inDateRange(r.date, fromDate, toDate));
-  const sopQc = input.sopQcChecks.filter((r) => inDateRange(r.date, fromDate, toDate));
-  const qcLots = input.qcLogs.filter((r) => inDateRange(r.date, fromDate, toDate));
-  const scrapPipe = input.sopScrapPipeline.filter((r) => inDateRange(r.date, fromDate, toDate));
-  const mixing = input.sopMixingReports.filter((r) => inDateRange(r.date, fromDate, toDate));
-  const handovers = input.sopHandovers.filter((r) => inDateRange(r.date, fromDate, toDate));
-  const dispatches = input.dispatches.filter(
+  const sopProd = safeObjArr<SopProductionRecord>(input.sopProductionLogs).filter((r) => inDateRange(r.date, fromDate, toDate));
+  const sopQc = safeObjArr<SopQcRecord>(input.sopQcChecks).filter((r) => inDateRange(r.date, fromDate, toDate));
+  const qcLots = safeObjArr<QCInspectionRecord>(input.qcLogs).filter((r) => inDateRange(r.date, fromDate, toDate));
+  const scrapPipe = safeObjArr<SopScrapRecord>(input.sopScrapPipeline).filter((r) => inDateRange(r.date, fromDate, toDate));
+  const mixing = safeObjArr<SopMixingReport>(input.sopMixingReports).filter((r) => inDateRange(r.date, fromDate, toDate));
+  const handovers = safeObjArr<SopShiftHandoverRecord>(input.sopHandovers).filter((r) => inDateRange(r.date, fromDate, toDate));
+  const dispatches = safeObjArr<DispatchEntry>(input.dispatches).filter(
     (d) => !d.deleted && !d.isHistoricalBackground && inDateRange(d.date, fromDate, toDate)
   );
-  const trials = input.qualityTrials.filter((t) => inDateRange(t.date, fromDate, toDate));
-  const scrapSales = input.scrapSalesInvoices.filter(
+  const trials = safeObjArr<QualityTrialReport>(input.qualityTrials).filter((t) => inDateRange(t.date, fromDate, toDate));
+  const scrapSales = safeObjArr<ScrapSalesInvoice>(input.scrapSalesInvoices).filter(
     (s) => isScrapSaleConfirmedForExcel(s) && inDateRange(s.date, fromDate, toDate)
   );
-  const powerCuts = input.powerCutLogs.filter((p) => inDateRange(p.date, fromDate, toDate));
-  const genLogs = input.generatorLogs.filter((g) => inDateRange(g.date, fromDate, toDate));
-  const dieselReqs = input.dieselRequests.filter(
+  const powerCuts = safeObjArr<PowerCutLog>(input.powerCutLogs).filter((p) => inDateRange(p.date, fromDate, toDate));
+  const genLogs = safeObjArr<GeneratorLog>(input.generatorLogs).filter((g) => inDateRange(g.date, fromDate, toDate));
+  const dieselReqs = safeObjArr<DieselFuelRequest>(input.dieselRequests).filter(
     (r) => !r.isHistoricalCsv && inDateRange(r.date, fromDate, toDate)
   );
-  const dieselGrns = input.dieselGrns.filter(
+  const dieselGrns = safeObjArr<DieselGrnRecord>(input.dieselGrns).filter(
     (g) => !g.isHistoricalCsv && inDateRange(g.date, fromDate, toDate)
   );
-  const attendance = input.attendanceBatch.filter(
+  const attendance = safeObjArr<ParsedAttendanceMessage>(input.attendanceBatch).filter(
     (a) => !a.isHistorical && inDateRange(a.date, fromDate, toDate)
   );
-  const specialProd = input.specialOrderProductions.filter(
+  const specialProd = safeObjArr<SpecialOrderFactoryProduction>(input.specialOrderProductions).filter(
     (p) => !p.deleted && inDateRange(p.date, fromDate, toDate)
   );
-  const specialWh = input.specialOrderWhDispatches.filter(
+  const specialWh = safeObjArr<SpecialOrderWhDispatch>(input.specialOrderWhDispatches).filter(
     (w) => !w.deleted && inDateRange(w.date, fromDate, toDate)
   );
-  const downtimeInRange = input.downtimeEntries.filter(
+  const safeDowntimeEntries = safeObjArr<DowntimeEntry>(input.downtimeEntries);
+  const downtimeInRange = safeDowntimeEntries.filter(
     (e) => !e.del && inDateRange(e.start, fromDate, toDate)
   );
 
   // Machine summary rows from downtimeCalc
-  const machineList =
-    input.machines.length > 0 ? input.machines : ['Extrusion Machine 1', 'IM 1'];
-  const summaryResult = getSummaryRows(fromDate, toDate, machineList, input.downtimeEntries);
+  const rawMachines = (Array.isArray(input.machines) ? input.machines : []).filter(
+    (m): m is string => typeof m === 'string' && Boolean(m.trim())
+  );
+  const machineList = rawMachines.length > 0 ? rawMachines : ['Extrusion Machine 1', 'IM 1'];
+  const summaryResult = getSummaryRows(fromDate, toDate, machineList, safeDowntimeEntries);
   const summaryRows = summaryResult.structured;
   const summaryMap = new Map(summaryRows.map((r) => [normalizeMachineName(r.machine), r]));
 
   // Active Plans in period months
   const fromMonth = fromDate.slice(0, 7);
   const toMonth = toDate.slice(0, 7);
-  const activePlans = input.monthlyPlans.filter(
-    (p) => !p.superseded && p.month >= fromMonth && p.month <= toMonth
-  );
+  const activePlans = safeObjArr<ProductionPlanItem>(input.monthlyPlans).filter((p) => {
+    const m = coerceSafeString(p.month, '');
+    return !p.superseded && Boolean(m) && m >= fromMonth && m <= toMonth;
+  });
 
+  const safeCapas = safeObjArr<TqmCapaRecord>(input.tqmCapas);
   // CAPA map by signalKey
   const capaBySignal = new Map<string, TqmCapaRecord>();
-  input.tqmCapas.forEach((c) => {
+  safeCapas.forEach((c) => {
     if (c.sourceSignalKey && !capaBySignal.has(c.sourceSignalKey)) {
       capaBySignal.set(c.sourceSignalKey, c);
     }
@@ -767,13 +857,11 @@ export function buildUnifiedTqmAnalytics(input: TqmAnalyticsInput): TqmUnifiedSn
   const rejectedTrials = trials.filter((t) => t.overallVerdict === 'REJECTED_HOLD').length;
 
   // CAPA counts & resolution
-  const openCapaCount = input.tqmCapas.filter((c) => c.status === 'OPEN').length;
-  const inProgressCapaCount = input.tqmCapas.filter((c) => c.status === 'IN_PROGRESS').length;
-  const closedCapaCount = input.tqmCapas.filter((c) => c.status === 'VERIFIED_CLOSED').length;
+  const openCapaCount = safeCapas.filter((c) => c.status === 'OPEN').length;
+  const inProgressCapaCount = safeCapas.filter((c) => c.status === 'IN_PROGRESS').length;
+  const closedCapaCount = safeCapas.filter((c) => c.status === 'VERIFIED_CLOSED').length;
   const capaClosureRatePct =
-    input.tqmCapas.length > 0
-      ? round1((closedCapaCount / input.tqmCapas.length) * 100)
-      : 100;
+    safeCapas.length > 0 ? round1((closedCapaCount / safeCapas.length) * 100) : 100;
 
   // Weighted Plant TQM Index
   const overallTqmIndex = round1(
@@ -998,8 +1086,8 @@ export function buildUnifiedTqmAnalytics(input: TqmAnalyticsInput): TqmUnifiedSn
         title: `Recurring Breakdown Hotspot (${list.length} stops · ${row?.breakdownHrs.toFixed(1) || 0}h) — ${machine}`,
         severity: bdMins >= 360 || list.length >= 4 ? 'CRITICAL' : 'HIGH',
         ishikawaCategory: 'Machine',
-        date: list[0]?.start?.slice(0, 10) || toDate,
-        shift: list[0]?.shift?.toLowerCase().includes('night') ? 'Night' : 'Day',
+        date: coerceSafeDateYmd(list[0]?.start, '') || toDate,
+        shift: coerceSafeString(list[0]?.shift, '').toLowerCase().includes('night') ? 'Night' : 'Day',
         machine,
         product: list[0]?.jcn || 'All Products',
         summary: `${list.length} breakdown incidents (${bdMins} mins lost). Top fault(s): ${topReasons.join('; ') || 'Mechanical/Electrical'}.`,
@@ -1010,8 +1098,8 @@ export function buildUnifiedTqmAnalytics(input: TqmAnalyticsInput): TqmUnifiedSn
         linkedRefs: list.slice(0, 4).map((e) => ({
           module: 'DOWNTIME',
           recordId: e.id,
-          label: `Downtime ${String(e.start || '').slice(0, 16).replace('T', ' ')} · ${e.reason || e.cat}`,
-          date: String(e.start || '').slice(0, 10) || toDate,
+          label: `Downtime ${coerceSafeString(e.start, '').slice(0, 16).replace('T', ' ')} · ${e.reason || e.cat}`,
+          date: coerceSafeDateYmd(e.start, '') || toDate,
         })),
         linkedCapa: capaBySignal.get(key),
       });
@@ -1101,13 +1189,14 @@ export function buildUnifiedTqmAnalytics(input: TqmAnalyticsInput): TqmUnifiedSn
     const mQcLots = qcLots.filter((q) => normalizeMachineName(q.machineOrLine) === m);
     const mDisp = dispatches.filter((d) => normalizeMachineName(d.machine) === m);
     const mTrials = trials.filter((t) => normalizeMachineName(t.machine) === m);
-    const mCapas = input.tqmCapas.filter(
+    const mCapas = safeCapas.filter(
       (c) => normalizeMachineName(c.machine) === m && c.status !== 'VERIFIED_CLOSED'
     );
     const mPowerStops = downtimeInRange.filter(
       (e) =>
         normalizeMachineName(e.m) === m &&
-        ((e.cat || '').toLowerCase().includes('power') || powerDatesSet.has(String(e.start || '').slice(0, 10)))
+        (coerceSafeString(e.cat, '').toLowerCase().includes('power') ||
+          powerDatesSet.has(coerceSafeDateYmd(e.start, '')))
     ).length;
 
     const sopProdQty = mProd.reduce((s, r) => s + (Number(r.qty) || 0), 0);
@@ -1185,8 +1274,8 @@ export function buildUnifiedTqmAnalytics(input: TqmAnalyticsInput): TqmUnifiedSn
             sp.items.some((i) => (i?.productName || '').trim().toLowerCase() === key)) ||
           (sp.orderTitle || '').trim().toLowerCase().includes(key)
       );
-      const pCapas = input.tqmCapas.filter(
-        (c) => (c.product || '').trim().toLowerCase() === key && c.status !== 'VERIFIED_CLOSED'
+      const pCapas = safeCapas.filter(
+        (c) => coerceSafeString(c.product, '').trim().toLowerCase() === key && c.status !== 'VERIFIED_CLOSED'
       );
 
       const plannedQty = pPlans.reduce((s, p) => s + (Number(p.plannedQty) || 0), 0);
@@ -1336,7 +1425,7 @@ export function buildUnifiedTqmAnalytics(input: TqmAnalyticsInput): TqmUnifiedSn
     Measurement: 0,
     Environment: 0,
   };
-  input.tqmCapas.forEach((c) => {
+  safeCapas.forEach((c) => {
     if (c.ishikawaCategory && c.ishikawaCategory in ishikawaCounts) {
       ishikawaCounts[c.ishikawaCategory] += 1;
     }

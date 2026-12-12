@@ -57,11 +57,18 @@ function cleanTempFirestoreStorageKeys(forceAll: boolean = false) {
   } catch {}
 }
 
+interface ErrorBoundaryProps {
+  children: React.ReactNode;
+  inline?: boolean;
+  scopeLabel?: string;
+  resetKey?: string;
+}
+
 export class ErrorBoundary extends React.Component<
-  { children: React.ReactNode },
+  ErrorBoundaryProps,
   ErrorBoundaryState
 > {
-  constructor(props: { children: React.ReactNode }) {
+  constructor(props: ErrorBoundaryProps) {
     super(props);
     this.state = { hasError: false, errorMessage: '' };
   }
@@ -78,6 +85,12 @@ export class ErrorBoundary extends React.Component<
       }
     }
     return { hasError: true, errorMessage: friendly };
+  }
+
+  componentDidUpdate(prevProps: ErrorBoundaryProps) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false, errorMessage: '' });
+    }
   }
 
   componentDidCatch(error: unknown, errorInfo: React.ErrorInfo) {
@@ -116,7 +129,13 @@ export class ErrorBoundary extends React.Component<
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <div
+          className={
+            this.props.inline
+              ? 'flex items-center justify-center py-10 px-4'
+              : 'min-h-screen bg-slate-50 flex items-center justify-center p-4'
+          }
+        >
           <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
             <div className="flex items-center gap-3">
               <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-rose-50 text-rose-700 border border-rose-200">
@@ -124,7 +143,9 @@ export class ErrorBoundary extends React.Component<
               </div>
               <div>
                 <h1 className="text-base font-bold text-slate-900">
-                  Something interrupted this view
+                  {this.props.scopeLabel
+                    ? `Something interrupted ${this.props.scopeLabel}`
+                    : 'Something interrupted this view'}
                 </h1>
                 <p className="text-xs text-slate-500">
                   Your saved plant records remain safe in local cache &amp; cloud sync.

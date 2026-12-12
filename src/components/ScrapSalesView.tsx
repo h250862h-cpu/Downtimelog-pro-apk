@@ -30,6 +30,7 @@ import {
   generateNextScrapReceiptNo,
   hasHodScrapSalesSignature,
   isScrapSaleConfirmedForExcel,
+  normalizeScrapSalesInvoice,
   pollScrapSalesInvoices,
   flushPendingScrapSalesInvoices,
   saveScrapSalesInvoiceToFirebase,
@@ -101,9 +102,17 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
   } | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
 
+  const safeInvoices = useMemo(
+    () =>
+      (Array.isArray(invoices) ? invoices : [])
+        .map((inv) => normalizeScrapSalesInvoice(inv))
+        .filter((inv): inv is ScrapSalesInvoice => Boolean(inv)),
+    [invoices]
+  );
+
   const nextReceiptNo = useMemo(
-    () => generateNextScrapReceiptNo(invoices, date),
-    [invoices, date]
+    () => generateNextScrapReceiptNo(safeInvoices, date),
+    [safeInvoices, date]
   );
 
   // Auto-calculate Net Sale and Total Cost strictly using pricing table
@@ -123,32 +132,32 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
 
   const filteredInvoices = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return [...invoices]
+    return [...safeInvoices]
       .filter((inv) => {
         if (!q) return true;
-        const ref = (inv.receiptNo || inv.invoiceNo || '').toLowerCase();
+        const ref = String(inv.receiptNo || inv.invoiceNo || '').toLowerCase();
         return (
           ref.includes(q) ||
-          inv.buyerName.toLowerCase().includes(q) ||
-          (inv.vehicleReg || '').toLowerCase().includes(q) ||
-          (inv.notes || '').toLowerCase().includes(q) ||
-          inv.date.includes(q)
+          String(inv.buyerName || '').toLowerCase().includes(q) ||
+          String(inv.vehicleReg || '').toLowerCase().includes(q) ||
+          String(inv.notes || '').toLowerCase().includes(q) ||
+          String(inv.date || '').includes(q)
         );
       })
       .sort(
         (a, b) =>
-          (b.date || '').localeCompare(a.date || '') ||
-          (b.createdAt || '').localeCompare(a.createdAt || '')
+          String(b.date || '').localeCompare(String(a.date || '')) ||
+          String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
       );
-  }, [invoices, searchQuery]);
+  }, [safeInvoices, searchQuery]);
 
   const confirmedAllInvoices = useMemo(
-    () => invoices.filter(isScrapSaleConfirmedForExcel),
-    [invoices]
+    () => safeInvoices.filter(isScrapSaleConfirmedForExcel),
+    [safeInvoices]
   );
   const heldAllInvoices = useMemo(
-    () => invoices.filter((inv) => !isScrapSaleConfirmedForExcel(inv)),
-    [invoices]
+    () => safeInvoices.filter((inv) => !isScrapSaleConfirmedForExcel(inv)),
+    [safeInvoices]
   );
   const confirmedFilteredInvoices = useMemo(
     () => filteredInvoices.filter(isScrapSaleConfirmedForExcel),
@@ -160,8 +169,8 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
     [confirmedAllInvoices]
   );
   const totalBilledRevenueUsd = useMemo(
-    () => invoices.reduce((acc, inv) => acc + (Number(inv.totalCost) || 0), 0),
-    [invoices]
+    () => safeInvoices.reduce((acc, inv) => acc + (Number(inv.totalCost) || 0), 0),
+    [safeInvoices]
   );
 
   const categoryTotals = useMemo(() => {
@@ -171,7 +180,7 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
       let totalNetKg = 0;
       let totalCostUsd = 0;
 
-      invoices.forEach((inv) => {
+      safeInvoices.forEach((inv) => {
         const line = (inv.items || []).find((i) => i.key === cfg.key);
         if (!line) return;
         const nKg = Number(line.totalKg) || 0;
@@ -194,14 +203,14 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
         totalCostUsd,
       };
     });
-  }, [invoices]);
+  }, [safeInvoices]);
 
   const otherCategoryTotals = useMemo(() => {
     let confirmedNetKg = 0;
     let confirmedCostUsd = 0;
     let totalNetKg = 0;
     let totalCostUsd = 0;
-    invoices.forEach((inv) => {
+    safeInvoices.forEach((inv) => {
       const line = (inv.items || []).find((i) => i.key === 'other_scrap');
       if (!line) return;
       const nKg = Number(line.totalKg) || 0;
@@ -214,7 +223,7 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
       }
     });
     return { confirmedNetKg, confirmedCostUsd, totalNetKg, totalCostUsd };
-  }, [invoices]);
+  }, [safeInvoices]);
 
   const handleQtyChange = (
     key: Exclude<ScrapSalesCategoryKey, 'other_scrap'>,
@@ -289,7 +298,7 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
       const nowMs = Date.now();
       const finalStatus: 'ISSUED' | 'PAID' =
         status === 'PAID' && formHodSigned ? 'PAID' : 'ISSUED';
-      const generatedReceiptNo = generateNextScrapReceiptNo(invoices, date || ymd(new Date()));
+      const generatedReceiptNo = generateNextScrapReceiptNo(safeInvoices, date || ymd(new Date()));
 
       const invoice: ScrapSalesInvoice = {
         id: `scrap_${nowMs}_${Math.random().toString(36).slice(2, 7)}`,
@@ -330,14 +339,24 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
       };
 
       const res = await saveScrapSalesInvoiceToFirebase(invoice);
-      await generateScrapSalesInvoicePdf(invoice);
+      let pdfWarning = '';
+      try {
+        await generateScrapSalesInvoicePdf(invoice);
+      } catch (pdfErr: any) {
+        pdfWarning = pdfErr?.message || 'PDF download failed';
+      }
       resetForm();
 
       const enteredExcel = isScrapSaleConfirmedForExcel(invoice);
       setBanner({
         text: res.ok
-          ? `Receipt ${generatedReceiptNo} saved online to Cloud Firestore (${enteredExcel ? 'PAID + HOD Signed — Entered into Excel' : 'Saved as ISSUED — Awaiting Production HOD Sign & Payment Confirmation'}) and PDF Receipt generated.`
+          ? pdfWarning
+            ? `Receipt ${generatedReceiptNo} saved online to Cloud Firestore (${enteredExcel ? 'PAID + HOD Signed' : 'ISSUED'}), but PDF download failed (${pdfWarning}). Use "PDF Receipt" below to retry.`
+            : `Receipt ${generatedReceiptNo} saved online to Cloud Firestore (${enteredExcel ? 'PAID + HOD Signed — Entered into Excel' : 'Saved as ISSUED — Awaiting Production HOD Sign & Payment Confirmation'}) and PDF Receipt generated.`
+          : pdfWarning
+          ? `Saved Receipt ${generatedReceiptNo} (${enteredExcel ? 'PAID + HOD Signed' : 'ISSUED'}). Online cloud sync retry queued (${res.error || 'offline'}); PDF download failed (${pdfWarning}).`
           : `Saved Receipt ${generatedReceiptNo} (${enteredExcel ? 'PAID + HOD Signed' : 'ISSUED'}) & generated PDF. Online cloud sync retry queued (${res.error || 'offline'}).`,
+        isError: Boolean(pdfWarning && !res.ok),
       });
     } catch (err) {
       setBanner({
@@ -448,8 +467,24 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
           text: `Background Excel (.xlsx) generated for ${confirmedFilteredInvoices.length} confirmed Paid + HOD-Signed receipt(s): ${fileName}`,
         });
       }
+    } catch (err) {
+      setBanner({
+        text: err instanceof Error ? err.message : 'Failed to generate Excel workbook.',
+        isError: true,
+      });
     } finally {
       setExportingExcel(false);
+    }
+  };
+
+  const handleDownloadReceiptPdf = async (inv: ScrapSalesInvoice) => {
+    try {
+      await generateScrapSalesInvoicePdf(inv);
+    } catch (err) {
+      setBanner({
+        text: err instanceof Error ? err.message : 'Could not generate PDF receipt.',
+        isError: true,
+      });
     }
   };
 
@@ -534,14 +569,14 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
             </div>
             <div className="text-2xl font-black text-sky-300 mt-0.5">
               {confirmedAllInvoices
-                .reduce((acc, inv) => acc + inv.totalNetKg, 0)
+                .reduce((acc, inv) => acc + (Number(inv.totalNetKg) || 0), 0)
                 .toFixed(2)}{' '}
               <span className="text-xs font-semibold text-slate-400">kg</span>
             </div>
             <div className="text-[11px] text-slate-400">
               All Receipts Net Sale:{' '}
-              {invoices
-                .reduce((acc, inv) => acc + inv.totalNetKg, 0)
+              {safeInvoices
+                .reduce((acc, inv) => acc + (Number(inv.totalNetKg) || 0), 0)
                 .toFixed(2)}{' '}
               kg
             </div>
@@ -1114,7 +1149,7 @@ export const ScrapSalesView: React.FC<ScrapSalesViewProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => generateScrapSalesInvoicePdf(inv)}
+                        onClick={() => { void handleDownloadReceiptPdf(inv); }}
                         className="inline-flex items-center gap-1 rounded-lg bg-[#0F1E36] hover:bg-[#1b345c] border border-slate-700 px-3 py-1.5 text-[11px] font-bold text-white transition"
                       >
                         <Download className="h-3 w-3" />

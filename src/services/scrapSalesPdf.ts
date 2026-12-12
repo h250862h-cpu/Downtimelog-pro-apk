@@ -1,7 +1,8 @@
 import { jsPDF } from 'jspdf';
 import { ScrapSalesInvoice } from '../types';
-import { saveFileBlob } from './downtimeCalc';
+import { saveFileBlob, ymd } from './downtimeCalc';
 import { drawLgplastPdfHeader, ensureLgplastLogoLoaded } from './reportPdf';
+import { normalizeScrapSalesInvoice } from './scrapSalesStore';
 
 /**
  * Generates the official LG PLAST Recycling Scrap Sales Receipt PDF (Portrait A4):
@@ -12,9 +13,10 @@ import { drawLgplastPdfHeader, ensureLgplastLogoLoaded } from './reportPdf';
  *   2. Production HOD (Digitally signed in APK to confirm & log payment)
  *   3. Accounts Person Receiving Payment
  */
-export async function generateScrapSalesInvoicePdf(invoice: ScrapSalesInvoice) {
+export async function generateScrapSalesInvoicePdf(rawInvoice: ScrapSalesInvoice) {
   await ensureLgplastLogoLoaded();
 
+  const invoice = normalizeScrapSalesInvoice(rawInvoice) || rawInvoice;
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -23,7 +25,9 @@ export async function generateScrapSalesInvoicePdf(invoice: ScrapSalesInvoice) {
 
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
-  const receiptNo = invoice.receiptNo || invoice.invoiceNo;
+  const receiptNo = String(invoice.receiptNo || invoice.invoiceNo || invoice.id || 'RECEIPT');
+  const receiptDate = String(invoice.date || ymd(new Date()));
+  const receiptStatus = invoice.status === 'PAID' ? 'PAID' : 'ISSUED';
 
   // 1. Official LG PLAST Header Banner
   drawLgplastPdfHeader(
@@ -32,8 +36,8 @@ export async function generateScrapSalesInvoicePdf(invoice: ScrapSalesInvoice) {
     'LG PLAST (PVT) LTD  •  OFFICIAL RECYCLING SCRAP SALES RECEIPT',
     [
       `Receipt: ${receiptNo}`,
-      `Date: ${invoice.date}`,
-      `Status: ${invoice.status}`,
+      `Date: ${receiptDate}`,
+      `Status: ${receiptStatus}`,
     ]
   );
 
@@ -45,9 +49,9 @@ export async function generateScrapSalesInvoicePdf(invoice: ScrapSalesInvoice) {
   doc.setTextColor(30, 41, 59);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7.5);
-  doc.text(`Receipt No: ${receiptNo}  •  Status: ${invoice.status}`, 13, 38.7);
+  doc.text(`Receipt No: ${receiptNo}  •  Status: ${receiptStatus}`, 13, 38.7);
   doc.text(
-    `Date: ${invoice.date}  |  Currency: USD ($)`,
+    `Date: ${receiptDate}  |  Currency: USD ($)`,
     pageWidth - 13,
     38.7,
     { align: 'right' }
@@ -69,13 +73,13 @@ export async function generateScrapSalesInvoicePdf(invoice: ScrapSalesInvoice) {
 
   const detailFields: Array<[string, string]> = [
     ['Receipt Number', receiptNo],
-    ['Receipt Date', invoice.date],
-    ['Person Buying / Customer', invoice.buyerName || 'Walk-in / Cash Buyer'],
-    ['Buyer Contact / Phone', invoice.buyerPhone || 'N/A'],
-    ['Vehicle / Collection Reg', invoice.vehicleReg || 'N/A'],
-    ['Production HOD Confirm', invoice.signatures?.approvedBy?.name || invoice.paidConfirmedBy || 'Pending HOD'],
-    ['Payment Status', invoice.status === 'PAID' ? 'PAID (HOD CONFIRMED)' : 'ISSUED (AWAITING PAYMENT / HOD)'],
-    ['Remarks / Scale Ref', invoice.notes || 'Recycling scrap sale'],
+    ['Receipt Date', receiptDate],
+    ['Person Buying / Customer', String(invoice.buyerName || 'Walk-in / Cash Buyer')],
+    ['Buyer Contact / Phone', String(invoice.buyerPhone || 'N/A')],
+    ['Vehicle / Collection Reg', String(invoice.vehicleReg || 'N/A')],
+    ['Production HOD Confirm', String(invoice.signatures?.approvedBy?.name || invoice.paidConfirmedBy || 'Pending HOD')],
+    ['Payment Status', receiptStatus === 'PAID' ? 'PAID (HOD CONFIRMED)' : 'ISSUED (AWAITING PAYMENT / HOD)'],
+    ['Remarks / Scale Ref', String(invoice.notes || 'Recycling scrap sale')],
   ];
 
   let rowY = detailsY + 13.5;
@@ -255,10 +259,11 @@ export async function generateScrapSalesInvoicePdf(invoice: ScrapSalesInvoice) {
       doc.line(x + 4, sigY + 37, x + colWidth - 4, sigY + 37);
     }
 
-    const signedDate = cfg.slot?.signedAt
-      ? cfg.slot.signedAt.slice(0, 10)
+    const signedAtRaw = String(cfg.slot?.signedAt || '');
+    const signedDate = signedAtRaw
+      ? signedAtRaw.slice(0, 10)
       : cfg.slot?.signature
-      ? invoice.date
+      ? receiptDate
       : '';
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7);
@@ -283,5 +288,5 @@ export async function generateScrapSalesInvoicePdf(invoice: ScrapSalesInvoice) {
     { align: 'center' }
   );
 
-  saveFileBlob(`LGPLAST_Scrap_Sales_Receipt_${receiptNo}_${invoice.date}.pdf`, doc.output('blob'));
+  saveFileBlob(`LGPLAST_Scrap_Sales_Receipt_${receiptNo}_${receiptDate}.pdf`, doc.output('blob'));
 }

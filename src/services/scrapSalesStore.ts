@@ -8,6 +8,7 @@ import {
   clearFirestorePathBlockedByRules,
   db,
   deepSanitizeForFirestore,
+  ensureActiveStaffCloudClaim,
   ensureFirebaseAuth,
   getCollectionDocsServerFirst,
   getSafeMonotonicUpd,
@@ -26,6 +27,7 @@ import {
   ScrapSalesCategoryKey,
   ScrapSalesInvoice,
   ScrapSalesLineItem,
+  ScrapSalesSignatureSlot,
 } from '../types';
 import {
   SCRAP_SALES_CSV_SEED_MAX_UPD,
@@ -43,6 +45,168 @@ function round2(n: number): number {
 
 function round3(n: number): number {
   return Math.round((Number(n) || 0) * 1000) / 1000;
+}
+
+function normalizeScrapString(val: unknown, fallback: string = ''): string {
+  if (typeof val === 'string') return val;
+  if (typeof val === 'number') return Number.isFinite(val) ? String(val) : fallback;
+  if (typeof val === 'boolean') return val ? 'true' : 'false';
+  if (val && typeof val === 'object') {
+    const obj = val as Record<string, any>;
+    if (typeof obj.toDate === 'function') {
+      try {
+        const d = obj.toDate();
+        if (d instanceof Date && !Number.isNaN(d.getTime())) return d.toISOString();
+      } catch {}
+    }
+    if (typeof obj.seconds === 'number' && Number.isFinite(obj.seconds)) {
+      const d = new Date(obj.seconds * 1000);
+      if (!Number.isNaN(d.getTime())) return d.toISOString();
+    }
+  }
+  return fallback;
+}
+
+function normalizeScrapDateYmd(val: unknown, fallback: string = ''): string {
+  const s = normalizeScrapString(val, fallback).trim();
+  if (!s) return fallback;
+  const isoMatch = s.match(/^(\d{4}-\d{2}-\d{2})(?:T|$)/);
+  return (isoMatch ? isoMatch[1] : s).slice(0, 20);
+}
+
+function normalizeScrapNumber(val: unknown, fallback: number = 0): number {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : fallback;
+  if (typeof val === 'string' && val.trim() !== '') {
+    const parsed = Number(val);
+    return Number.isFinite(parsed) ? parsed : fallback;
+  }
+  return fallback;
+}
+
+function normalizeScrapOptionalNumber(val: unknown): number | undefined {
+  if (val === null || val === undefined || val === '') return undefined;
+  if (typeof val === 'number') return Number.isFinite(val) ? val : undefined;
+  if (typeof val === 'string' && val.trim() !== '') {
+    const parsed = Number(val);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  return undefined;
+}
+
+function normalizeScrapSignatureSlot(raw: unknown): ScrapSalesSignatureSlot {
+  if (!raw || typeof raw !== 'object') {
+    return { name: '', signature: undefined, signedAt: '' };
+  }
+  const src = raw as Record<string, any>;
+  const sig = normalizeScrapString(src.signature, '').trim();
+  const signedAt = normalizeScrapString(src.signedAt, '').trim();
+  return {
+    name: normalizeScrapString(src.name, '').trim(),
+    ...(sig ? { signature: sig } : {}),
+    signedAt,
+  };
+}
+
+function normalizeScrapLineItem(raw: unknown): ScrapSalesLineItem | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const src = raw as Record<string, any>;
+  const rawKey = normalizeScrapString(src.key, '').trim();
+  const validKey: ScrapSalesCategoryKey =
+    rawKey === 'colour_scrap' ||
+    rawKey === 'white_scrap' ||
+    rawKey === 'empty_bags' ||
+    rawKey === 'cut_dust' ||
+    rawKey === 'other_scrap'
+      ? rawKey
+      : 'other_scrap';
+  const catDefault = SCRAP_SALES_CATEGORIES.find((c) => c.key === validKey);
+  const name =
+    normalizeScrapString(src.name, catDefault?.name || 'OTHER SCRAP ITEMS').trim() ||
+    catDefault?.name ||
+    'OTHER SCRAP ITEMS';
+  return {
+    key: validKey,
+    name,
+    costPerKg: Math.max(0, normalizeScrapNumber(src.costPerKg, catDefault?.costPerKg ?? 0)),
+    qntyKg: Math.max(0, normalizeScrapNumber(src.qntyKg, 0)),
+    totalKg: Math.max(0, normalizeScrapNumber(src.totalKg, 0)),
+    totalCost: Math.max(0, normalizeScrapNumber(src.totalCost, 0)),
+  };
+}
+
+export function normalizeScrapSalesInvoice(
+  raw: unknown,
+  fallbackId?: string
+): ScrapSalesInvoice | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const src = raw as Record<string, any>;
+  const id = normalizeScrapString(src.id || fallbackId, '').trim();
+  if (!id) return null;
+
+  const date = normalizeScrapDateYmd(src.date, ymd(new Date())) || ymd(new Date());
+  const rawInvoiceNo = normalizeScrapString(src.invoiceNo, '').trim();
+  const rawReceiptNo = normalizeScrapString(src.receiptNo, '').trim();
+  const resolvedRef = (rawReceiptNo || rawInvoiceNo || id).slice(0, 60);
+  const receiptNo = resolvedRef.length >= 3 ? resolvedRef : `REC-SCR-${id.slice(0, 20)}`;
+  const invoiceNo =
+    rawInvoiceNo && rawInvoiceNo.length >= 3 ? rawInvoiceNo.slice(0, 60) : receiptNo;
+
+  const items: ScrapSalesLineItem[] = Array.isArray(src.items)
+    ? src.items
+        .map((it) => normalizeScrapLineItem(it))
+        .filter((it): it is ScrapSalesLineItem => Boolean(it))
+    : [];
+
+  const computedTotalQnty = round3(items.reduce((sum, it) => sum + it.qntyKg, 0));
+  const computedTotalNetKg = round3(items.reduce((sum, it) => sum + it.totalKg, 0));
+  const computedTotalCost = round2(items.reduce((sum, it) => sum + it.totalCost, 0));
+
+  const sigSrc = src.signatures && typeof src.signatures === 'object' ? src.signatures : {};
+  const statusStr = normalizeScrapString(src.status, 'ISSUED').trim().toUpperCase();
+  const status: 'ISSUED' | 'PAID' = statusStr === 'PAID' ? 'PAID' : 'ISSUED';
+
+  const buyerPhone = normalizeScrapString(src.buyerPhone, '').trim();
+  const vehicleReg = normalizeScrapString(src.vehicleReg, '').trim();
+  const notes = normalizeScrapString(src.notes, '').trim();
+  const paidConfirmedAt = normalizeScrapString(src.paidConfirmedAt, '').trim();
+  const paidConfirmedBy = normalizeScrapString(src.paidConfirmedBy, '').trim();
+  const upd = normalizeScrapNumber(src.upd, 1);
+  const sy = normalizeScrapOptionalNumber(src.sy);
+
+  return {
+    id,
+    receiptNo,
+    invoiceNo,
+    date,
+    buyerName:
+      normalizeScrapString(src.buyerName, 'CASH / WALK-IN BUYER').trim().slice(0, 150) ||
+      'CASH / WALK-IN BUYER',
+    ...(buyerPhone ? { buyerPhone } : {}),
+    ...(vehicleReg ? { vehicleReg } : {}),
+    ...(notes ? { notes } : {}),
+    items,
+    totalScrapQntyKg: Math.max(
+      0,
+      normalizeScrapNumber(src.totalScrapQntyKg, computedTotalQnty)
+    ),
+    totalNetKg: Math.max(0, normalizeScrapNumber(src.totalNetKg, computedTotalNetKg)),
+    totalCost: Math.max(0, normalizeScrapNumber(src.totalCost, computedTotalCost)),
+    preparedByName:
+      normalizeScrapString(src.preparedByName, 'Plant Operator').trim() || 'Plant Operator',
+    preparedByEmail: normalizeScrapString(src.preparedByEmail, '').trim(),
+    signatures: {
+      preparedBy: normalizeScrapSignatureSlot(sigSrc.preparedBy),
+      approvedBy: normalizeScrapSignatureSlot(sigSrc.approvedBy),
+      buyer: normalizeScrapSignatureSlot(sigSrc.buyer),
+    },
+    status,
+    ...(paidConfirmedAt ? { paidConfirmedAt } : {}),
+    ...(paidConfirmedBy ? { paidConfirmedBy } : {}),
+    ...(src.isHistoricalCsv ? { isHistoricalCsv: true } : {}),
+    createdAt: normalizeScrapString(src.createdAt, date || new Date().toISOString()),
+    upd,
+    ...(sy !== undefined ? { sy } : {}),
+  };
 }
 
 /**
@@ -137,17 +301,23 @@ function readStoredLiveInvoices(): ScrapSalesInvoice[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (inv: ScrapSalesInvoice) =>
-        inv && (!inv.isHistoricalCsv || (inv.upd || 0) > SCRAP_SALES_CSV_SEED_MAX_UPD)
-    );
+    return parsed
+      .map((inv: unknown) => normalizeScrapSalesInvoice(inv))
+      .filter(
+        (inv): inv is ScrapSalesInvoice =>
+          Boolean(inv) &&
+          (!inv!.isHistoricalCsv || (inv!.upd || 0) > SCRAP_SALES_CSV_SEED_MAX_UPD)
+      );
   } catch {
     return [];
   }
 }
 
 function readLocalInvoices(): ScrapSalesInvoice[] {
-  return mergeInvoices(SEEDED_SCRAP_SALES_INVOICES, readStoredLiveInvoices());
+  return mergeInvoices(
+    SEEDED_SCRAP_SALES_INVOICES.map((inv) => normalizeScrapSalesInvoice(inv) || inv),
+    readStoredLiveInvoices()
+  );
 }
 
 function saveLocalInvoices(items: ScrapSalesInvoice[]) {
@@ -280,18 +450,19 @@ export function getLocalScrapSalesInvoices(): ScrapSalesInvoice[] {
 }
 
 export function generateNextScrapReceiptNo(existing: ScrapSalesInvoice[], dateStr: string): string {
-  const compactDate = (dateStr || ymd(new Date())).replace(/-/g, '');
+  const safeList = Array.isArray(existing) ? existing.filter(Boolean) : [];
+  const compactDate = normalizeScrapDateYmd(dateStr, ymd(new Date())).replace(/-/g, '');
   const prefix = `REC-SCR-${compactDate}-`;
   let maxSeq = 0;
-  existing.forEach((i) => {
-    const ref = (i.receiptNo || i.invoiceNo || '').trim();
+  safeList.forEach((i) => {
+    const ref = normalizeScrapString(i?.receiptNo || i?.invoiceNo, '').trim();
     if (ref.startsWith(prefix)) {
       const seq = Number(ref.slice(prefix.length));
       if (Number.isFinite(seq) && seq > maxSeq) maxSeq = seq;
     }
   });
-  const legacyCount = existing.filter((i) =>
-    (i.invoiceNo || '').startsWith(`INV-SCR-${compactDate}-`)
+  const legacyCount = safeList.filter((i) =>
+    normalizeScrapString(i?.invoiceNo, '').startsWith(`INV-SCR-${compactDate}-`)
   ).length;
   return `${prefix}${String(Math.max(maxSeq, legacyCount) + 1).padStart(3, '0')}`;
 }
@@ -304,37 +475,45 @@ export async function saveScrapSalesInvoiceToFirebase(
   invoice: ScrapSalesInvoice,
   options?: { preserveUpd?: boolean }
 ): Promise<{ ok: boolean; error?: string }> {
-  const safeDate = (invoice.date || ymd(new Date())).trim().slice(0, 20);
-  const rawRef = (
-    invoice.receiptNo ||
-    invoice.invoiceNo ||
-    generateNextScrapReceiptNo(readLocalInvoices(), safeDate)
+  const normalizedInput = normalizeScrapSalesInvoice(invoice) || invoice;
+  const safeDate = normalizeScrapDateYmd(normalizedInput.date, ymd(new Date())).trim().slice(0, 20);
+  const rawRef = normalizeScrapString(
+    normalizedInput.receiptNo ||
+      normalizedInput.invoiceNo ||
+      generateNextScrapReceiptNo(readLocalInvoices(), safeDate),
+    ''
   )
     .trim()
     .slice(0, 60);
   const safeReceiptNo = rawRef.length >= 3 ? rawRef : `REC-SCR-${Date.now()}`;
-  const safeBuyerName = (invoice.buyerName || 'CASH / WALK-IN BUYER').trim().slice(0, 150) || 'CASH / WALK-IN BUYER';
-  const hodSigned = hasHodScrapSalesSignature(invoice);
+  const safeBuyerName =
+    normalizeScrapString(normalizedInput.buyerName, 'CASH / WALK-IN BUYER')
+      .trim()
+      .slice(0, 150) || 'CASH / WALK-IN BUYER';
+  const hodSigned = hasHodScrapSalesSignature(normalizedInput);
   const enforcedStatus: 'ISSUED' | 'PAID' =
-    invoice.status === 'PAID' && hodSigned ? 'PAID' : 'ISSUED';
+    normalizedInput.status === 'PAID' && hodSigned ? 'PAID' : 'ISSUED';
 
   const existingInvoices = readLocalInvoices();
-  const prevInvoice = existingInvoices.find((inv) => inv.id === invoice.id);
+  const prevInvoice = existingInvoices.find((inv) => inv.id === normalizedInput.id);
   const updated: ScrapSalesInvoice = {
-    ...invoice,
+    ...normalizedInput,
     receiptNo: safeReceiptNo,
     invoiceNo: safeReceiptNo,
     date: safeDate,
     buyerName: safeBuyerName,
-    totalScrapQntyKg: Math.max(0, Number(invoice.totalScrapQntyKg) || 0),
-    totalNetKg: Math.max(0, Number(invoice.totalNetKg) || 0),
-    totalCost: Math.max(0, Number(invoice.totalCost) || 0),
+    totalScrapQntyKg: Math.max(0, Number(normalizedInput.totalScrapQntyKg) || 0),
+    totalNetKg: Math.max(0, Number(normalizedInput.totalNetKg) || 0),
+    totalCost: Math.max(0, Number(normalizedInput.totalCost) || 0),
     status: enforcedStatus,
     paidConfirmedAt:
       enforcedStatus === 'PAID'
-        ? invoice.paidConfirmedAt || new Date().toISOString()
+        ? normalizedInput.paidConfirmedAt || new Date().toISOString()
         : undefined,
-    upd: options?.preserveUpd && invoice.upd ? invoice.upd : getSafeMonotonicUpd(prevInvoice?.upd),
+    upd:
+      options?.preserveUpd && normalizedInput.upd
+        ? normalizedInput.upd
+        : getSafeMonotonicUpd(prevInvoice?.upd),
     sy: 0,
   };
 
@@ -363,6 +542,7 @@ export async function saveScrapSalesInvoiceToFirebase(
   } catch (err: any) {
     if (isPermissionDeniedError(err)) {
       markFirestorePathBlockedByRules(SCRAP_SALES_COLLECTION);
+      ensureActiveStaffCloudClaim().catch(() => {});
       addPendingId(updated.id);
     } else if (isNonRetryableFirestoreError(err)) {
       removePendingId(updated.id);
@@ -410,8 +590,10 @@ export async function pollScrapSalesInvoices(): Promise<ScrapSalesInvoice[]> {
     clearFirestorePathBlockedByRules(SCRAP_SALES_COLLECTION);
     const remote: ScrapSalesInvoice[] = [];
     snap.forEach((d) => {
-      const raw = d.data() as ScrapSalesInvoice;
-      remote.push({ ...raw, id: d.id, sy: raw.sy || raw.upd || 1 });
+      const normalized = normalizeScrapSalesInvoice(d.data(), d.id);
+      if (normalized) {
+        remote.push({ ...normalized, sy: normalized.sy || normalized.upd || 1 });
+      }
     });
     const local = readLocalInvoices();
     const merged = queueMissingFromRemote(mergeInvoices(local, remote), remote);
@@ -421,6 +603,7 @@ export async function pollScrapSalesInvoices(): Promise<ScrapSalesInvoice[]> {
   } catch (err: any) {
     if (isPermissionDeniedError(err)) {
       markFirestorePathBlockedByRules(SCRAP_SALES_COLLECTION);
+      ensureActiveStaffCloudClaim().catch(() => {});
     }
     return readLocalInvoices();
   }
@@ -470,13 +653,13 @@ export function subscribeScrapSalesInvoices(
           clearFirestorePathBlockedByRules(SCRAP_SALES_COLLECTION);
           const remote: ScrapSalesInvoice[] = [];
           snap.forEach((d) => {
-            const raw = d.data() as ScrapSalesInvoice;
-            remote.push({
-              ...raw,
-              receiptNo: raw.receiptNo || raw.invoiceNo,
-              id: d.id,
-              sy: raw.sy || raw.upd || 1,
-            });
+            const normalized = normalizeScrapSalesInvoice(d.data(), d.id);
+            if (normalized) {
+              remote.push({
+                ...normalized,
+                sy: normalized.sy || normalized.upd || 1,
+              });
+            }
           });
           const local = readLocalInvoices();
           const mergedRaw = mergeInvoices(local, remote);
@@ -502,6 +685,7 @@ export function subscribeScrapSalesInvoices(
           }
           if (isPermissionDeniedError(err)) {
             markFirestorePathBlockedByRules(SCRAP_SALES_COLLECTION);
+            ensureActiveStaffCloudClaim().catch(() => {});
           }
           scheduleRetry();
         }
@@ -543,7 +727,10 @@ export function buildScrapSalesExcelWorkbook(
   invoices: ScrapSalesInvoice[],
   dateLabel?: string
 ): { wb: XLSX.WorkBook; filename: string } {
-  const confirmedInvoices = invoices.filter(isScrapSaleConfirmedForExcel);
+  const safeInvoices = (Array.isArray(invoices) ? invoices : [])
+    .map((inv) => normalizeScrapSalesInvoice(inv))
+    .filter((inv): inv is ScrapSalesInvoice => Boolean(inv));
+  const confirmedInvoices = safeInvoices.filter(isScrapSaleConfirmedForExcel);
   const wb = XLSX.utils.book_new();
 
   const summaryRows: any[][] = [
@@ -591,6 +778,7 @@ export function buildScrapSalesExcelWorkbook(
     const bag = items.find((i) => i.key === 'empty_bags');
     const dust = items.find((i) => i.key === 'cut_dust');
     const other = items.find((i) => i.key === 'other_scrap');
+    const paidAtText = normalizeScrapString(inv.paidConfirmedAt, '');
     summaryRows.push([
       inv.receiptNo || inv.invoiceNo,
       inv.date,
@@ -611,7 +799,7 @@ export function buildScrapSalesExcelWorkbook(
       inv.totalCost,
       inv.signatures?.approvedBy?.name || inv.paidConfirmedBy || 'Production HOD',
       inv.paidConfirmedBy || inv.signatures?.approvedBy?.name || 'Confirmed',
-      inv.paidConfirmedAt ? inv.paidConfirmedAt.slice(0, 16).replace('T', ' ') : inv.date,
+      paidAtText ? paidAtText.slice(0, 16).replace('T', ' ') : inv.date,
       inv.isHistoricalCsv ? 'PAID (CSV ARCHIVE)' : 'PAID (HOD SIGNED)',
       inv.notes || '',
     ]);

@@ -11,6 +11,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { ymd } from '../services/downtimeCalc';
+import { normalizeScrapSalesInvoice } from '../services/scrapSalesStore';
 import {
   PowerCutLog,
   QualityTrialReport,
@@ -74,8 +75,11 @@ export const OperationsPopupAlert: React.FC<OperationsPopupAlertProps> = ({
   const canConfirmScrapSale =
     isAdmin ||
     (Boolean(permissions.scrapSalesAccess) && Boolean(permissions.dispatchHODConfirm));
+  const safeScrapSales = (Array.isArray(scrapSalesInvoices) ? scrapSalesInvoices : [])
+    .map((inv) => normalizeScrapSalesInvoice(inv))
+    .filter((inv): inv is ScrapSalesInvoice => Boolean(inv));
   const pendingScrapSales = canConfirmScrapSale
-    ? scrapSalesInvoices.filter(
+    ? safeScrapSales.filter(
         (inv) => inv.status === 'ISSUED' && !dismissedKeys.includes(`OP_SCRAP_${inv.id}`)
       )
     : [];
@@ -239,8 +243,8 @@ export const OperationsPopupAlert: React.FC<OperationsPopupAlertProps> = ({
               {latest.vehicleReg ? ` · Reg ${latest.vehicleReg}` : ''}
             </div>
             <div className="text-slate-800 tabular-nums">
-              Chargeable Net: <b>{latest.totalNetKg.toFixed(1)} kg</b> · Total Cost:{' '}
-              <b className="text-emerald-700">${latest.totalCost.toFixed(2)}</b>
+              Chargeable Net: <b>{Number(latest.totalNetKg || 0).toFixed(1)} kg</b> · Total Cost:{' '}
+              <b className="text-emerald-700">${Number(latest.totalCost || 0).toFixed(2)}</b>
             </div>
             <div className="text-[11px] text-slate-500">
               Prepared by: <b>{latest.preparedByName}</b>

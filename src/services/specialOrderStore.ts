@@ -34,7 +34,14 @@ import {
   normalizeMachineName,
 } from '../types';
 import { saveDispatchEntryToFirebase } from './dispatchStore';
-import { saveFileBlob, ymd } from './downtimeCalc';
+import {
+  coerceSafeDateYmd,
+  coerceSafeNumber,
+  coerceSafeOptionalNumber,
+  coerceSafeString,
+  saveFileBlob,
+  ymd,
+} from './downtimeCalc';
 import { drawLgplastPdfHeader, ensureLgplastLogoLoaded } from './reportPdf';
 
 const ORDERS_STORAGE_KEY = 'lgplast_special_orders_v1';
@@ -117,14 +124,14 @@ function mergeById<T extends { id: string; upd?: number; deleted?: boolean }>(
   const newlyDeletedFromRemote: string[] = [];
   const map: Record<string, T> = {};
 
-  local.forEach((item) => {
-    if (!item?.id) return;
+  (Array.isArray(local) ? local : []).forEach((item) => {
+    if (!item || typeof item !== 'object' || !item.id) return;
     if (enforceDeletedTombstones && item.deleted) deletedSet.add(item.id);
     map[item.id] = item;
   });
 
-  remote.forEach((item) => {
-    if (!item?.id) return;
+  (Array.isArray(remote) ? remote : []).forEach((item) => {
+    if (!item || typeof item !== 'object' || !item.id) return;
     if (enforceDeletedTombstones && item.deleted) {
       deletedSet.add(item.id);
       newlyDeletedFromRemote.push(item.id);
@@ -256,10 +263,137 @@ function queueMissingSpecialOrderRecords<T extends { id: string; upd?: number; s
   return mutated ? next : merged;
 }
 
+function normalizeSpecialOrderSizeItem(raw: unknown): SpecialOrderSizeItem | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = raw as Record<string, any>;
+  const sizeLabel = coerceSafeString(r.sizeLabel, '').trim();
+  const productName = coerceSafeString(r.productName, '').trim();
+  if (!sizeLabel && !productName) return null;
+  return {
+    sizeLabel: sizeLabel || productName,
+    productName: productName || sizeLabel,
+    qty: coerceSafeNumber(r.qty, 0),
+    unitWeightKg: coerceSafeOptionalNumber(r.unitWeightKg),
+    totalWeightKg: coerceSafeOptionalNumber(r.totalWeightKg),
+  };
+}
+
+export function normalizeSpecialOrder(raw: unknown, fallbackId?: string): SpecialOrder | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = raw as Record<string, any>;
+  const id = coerceSafeString(r.id || fallbackId, '').trim();
+  if (!id) return null;
+  const statusStr = coerceSafeString(r.status, 'ACTIVE').trim().toUpperCase();
+  const status: SpecialOrder['status'] =
+    statusStr === 'READY_FOR_WH' || statusStr === 'COMPLETED' ? statusStr : 'ACTIVE';
+  const sizes = Array.isArray(r.sizes)
+    ? r.sizes.map((s: unknown) => coerceSafeString(s, '').trim()).filter(Boolean)
+    : [];
+  return {
+    ...(r as SpecialOrder),
+    id,
+    orderNo: coerceSafeString(r.orderNo, id) || id,
+    title: coerceSafeString(r.title, 'Special Order'),
+    productPrefix: coerceSafeString(r.productPrefix, 'GUM BOOT'),
+    machine: normalizeMachineName(coerceSafeString(r.machine, 'Gumboot Machine')) || 'Gumboot Machine',
+    sizes: sizes.length > 0 ? sizes : [...GUM_BOOT_SIZES],
+    status,
+    createdBy: coerceSafeString(r.createdBy, ''),
+    createdAt: coerceSafeString(r.createdAt, ''),
+    upd: coerceSafeNumber(r.upd, 1),
+  };
+}
+
+export function normalizeSpecialOrderProd(
+  raw: unknown,
+  fallbackId?: string
+): SpecialOrderFactoryProduction | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = raw as Record<string, any>;
+  const id = coerceSafeString(r.id || fallbackId, '').trim();
+  if (!id) return null;
+  const items = Array.isArray(r.items)
+    ? r.items.map(normalizeSpecialOrderSizeItem).filter((x): x is SpecialOrderSizeItem => Boolean(x))
+    : [];
+  const shiftStr = coerceSafeString(r.shift, 'Day').toLowerCase();
+  return {
+    ...(r as SpecialOrderFactoryProduction),
+    id,
+    batchNo: coerceSafeString(r.batchNo, id),
+    orderId: coerceSafeString(r.orderId, DEFAULT_GUM_BOOT_SPECIAL_ORDER.id),
+    orderNo: coerceSafeString(r.orderNo, ''),
+    orderTitle: coerceSafeString(r.orderTitle, ''),
+    date: coerceSafeDateYmd(r.date, ymd(new Date())),
+    shift: shiftStr.startsWith('n') ? 'Night' : 'Day',
+    machine: normalizeMachineName(coerceSafeString(r.machine, 'Gumboot Machine')) || 'Gumboot Machine',
+    rackOrTrolleyNo: coerceSafeString(r.rackOrTrolleyNo, ''),
+    items,
+    totalQty: coerceSafeNumber(r.totalQty, 0),
+    totalWeightKg: coerceSafeNumber(r.totalWeightKg, 0),
+    operatorName: coerceSafeString(r.operatorName, ''),
+    assistantName: coerceSafeString(r.assistantName, ''),
+    shiftInChargeName: coerceSafeString(r.shiftInChargeName, ''),
+    shiftInChargeSignature: coerceSafeString(r.shiftInChargeSignature, ''),
+    shiftSubmittedAt: coerceSafeString(r.shiftSubmittedAt, ''),
+    shiftSubmittedByEmail: coerceSafeString(r.shiftSubmittedByEmail, ''),
+    status: r.status === 'CONFIRMED_IN_FACTORY' ? 'CONFIRMED_IN_FACTORY' : 'PENDING_HOD_FACTORY',
+    upd: coerceSafeNumber(r.upd, 1),
+  };
+}
+
+export function normalizeSpecialOrderWh(
+  raw: unknown,
+  fallbackId?: string
+): SpecialOrderWhDispatch | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = raw as Record<string, any>;
+  const id = coerceSafeString(r.id || fallbackId, '').trim();
+  if (!id) return null;
+  const items = Array.isArray(r.items)
+    ? r.items.map(normalizeSpecialOrderSizeItem).filter((x): x is SpecialOrderSizeItem => Boolean(x))
+    : [];
+  const whReceivedItems = Array.isArray(r.whReceivedItems)
+    ? r.whReceivedItems
+        .map(normalizeSpecialOrderSizeItem)
+        .filter((x): x is SpecialOrderSizeItem => Boolean(x))
+    : undefined;
+  const shiftStr = coerceSafeString(r.shift, 'Day').toLowerCase();
+  return {
+    ...(r as SpecialOrderWhDispatch),
+    id,
+    dispatchRef: coerceSafeString(r.dispatchRef, id),
+    orderId: coerceSafeString(r.orderId, DEFAULT_GUM_BOOT_SPECIAL_ORDER.id),
+    orderNo: coerceSafeString(r.orderNo, ''),
+    orderTitle: coerceSafeString(r.orderTitle, ''),
+    date: coerceSafeDateYmd(r.date, ymd(new Date())),
+    shift: shiftStr.startsWith('n') ? 'Night' : 'Day',
+    machine: normalizeMachineName(coerceSafeString(r.machine, 'Gumboot Machine')) || 'Gumboot Machine',
+    trolleyNo: coerceSafeString(r.trolleyNo, ''),
+    items,
+    whReceivedItems,
+    totalRecordedQty: coerceSafeNumber(r.totalRecordedQty, 0),
+    totalRecordedWeightKg: coerceSafeNumber(r.totalRecordedWeightKg, 0),
+    operatorName: coerceSafeString(r.operatorName, ''),
+    assistantName: coerceSafeString(r.assistantName, ''),
+    shiftInChargeName: coerceSafeString(r.shiftInChargeName, ''),
+    shiftInChargeSignature: coerceSafeString(r.shiftInChargeSignature, ''),
+    shiftSubmittedAt: coerceSafeString(r.shiftSubmittedAt, ''),
+    shiftSubmittedByEmail: coerceSafeString(r.shiftSubmittedByEmail, ''),
+    status:
+      r.status === 'CONFIRMED' || r.status === 'PENDING_HOD' || r.status === 'PENDING_WH'
+        ? r.status
+        : 'PENDING_WH',
+    upd: coerceSafeNumber(r.upd, 1),
+  };
+}
+
 function ensureDefaultGumBootOrder(orders: SpecialOrder[]): SpecialOrder[] {
-  const hasDefault = orders.some((o) => o.id === DEFAULT_GUM_BOOT_SPECIAL_ORDER.id);
-  if (hasDefault) return orders;
-  return [DEFAULT_GUM_BOOT_SPECIAL_ORDER, ...orders];
+  const valid = (Array.isArray(orders) ? orders : []).filter(
+    (o): o is SpecialOrder => Boolean(o && typeof o === 'object' && o.id)
+  );
+  const hasDefault = valid.some((o) => o.id === DEFAULT_GUM_BOOT_SPECIAL_ORDER.id);
+  if (hasDefault) return valid;
+  return [DEFAULT_GUM_BOOT_SPECIAL_ORDER, ...valid];
 }
 
 // ======================================================
@@ -268,19 +402,28 @@ function ensureDefaultGumBootOrder(orders: SpecialOrder[]): SpecialOrder[] {
 
 function filterActiveRecords<T extends { id: string; deleted?: boolean }>(items: T[]): T[] {
   const deletedSet = readDeletedIdSet();
-  return items.filter((item) => item && !item.deleted && !deletedSet.has(item.id));
+  return (Array.isArray(items) ? items : []).filter(
+    (item) => item && typeof item === 'object' && item.id && !item.deleted && !deletedSet.has(item.id)
+  );
 }
 
 function readRawSpecialOrderProductions(): SpecialOrderFactoryProduction[] {
-  return readLocalList<SpecialOrderFactoryProduction>(PROD_STORAGE_KEY);
+  return readLocalList<unknown>(PROD_STORAGE_KEY)
+    .map((x) => normalizeSpecialOrderProd(x))
+    .filter((x): x is SpecialOrderFactoryProduction => Boolean(x));
 }
 
 function readRawSpecialOrderWhDispatches(): SpecialOrderWhDispatch[] {
-  return readLocalList<SpecialOrderWhDispatch>(WH_DISPATCH_STORAGE_KEY);
+  return readLocalList<unknown>(WH_DISPATCH_STORAGE_KEY)
+    .map((x) => normalizeSpecialOrderWh(x))
+    .filter((x): x is SpecialOrderWhDispatch => Boolean(x));
 }
 
 export function getLocalSpecialOrders(): SpecialOrder[] {
-  return ensureDefaultGumBootOrder(readLocalList<SpecialOrder>(ORDERS_STORAGE_KEY));
+  const normalized = readLocalList<unknown>(ORDERS_STORAGE_KEY)
+    .map((x) => normalizeSpecialOrder(x))
+    .filter((x): x is SpecialOrder => Boolean(x));
+  return ensureDefaultGumBootOrder(normalized);
 }
 
 export function getLocalSpecialOrderProductions(): SpecialOrderFactoryProduction[] {
@@ -567,7 +710,8 @@ export async function pollSpecialOrders(): Promise<SpecialOrder[]> {
     const remote: SpecialOrder[] = [];
     snap.forEach((d) => {
       const raw = d.data() as SpecialOrder & { sy?: number };
-      remote.push({ ...raw, id: d.id, sy: raw.sy || raw.upd || 1 } as SpecialOrder);
+      const norm = normalizeSpecialOrder({ ...raw, sy: raw.sy || raw.upd || 1 }, d.id);
+      if (norm) remote.push(norm);
     });
     const local = getLocalSpecialOrders();
     const mergedRaw = ensureDefaultGumBootOrder(mergeById(local, remote));
@@ -598,7 +742,8 @@ export async function pollSpecialOrderProductions(): Promise<SpecialOrderFactory
     const remote: SpecialOrderFactoryProduction[] = [];
     snap.forEach((d) => {
       const raw = d.data() as SpecialOrderFactoryProduction & { sy?: number };
-      remote.push({ ...raw, id: d.id, sy: raw.sy || raw.upd || 1 } as SpecialOrderFactoryProduction);
+      const norm = normalizeSpecialOrderProd({ ...raw, sy: raw.sy || raw.upd || 1 }, d.id);
+      if (norm) remote.push(norm);
     });
     const local = readRawSpecialOrderProductions();
     const mergedRaw = mergeById(local, remote, true, true);
@@ -624,7 +769,8 @@ export async function pollSpecialOrderWhDispatches(): Promise<SpecialOrderWhDisp
     const remote: SpecialOrderWhDispatch[] = [];
     snap.forEach((d) => {
       const raw = d.data() as SpecialOrderWhDispatch & { sy?: number };
-      remote.push({ ...raw, id: d.id, sy: raw.sy || raw.upd || 1 } as SpecialOrderWhDispatch);
+      const norm = normalizeSpecialOrderWh({ ...raw, sy: raw.sy || raw.upd || 1 }, d.id);
+      if (norm) remote.push(norm);
     });
     const local = readRawSpecialOrderWhDispatches();
     const mergedRaw = mergeById(local, remote, true, true);
@@ -681,7 +827,8 @@ export function subscribeSpecialOrders(onUpdate: (rows: SpecialOrder[]) => void)
           const remote: SpecialOrder[] = [];
           snap.forEach((d) => {
             const raw = d.data() as SpecialOrder & { sy?: number };
-            remote.push({ ...raw, id: d.id, sy: raw.sy || raw.upd || 1 } as SpecialOrder);
+            const norm = normalizeSpecialOrder({ ...raw, sy: raw.sy || raw.upd || 1 }, d.id);
+            if (norm) remote.push(norm);
           });
           const local = getLocalSpecialOrders();
           const mergedRaw = ensureDefaultGumBootOrder(mergeById(local, remote));
@@ -787,7 +934,8 @@ export function subscribeSpecialOrderProductions(
           const remote: SpecialOrderFactoryProduction[] = [];
           snap.forEach((d) => {
             const raw = d.data() as SpecialOrderFactoryProduction & { sy?: number };
-            remote.push({ ...raw, id: d.id, sy: raw.sy || raw.upd || 1 } as SpecialOrderFactoryProduction);
+            const norm = normalizeSpecialOrderProd({ ...raw, sy: raw.sy || raw.upd || 1 }, d.id);
+            if (norm) remote.push(norm);
           });
           const local = readRawSpecialOrderProductions();
           const mergedRaw = mergeById(local, remote, true, true);
@@ -888,7 +1036,8 @@ export function subscribeSpecialOrderWhDispatches(
           const remote: SpecialOrderWhDispatch[] = [];
           snap.forEach((d) => {
             const raw = d.data() as SpecialOrderWhDispatch & { sy?: number };
-            remote.push({ ...raw, id: d.id, sy: raw.sy || raw.upd || 1 } as SpecialOrderWhDispatch);
+            const norm = normalizeSpecialOrderWh({ ...raw, sy: raw.sy || raw.upd || 1 }, d.id);
+            if (norm) remote.push(norm);
           });
           const local = readRawSpecialOrderWhDispatches();
           const mergedRaw = mergeById(local, remote, true, true);

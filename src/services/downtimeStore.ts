@@ -31,7 +31,14 @@ import {
   normalizeMachineName,
 } from '../types';
 import { getActiveReporters } from './catalogConfigStore';
-import { dtl, ymd } from './downtimeCalc';
+import {
+  coerceSafeDateTime,
+  coerceSafeNumber,
+  coerceSafeString,
+  dtl,
+  toTimestamp,
+  ymd,
+} from './downtimeCalc';
 
 const LOG_KEY = 'dtlog';
 const MACH_KEY = 'dtmach';
@@ -60,21 +67,23 @@ export function isUserAdmin(email?: string | null): boolean {
   try {
     const raw = localStorage.getItem('dt_plant_users');
     if (raw) {
-      const users = JSON.parse(raw) as Array<{
-        email?: string;
-        displayName?: string;
-        role?: string;
-        status?: string;
-        revoked?: boolean;
-      }>;
-      const matched = users.find((u) => u.email?.trim().toLowerCase() === norm);
-      if (
-        matched &&
-        matched.status !== 'suspended' &&
-        !matched.revoked &&
-        (matched.role === 'Plant Administrator' || matched.role === 'Production HOD')
-      ) {
-        return true;
+      const users = JSON.parse(raw);
+      if (Array.isArray(users)) {
+        const matched = users.find(
+          (u) =>
+            u &&
+            typeof u === 'object' &&
+            typeof u.email === 'string' &&
+            u.email.trim().toLowerCase() === norm
+        );
+        if (
+          matched &&
+          matched.status !== 'suspended' &&
+          !matched.revoked &&
+          (matched.role === 'Plant Administrator' || matched.role === 'Production HOD')
+        ) {
+          return true;
+        }
       }
     }
   } catch {}
@@ -88,7 +97,10 @@ export function grantAdminPrivilege(_email: string) {
 // Helpers for localStorage machines
 export function getStoredCustomMachines(): string[] {
   try {
-    return JSON.parse(localStorage.getItem(MACH_KEY) || '[]');
+    const parsed = JSON.parse(localStorage.getItem(MACH_KEY) || '[]');
+    return Array.isArray(parsed)
+      ? parsed.map((m) => coerceSafeString(m, '').trim()).filter(Boolean)
+      : [];
   } catch {
     return [];
   }
@@ -102,7 +114,10 @@ export function setStoredCustomMachines(arr: string[]) {
 
 export function getStoredGoneMachines(): string[] {
   try {
-    return JSON.parse(localStorage.getItem(GONE_KEY) || '[]');
+    const parsed = JSON.parse(localStorage.getItem(GONE_KEY) || '[]');
+    return Array.isArray(parsed)
+      ? parsed.map((m) => coerceSafeString(m, '').trim()).filter(Boolean)
+      : [];
   } catch {
     return [];
   }
@@ -401,11 +416,42 @@ export function setCurrentReporterName(name: string) {
   } catch {}
 }
 
-export function normalizeDowntimeEntry(e: DowntimeEntry): DowntimeEntry {
+export function safeNormalizeDowntimeEntry(
+  raw: unknown,
+  fallbackId?: string
+): DowntimeEntry | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = raw as Record<string, any>;
+  const id = coerceSafeString(r.id || fallbackId, '').trim();
+  if (!id) return null;
+  const startStr = coerceSafeDateTime(r.start, '');
+  const startTs = toTimestamp(startStr);
+  const endStr = r.end ? coerceSafeDateTime(r.end, '') : '';
   return {
-    ...e,
-    m: normalizeMachineName(e.m),
-    upd: e.upd || new Date(e.start).getTime() || Date.now(),
+    ...(r as DowntimeEntry),
+    id,
+    m: normalizeMachineName(coerceSafeString(r.m, '')),
+    cat: (coerceSafeString(r.cat, 'Other') || 'Other') as DowntimeEntry['cat'],
+    start: startStr,
+    end: endStr,
+    reason: coerceSafeString(r.reason, ''),
+    rep: coerceSafeString(r.rep, ''),
+    upd: coerceSafeNumber(r.upd, Number.isFinite(startTs) ? startTs : Date.now()),
+  };
+}
+
+export function normalizeDowntimeEntry(e: DowntimeEntry): DowntimeEntry {
+  const safe = safeNormalizeDowntimeEntry(e, e?.id || `DT-${Date.now()}`);
+  if (safe) return safe;
+  return {
+    id: `DT-${Date.now()}`,
+    m: '',
+    cat: 'Other',
+    start: '',
+    end: '',
+    reason: '',
+    rep: '',
+    upd: Date.now(),
   };
 }
 
@@ -416,15 +462,21 @@ export function getStoredEntries(): DowntimeEntry[] {
     if (!raw) {
       return getInitialDemoEntries();
     }
-    const arr: DowntimeEntry[] = JSON.parse(raw);
-    return arr.map((e) => normalizeDowntimeEntry(e));
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr)) return getInitialDemoEntries();
+    return arr
+      .map((e) => safeNormalizeDowntimeEntry(e))
+      .filter((e): e is DowntimeEntry => Boolean(e));
   } catch {
     return getInitialDemoEntries();
   }
 }
 
 export function saveStoredEntries(entries: DowntimeEntry[]) {
-  safeLocalStorageSetItem(LOG_KEY, JSON.stringify(entries.map((e) => normalizeDowntimeEntry(e))));
+  const clean = (Array.isArray(entries) ? entries : [])
+    .map((e) => safeNormalizeDowntimeEntry(e))
+    .filter((e): e is DowntimeEntry => Boolean(e));
+  safeLocalStorageSetItem(LOG_KEY, JSON.stringify(clean));
 }
 
 export function getInitialDemoEntries(): DowntimeEntry[] {
@@ -738,12 +790,16 @@ export async function pollFirebaseEntries(
     lastSyncError = null;
     const remoteMap: Record<string, DowntimeEntry> = {};
     snapshot.forEach((docSnap) => {
-      const data = docSnap.data() as DowntimeEntry;
-      remoteMap[docSnap.id] = normalizeDowntimeEntry({
-        ...data,
-        id: docSnap.id,
-        sy: data.sy || data.upd || 1,
-      });
+      const data = docSnap.data() as Record<string, any>;
+      const norm = safeNormalizeDowntimeEntry(
+        {
+          ...data,
+          id: docSnap.id,
+          sy: data?.sy || data?.upd || 1,
+        },
+        docSnap.id
+      );
+      if (norm) remoteMap[docSnap.id] = norm;
     });
 
     const currentLocal = getStoredEntries();
@@ -825,12 +881,16 @@ export function subscribeFirebaseEntries(
           lastSyncError = null;
           const remoteMap: Record<string, DowntimeEntry> = {};
           snapshot.forEach((docSnap) => {
-            const data = docSnap.data() as DowntimeEntry;
-            remoteMap[docSnap.id] = normalizeDowntimeEntry({
-              ...data,
-              id: docSnap.id,
-              sy: data.sy || data.upd || 1,
-            });
+            const data = docSnap.data() as Record<string, any>;
+            const norm = safeNormalizeDowntimeEntry(
+              {
+                ...data,
+                id: docSnap.id,
+                sy: data?.sy || data?.upd || 1,
+              },
+              docSnap.id
+            );
+            if (norm) remoteMap[docSnap.id] = norm;
           });
 
           const currentLocal = getStoredEntries();

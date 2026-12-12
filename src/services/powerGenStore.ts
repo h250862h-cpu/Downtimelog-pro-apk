@@ -18,7 +18,19 @@ import {
   subscribeCloudSyncBus,
 } from '../firebase';
 import { DowntimeEntry, GeneratorLog, PowerCutLog } from '../types';
-import { dtl, fmtT, r2, saveFileBlob, toTimestamp } from './downtimeCalc';
+import {
+  coerceSafeDateTime,
+  coerceSafeDateYmd,
+  coerceSafeNumber,
+  coerceSafeOptionalNumber,
+  coerceSafeString,
+  dtl,
+  fmtT,
+  r2,
+  saveFileBlob,
+  toTimestamp,
+  ymd,
+} from './downtimeCalc';
 import { getStoredEntries, saveStoredEntries, syncEntryToFirebase } from './downtimeStore';
 
 const POWER_CUT_KEY = 'lgplast_power_cut_logs_v1';
@@ -32,11 +44,13 @@ const GENERATOR_LOG_COLLECTION = 'generator_logs';
 // ======================================================
 // DURATION & TIME HELPERS
 // ======================================================
-export function calcDurationMinutes(startIso: string, endIso?: string): number {
-  if (!startIso) return 0;
-  const startMs = toTimestamp(startIso);
-  const endMs = endIso && endIso.trim() ? toTimestamp(endIso) : Date.now();
-  if (!startMs || !endMs || endMs <= startMs) return 0;
+export function calcDurationMinutes(startIso: unknown, endIso?: unknown): number {
+  const sStr = coerceSafeDateTime(startIso, '');
+  if (!sStr) return 0;
+  const startMs = toTimestamp(sStr);
+  const eStr = coerceSafeDateTime(endIso, '');
+  const endMs = eStr ? toTimestamp(eStr) : Date.now();
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return 0;
   return Math.max(0, Math.round((endMs - startMs) / 60000));
 }
 
@@ -48,9 +62,9 @@ export function formatDurationHm(totalMinutes: number): string {
   return `${hrs}h ${String(rem).padStart(2, '0')}m`;
 }
 
-export function extractTimeLabel(dtLocal?: string): string {
-  if (!dtLocal) return '—';
-  const s = dtLocal.trim();
+export function extractTimeLabel(dtLocal?: unknown): string {
+  const s = coerceSafeDateTime(dtLocal, '').trim();
+  if (!s) return '—';
   const tIdx = s.indexOf('T');
   if (tIdx >= 0) return s.slice(tIdx + 1, tIdx + 6);
   if (/^\d{2}:\d{2}/.test(s)) return s.slice(0, 5);
@@ -65,7 +79,9 @@ function readList<T>(key: string): T[] {
     const raw = localStorage.getItem(key);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is T => Boolean(x && typeof x === 'object' && !Array.isArray(x)))
+      : [];
   } catch {
     return [];
   }
@@ -195,11 +211,76 @@ function mergeById<T extends { id: string; upd?: number }>(local: T[], remote: T
   return Object.values(map).sort((a, b) => (b.upd || 0) - (a.upd || 0));
 }
 
+export function normalizePowerCutLog(raw: unknown, fallbackId?: string): PowerCutLog | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = raw as Record<string, any>;
+  const id = coerceSafeString(r.id || fallbackId, '').trim();
+  if (!id) return null;
+  const timeOut = coerceSafeDateTime(r.timeOut ?? r.timeOff, '');
+  const timeBack = coerceSafeDateTime(r.timeBack, '');
+  const statusStr = coerceSafeString(r.status, '').trim().toUpperCase();
+  const status: 'ONGOING' | 'RESTORED' =
+    statusStr === 'RESTORED' || Boolean(timeBack) ? 'RESTORED' : 'ONGOING';
+  const dateStr = coerceSafeDateYmd(r.date, timeOut ? timeOut.slice(0, 10) : ymd(new Date()));
+  const shiftStr = coerceSafeString(r.shift, 'Day').toLowerCase();
+  return {
+    ...(r as PowerCutLog),
+    id,
+    date: dateStr,
+    shift: shiftStr.startsWith('n') ? 'Night' : 'Day',
+    timeOut: timeOut || `${dateStr}T07:30`,
+    timeBack,
+    durationMinutes: coerceSafeNumber(r.durationMinutes, 0),
+    affectedArea: coerceSafeString(r.affectedArea, 'Plant Floor'),
+    generatorUsed: Boolean(r.generatorUsed),
+    loggedBy: coerceSafeString(r.loggedBy, ''),
+    loggedByEmail: coerceSafeString(r.loggedByEmail, ''),
+    status,
+    createdAt: coerceSafeString(r.createdAt, ''),
+    updatedAt: coerceSafeString(r.updatedAt, ''),
+    upd: coerceSafeNumber(r.upd, 1),
+  };
+}
+
+export function normalizeGeneratorLog(raw: unknown, fallbackId?: string): GeneratorLog | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = raw as Record<string, any>;
+  const id = coerceSafeString(r.id || fallbackId, '').trim();
+  if (!id) return null;
+  const startTime = coerceSafeDateTime(r.startTime, '');
+  const stopTime = coerceSafeDateTime(r.stopTime, '');
+  const statusStr = coerceSafeString(r.status, '').trim().toUpperCase();
+  const status: 'RUNNING' | 'STOPPED' =
+    statusStr === 'STOPPED' || Boolean(stopTime) ? 'STOPPED' : 'RUNNING';
+  const dateStr = coerceSafeDateYmd(r.date, startTime ? startTime.slice(0, 10) : ymd(new Date()));
+  const shiftStr = coerceSafeString(r.shift, 'Day').toLowerCase();
+  return {
+    ...(r as GeneratorLog),
+    id,
+    date: dateStr,
+    shift: shiftStr.startsWith('n') ? 'Night' : 'Day',
+    startTime: startTime || `${dateStr}T07:30`,
+    startFuelLitres: coerceSafeNumber(r.startFuelLitres, 0),
+    stopTime,
+    stopFuelLitres: coerceSafeOptionalNumber(r.stopFuelLitres),
+    fuelUsedLitres: coerceSafeOptionalNumber(r.fuelUsedLitres),
+    durationMinutes: coerceSafeNumber(r.durationMinutes, 0),
+    operatorName: coerceSafeString(r.operatorName, ''),
+    loggedByEmail: coerceSafeString(r.loggedByEmail, ''),
+    status,
+    createdAt: coerceSafeString(r.createdAt, ''),
+    updatedAt: coerceSafeString(r.updatedAt, ''),
+    upd: coerceSafeNumber(r.upd, 1),
+  };
+}
+
 // ======================================================
 // 1. POWER CUT LOGS STORE
 // ======================================================
 export function getLocalPowerCutLogs(): PowerCutLog[] {
-  return readList<PowerCutLog>(POWER_CUT_KEY);
+  return readList<PowerCutLog>(POWER_CUT_KEY)
+    .map((x) => normalizePowerCutLog(x))
+    .filter((x): x is PowerCutLog => Boolean(x));
 }
 
 export async function savePowerCutLog(
@@ -285,7 +366,8 @@ export async function pollPowerCutLogs(): Promise<PowerCutLog[]> {
     const remote: PowerCutLog[] = [];
     snap.forEach((d) => {
       const raw = d.data() as PowerCutLog & { sy?: number };
-      remote.push({ ...raw, id: d.id, sy: raw.sy || raw.upd || 1 } as PowerCutLog);
+      const norm = normalizePowerCutLog({ ...raw, sy: raw.sy || raw.upd || 1 }, d.id);
+      if (norm) remote.push(norm);
     });
     const local = getLocalPowerCutLogs();
     const merged = queueMissingPowerGenRecords(POWER_CUT_PENDING_KEY, mergeById(local, remote), remote);
@@ -341,7 +423,8 @@ export function subscribePowerCutLogs(onUpdate: (logs: PowerCutLog[]) => void) {
           const remote: PowerCutLog[] = [];
           snap.forEach((d) => {
             const raw = d.data() as PowerCutLog & { sy?: number };
-            remote.push({ ...raw, id: d.id, sy: raw.sy || raw.upd || 1 } as PowerCutLog);
+            const norm = normalizePowerCutLog({ ...raw, sy: raw.sy || raw.upd || 1 }, d.id);
+            if (norm) remote.push(norm);
           });
           const local = getLocalPowerCutLogs();
           const mergedRaw = mergeById(local, remote);
@@ -402,7 +485,9 @@ export function subscribePowerCutLogs(onUpdate: (logs: PowerCutLog[]) => void) {
 // 2. GENERATOR START / STOP LOGS STORE + MACHINE LINKAGE
 // ======================================================
 export function getLocalGeneratorLogs(): GeneratorLog[] {
-  return readList<GeneratorLog>(GENERATOR_LOG_KEY);
+  return readList<GeneratorLog>(GENERATOR_LOG_KEY)
+    .map((x) => normalizeGeneratorLog(x))
+    .filter((x): x is GeneratorLog => Boolean(x));
 }
 
 export async function saveGeneratorLog(
@@ -681,7 +766,8 @@ export async function pollGeneratorLogs(): Promise<GeneratorLog[]> {
     const remote: GeneratorLog[] = [];
     snap.forEach((d) => {
       const raw = d.data() as GeneratorLog & { sy?: number };
-      remote.push({ ...raw, id: d.id, sy: raw.sy || raw.upd || 1 } as GeneratorLog);
+      const norm = normalizeGeneratorLog({ ...raw, sy: raw.sy || raw.upd || 1 }, d.id);
+      if (norm) remote.push(norm);
     });
     const local = getLocalGeneratorLogs();
     const merged = queueMissingPowerGenRecords(GENERATOR_LOG_PENDING_KEY, mergeById(local, remote), remote);
@@ -737,7 +823,8 @@ export function subscribeGeneratorLogs(onUpdate: (logs: GeneratorLog[]) => void)
           const remote: GeneratorLog[] = [];
           snap.forEach((d) => {
             const raw = d.data() as GeneratorLog & { sy?: number };
-            remote.push({ ...raw, id: d.id, sy: raw.sy || raw.upd || 1 } as GeneratorLog);
+            const norm = normalizeGeneratorLog({ ...raw, sy: raw.sy || raw.upd || 1 }, d.id);
+            if (norm) remote.push(norm);
           });
           const local = getLocalGeneratorLogs();
           const mergedRaw = mergeById(local, remote);
@@ -1023,8 +1110,8 @@ export function buildGeneratorWorkbook(
   toDate: string
 ): { wb: XLSX.WorkBook; filename: string } {
   const filtered = logs
-    .filter((l) => (!fromDate || l.date >= fromDate) && (!toDate || l.date <= toDate))
-    .sort((a, b) => (a.date + a.startTime).localeCompare(b.date + b.startTime));
+    .filter((l) => l && (!fromDate || (l.date || '') >= fromDate) && (!toDate || (l.date || '') <= toDate))
+    .sort((a, b) => `${a.date || ''}${a.startTime || ''}`.localeCompare(`${b.date || ''}${b.startTime || ''}`));
 
   const totalMins = filtered.reduce(
     (s, l) => s + (l.status === 'STOPPED' ? l.durationMinutes : calcDurationMinutes(l.startTime)),

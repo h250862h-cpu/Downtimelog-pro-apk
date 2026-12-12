@@ -31,7 +31,16 @@ import {
   SopProductionRecord,
   SopQcRecord,
 } from '../types';
-import { getSummaryRows, r2, saveFileBlob, ymd } from './downtimeCalc';
+import {
+  coerceSafeDateYmd,
+  coerceSafeNumber,
+  coerceSafeOptionalNumber,
+  coerceSafeString,
+  getSummaryRows,
+  r2,
+  saveFileBlob,
+  ymd,
+} from './downtimeCalc';
 import { calcDurationMinutes, extractTimeLabel, formatDurationHm } from './powerGenStore';
 import { getLinkedScrapAndWastageForDispatch } from './sopStore';
 
@@ -135,7 +144,9 @@ function readList<T>(key: string): T[] {
     const raw = localStorage.getItem(key);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is T => Boolean(x && typeof x === 'object' && !Array.isArray(x)))
+      : [];
   } catch {
     return [];
   }
@@ -246,11 +257,11 @@ function sanitizeObj<T extends Record<string, any>>(obj: T): T {
 
 function mergeById<T extends { id: string; upd?: number }>(local: T[], remote: T[]): T[] {
   const map: Record<string, T> = {};
-  local.forEach((x) => {
-    if (x?.id) map[x.id] = x;
+  (Array.isArray(local) ? local : []).forEach((x) => {
+    if (x && typeof x === 'object' && x.id) map[x.id] = x;
   });
-  remote.forEach((x) => {
-    if (!x?.id) return;
+  (Array.isArray(remote) ? remote : []).forEach((x) => {
+    if (!x || typeof x !== 'object' || !x.id) return;
     const prev = map[x.id];
     if (!prev || (x.upd || 0) >= (prev.upd || 0)) {
       map[x.id] = x;
@@ -259,18 +270,49 @@ function mergeById<T extends { id: string; upd?: number }>(local: T[], remote: T
   return Object.values(map).sort((a, b) => (b.upd || 0) - (a.upd || 0));
 }
 
-function normalizeUploadedHistoryEntry(e: DispatchEntry): DispatchEntry {
+function normalizeUploadedHistoryEntry(raw: unknown, fallbackId?: string): DispatchEntry {
+  const e = raw && typeof raw === 'object' ? (raw as Record<string, any>) : {};
+  const id = coerceSafeString(e.id || fallbackId, '').trim();
+  const date = coerceSafeDateYmd(e.date, '');
+  const shiftStr = coerceSafeString(e.shift, 'Day').toLowerCase();
   return {
-    ...e,
-    machine: normalizeMachineName(e.machine),
+    ...(e as DispatchEntry),
+    id,
+    date,
+    shift: shiftStr.startsWith('n') ? 'Night' : 'Day',
+    machine: normalizeMachineName(coerceSafeString(e.machine, '')),
+    product: coerceSafeString(e.product, ''),
+    trolleyNo: coerceSafeString(e.trolleyNo, ''),
+    recordedQty: coerceSafeNumber(e.recordedQty, 0),
+    operatorName: coerceSafeString(e.operatorName, ''),
+    assistantName: coerceSafeString(e.assistantName, ''),
+    shiftInChargeName: coerceSafeString(e.shiftInChargeName, ''),
+    shiftInChargeSignature: coerceSafeString(e.shiftInChargeSignature, ''),
+    shiftSubmittedAt: coerceSafeString(e.shiftSubmittedAt, ''),
+    shiftSubmittedByEmail: coerceSafeString(e.shiftSubmittedByEmail, ''),
+    status:
+      e.status === 'CONFIRMED' || e.status === 'PENDING_HOD' || e.status === 'PENDING_WH'
+        ? e.status
+        : 'CONFIRMED',
+    upd: coerceSafeNumber(e.upd, 1),
   };
 }
 
-function normalizePlanItem(item: ProductionPlanItem): ProductionPlanItem {
+function normalizePlanItem(raw: unknown, fallbackId?: string): ProductionPlanItem {
+  const item = raw && typeof raw === 'object' ? (raw as Record<string, any>) : {};
+  const id = coerceSafeString(item.id || fallbackId, '').trim();
+  const mach = coerceSafeString(item.machine, '').trim();
   return {
-    ...item,
-    machine: item.machine ? normalizeMachineName(item.machine) : undefined,
+    ...(item as ProductionPlanItem),
+    id,
+    month: coerceSafeString(item.month, ''),
+    product: coerceSafeString(item.product, ''),
+    machine: mach ? normalizeMachineName(mach) : undefined,
+    plannedQty: coerceSafeNumber(item.plannedQty, 0),
+    plannedKg: coerceSafeOptionalNumber(item.plannedKg),
     superseded: Boolean(item.superseded),
+    updatedAt: coerceSafeString(item.updatedAt, ''),
+    upd: coerceSafeNumber(item.upd, 1),
   };
 }
 
@@ -278,14 +320,16 @@ function normalizePlanItem(item: ProductionPlanItem): ProductionPlanItem {
 // UPLOADED HISTORICAL DISPATCH CONTINUATION STORE
 // ======================================================
 export function getLocalUploadedBackgroundDispatches(): DispatchEntry[] {
-  return readList<DispatchEntry>(HIST_UPLOAD_KEY).map(normalizeUploadedHistoryEntry);
+  return readList<DispatchEntry>(HIST_UPLOAD_KEY)
+    .map((x) => normalizeUploadedHistoryEntry(x))
+    .filter((x) => Boolean(x.id));
 }
 
 export async function saveUploadedBackgroundDispatchesBatch(
   rawEntries: DispatchEntry[]
 ): Promise<{ saved: number; cloudSynced: number }> {
   if (!rawEntries.length) return { saved: 0, cloudSynced: 0 };
-  const entries = rawEntries.map(normalizeUploadedHistoryEntry);
+  const entries = rawEntries.map((e) => normalizeUploadedHistoryEntry(e));
 
   const current = getLocalUploadedBackgroundDispatches();
   const merged = mergeById(current, entries);
@@ -405,7 +449,8 @@ export async function pollUploadedBackgroundDispatches(): Promise<DispatchEntry[
     const remote: DispatchEntry[] = [];
     snap.forEach((d) => {
       const raw = d.data() as DispatchEntry;
-      remote.push(normalizeUploadedHistoryEntry({ ...raw, id: d.id, sy: raw.sy || raw.upd || 1 }));
+      const norm = normalizeUploadedHistoryEntry({ ...raw, id: d.id, sy: raw?.sy || raw?.upd || 1 }, d.id);
+      if (norm.id) remote.push(norm);
     });
     const local = getLocalUploadedBackgroundDispatches();
     const merged = mergeById(local, remote);
@@ -465,7 +510,8 @@ export function subscribeUploadedBackgroundDispatches(
           const remote: DispatchEntry[] = [];
           snap.forEach((d) => {
             const raw = d.data() as DispatchEntry;
-            remote.push(normalizeUploadedHistoryEntry({ ...raw, id: d.id, sy: raw.sy || raw.upd || 1 }));
+            const norm = normalizeUploadedHistoryEntry({ ...raw, id: d.id, sy: raw?.sy || raw?.upd || 1 }, d.id);
+            if (norm.id) remote.push(norm);
           });
           const local = getLocalUploadedBackgroundDispatches();
           const merged = mergeById(local, remote);
@@ -534,9 +580,12 @@ export function mergeAllDispatchesWithBackground(
   const result: DispatchEntry[] = [];
 
   const pushUnique = (item: DispatchEntry) => {
-    if (!item || !item.id) return;
+    if (!item || typeof item !== 'object' || !item.id) return;
+    const safeDate = coerceSafeDateYmd(item.date, '');
+    const safeMachine = normalizeMachineName(item.machine);
+    const safeProduct = coerceSafeString(item.product, '').trim();
     // Key prevents duplicate stacking if user uploads the exact same CSV/Sheet1 rows
-    const sig = `${item.date}|${item.shift}|${normalizeMachineName(item.machine).toUpperCase()}|${(item.product || '').trim().toUpperCase()}|${item.recordedQty}|${item.trolleyNo}`;
+    const sig = `${safeDate}|${item.shift}|${safeMachine.toUpperCase()}|${safeProduct.toUpperCase()}|${item.recordedQty}|${item.trolleyNo}`;
     if (seenSig.has(item.id) || (item.isHistoricalBackground && seenSig.has(sig))) return;
     seenSig.add(item.id);
     if (!item.isHistoricalBackground) {
@@ -544,29 +593,35 @@ export function mergeAllDispatchesWithBackground(
     }
     result.push({
       ...item,
-      machine: normalizeMachineName(item.machine),
+      date: safeDate,
+      product: safeProduct,
+      machine: safeMachine,
     });
   };
 
   // Live first so user live entries always take precedence
-  liveDispatches.forEach(pushUnique);
-  uploadedBackground.forEach(pushUnique);
+  (Array.isArray(liveDispatches) ? liveDispatches : []).forEach(pushUnique);
+  (Array.isArray(uploadedBackground) ? uploadedBackground : []).forEach(pushUnique);
   builtIn.forEach(pushUnique);
 
-  return result.sort((a, b) => (b.date + (b.shiftSubmittedAt || '')).localeCompare(a.date + (a.shiftSubmittedAt || '')));
+  return result.sort((a, b) =>
+    `${b.date || ''}${coerceSafeString(b.shiftSubmittedAt, '')}`.localeCompare(
+      `${a.date || ''}${coerceSafeString(a.shiftSubmittedAt, '')}`
+    )
+  );
 }
 
 // ======================================================
 // MONTHLY PRODUCTION PLANNING STORE
 // ======================================================
 export function getLocalProductionPlans(): ProductionPlanItem[] {
-  return readList<ProductionPlanItem>(PLAN_STORAGE_KEY)
-    .map(normalizePlanItem)
-    .filter((p) => !p.superseded);
+  return getAllRawLocalProductionPlans().filter((p) => !p.superseded);
 }
 
 function getAllRawLocalProductionPlans(): ProductionPlanItem[] {
-  return readList<ProductionPlanItem>(PLAN_STORAGE_KEY).map(normalizePlanItem);
+  return readList<ProductionPlanItem>(PLAN_STORAGE_KEY)
+    .map((p) => normalizePlanItem(p))
+    .filter((p) => Boolean(p.id));
 }
 
 export async function saveProductionPlanItem(
@@ -923,7 +978,8 @@ export async function pollProductionPlans(): Promise<ProductionPlanItem[]> {
     const remote: ProductionPlanItem[] = [];
     snap.forEach((d) => {
       const raw = d.data() as ProductionPlanItem & { sy?: number };
-      remote.push(normalizePlanItem({ ...raw, id: d.id, sy: raw.sy || raw.upd || 1 } as ProductionPlanItem));
+      const norm = normalizePlanItem({ ...raw, id: d.id, sy: raw?.sy || raw?.upd || 1 } as ProductionPlanItem, d.id);
+      if (norm.id) remote.push(norm);
     });
     const local = getAllRawLocalProductionPlans();
     const merged = mergeById(local, remote);
@@ -981,7 +1037,8 @@ export function subscribeProductionPlans(onUpdate: (items: ProductionPlanItem[])
           const remote: ProductionPlanItem[] = [];
           snap.forEach((d) => {
             const raw = d.data() as ProductionPlanItem & { sy?: number };
-            remote.push(normalizePlanItem({ ...raw, id: d.id, sy: raw.sy || raw.upd || 1 } as ProductionPlanItem));
+            const norm = normalizePlanItem({ ...raw, id: d.id, sy: raw?.sy || raw?.upd || 1 } as ProductionPlanItem, d.id);
+            if (norm.id) remote.push(norm);
           });
           const local = getAllRawLocalProductionPlans();
           const merged = mergeById(local, remote);

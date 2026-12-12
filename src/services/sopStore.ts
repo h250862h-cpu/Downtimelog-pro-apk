@@ -31,7 +31,14 @@ import {
   SopScrapRecord,
   SopShiftHandoverRecord,
 } from '../types';
-import { saveFileBlob, ymd } from './downtimeCalc';
+import {
+  coerceSafeDateYmd,
+  coerceSafeNumber,
+  coerceSafeOptionalNumber,
+  coerceSafeString,
+  saveFileBlob,
+  ymd,
+} from './downtimeCalc';
 
 // ======================================================
 // STORAGE KEYS & FIRESTORE COLLECTIONS
@@ -64,7 +71,9 @@ function readLocalList<T>(key: string): T[] {
     const raw = localStorage.getItem(key);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is T => Boolean(x && typeof x === 'object' && !Array.isArray(x)))
+      : [];
   } catch {
     return [];
   }
@@ -111,14 +120,16 @@ function sanitizeForFirestore<T extends Record<string, any>>(obj: T): T {
 function mergeRecords<T extends { id: string; upd?: number }>(
   local: T[],
   remote: T[],
-  normalizeFn?: (item: T) => T
+  normalizeFn?: (item: T) => T | null
 ): T[] {
   const map: Record<string, T> = {};
-  local.forEach((raw) => {
+  (Array.isArray(local) ? local : []).forEach((raw) => {
+    if (!raw || typeof raw !== 'object') return;
     const item = normalizeFn ? normalizeFn(raw) : raw;
     if (item && item.id) map[item.id] = item;
   });
-  remote.forEach((raw) => {
+  (Array.isArray(remote) ? remote : []).forEach((raw) => {
+    if (!raw || typeof raw !== 'object') return;
     const item = normalizeFn ? normalizeFn(raw) : raw;
     if (!item || !item.id) return;
     const existing = map[item.id];
@@ -133,10 +144,19 @@ function createCollectionStore<T extends { id: string; upd?: number; sy?: number
   storageKey: string,
   pendingKey: string,
   collectionName: string,
-  normalizeFn?: (item: T) => T
+  normalizeFn?: (item: T) => T | null
 ) {
-  const norm = (item: T): T => (normalizeFn ? normalizeFn(item) : item);
-  const getLocal = () => readLocalList<T>(storageKey).map(norm);
+  const norm = (item: unknown): T | null => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+    const res = normalizeFn ? normalizeFn(item as T) : (item as T);
+    return res && typeof res === 'object' && typeof res.id === 'string' && res.id.trim()
+      ? res
+      : null;
+  };
+  const getLocal = (): T[] =>
+    readLocalList<T>(storageKey)
+      .map(norm)
+      .filter((x): x is T => Boolean(x));
 
   const repair = (): number => {
     try {
@@ -209,11 +229,15 @@ function createCollectionStore<T extends { id: string; upd?: number; sy?: number
   ): Promise<{ ok: boolean; error?: string }> => {
     const local = getLocal();
     const prevItem = local.find((x) => x.id === item.id);
-    const updatedItem: T = norm({
+    const normalizedItem = norm({
       ...item,
       upd: options?.preserveUpd && item.upd ? item.upd : getSafeMonotonicUpd(prevItem?.upd),
       sy: 0,
     });
+    if (!normalizedItem) {
+      return { ok: false, error: `Invalid ${collectionName} record` };
+    }
+    const updatedItem: T = normalizedItem;
 
     const idx = local.findIndex((x) => x.id === updatedItem.id);
     const nextLocal = [...local];
@@ -264,13 +288,15 @@ function createCollectionStore<T extends { id: string; upd?: number; sy?: number
   ): Promise<{ saved: number; cloudSynced: number }> => {
     if (!items.length) return { saved: 0, cloudSynced: 0 };
     const now = Date.now();
-    const prepared = items.map((item, idx) =>
-      norm({
-        ...item,
-        upd: options?.preserveUpd && item.upd ? item.upd : now + idx,
-        sy: 0,
-      })
-    );
+    const prepared = items
+      .map((item, idx) =>
+        norm({
+          ...item,
+          upd: options?.preserveUpd && item.upd ? item.upd : now + idx,
+          sy: 0,
+        })
+      )
+      .filter((x): x is T => Boolean(x));
 
     const local = getLocal();
     const map = new Map<string, T>();
@@ -368,7 +394,8 @@ function createCollectionStore<T extends { id: string; upd?: number; sy?: number
       const remote: T[] = [];
       snap.forEach((d) => {
         const raw = d.data() as T;
-        remote.push(norm({ ...raw, id: d.id, sy: raw.sy || raw.upd || 1 }));
+        const n = norm({ ...raw, id: d.id, sy: raw.sy || raw.upd || 1 });
+        if (n) remote.push(n);
       });
       const local = getLocal();
       const merged = queueMissingFromRemote(mergeRecords(local, remote, normalizeFn), remote);
@@ -429,7 +456,8 @@ function createCollectionStore<T extends { id: string; upd?: number; sy?: number
             const remote: T[] = [];
             snapshot.forEach((d) => {
               const raw = d.data() as T;
-              remote.push(norm({ ...raw, id: d.id, sy: raw.sy || raw.upd || 1 }));
+              const n = norm({ ...raw, id: d.id, sy: raw.sy || raw.upd || 1 });
+              if (n) remote.push(n);
             });
             const local = getLocal();
             const mergedRaw = mergeRecords(local, remote, normalizeFn);
@@ -487,24 +515,136 @@ function createCollectionStore<T extends { id: string; upd?: number; sy?: number
   return { getLocal, save, saveBatch, flush, poll, subscribe, repair };
 }
 
-const prodStore = createCollectionStore<SopProductionRecord>(PROD_KEY, PROD_PENDING_KEY, PROD_COLLECTION, (r) => ({
-  ...r,
-  machine: normalizeMachineName(r.machine),
-}));
-const qcStore = createCollectionStore<SopQcRecord>(QC_KEY, QC_PENDING_KEY, QC_COLLECTION, (q) => ({
-  ...q,
-  machine: normalizeMachineName(q.machine),
-}));
-const scrapStore = createCollectionStore<SopScrapRecord>(SCRAP_KEY, SCRAP_PENDING_KEY, SCRAP_COLLECTION, (s) => ({
-  ...s,
-  machine: normalizeMachineName(s.machine),
-  mixerMachine: s.mixerMachine ? normalizeMachineName(s.mixerMachine) : undefined,
-}));
-const mixingStore = createCollectionStore<SopMixingReport>(MIXING_KEY, MIXING_PENDING_KEY, MIXING_COLLECTION, (m) => ({
-  ...m,
-  machine: normalizeMachineName(m.machine),
-}));
-const handoverStore = createCollectionStore<SopShiftHandoverRecord>(HANDOVER_KEY, HANDOVER_PENDING_KEY, HANDOVER_COLLECTION);
+const normalizeShiftVal = (val: unknown): 'Day' | 'Night' =>
+  coerceSafeString(val, 'Day').trim().toLowerCase().startsWith('n') ? 'Night' : 'Day';
+
+const prodStore = createCollectionStore<SopProductionRecord>(PROD_KEY, PROD_PENDING_KEY, PROD_COLLECTION, (raw) => {
+  const r = raw as Record<string, any>;
+  const id = coerceSafeString(r.id, '').trim();
+  if (!id) return null;
+  return {
+    ...(r as SopProductionRecord),
+    id,
+    date: coerceSafeDateYmd(r.date, ymd(new Date())),
+    shift: normalizeShiftVal(r.shift),
+    dept: coerceSafeString(r.dept, 'Extrusion'),
+    machine: normalizeMachineName(coerceSafeString(r.machine, '')),
+    operator: coerceSafeString(r.operator, ''),
+    assistant: coerceSafeString(r.assistant, ''),
+    product: coerceSafeString(r.product, ''),
+    qty: coerceSafeOptionalNumber(r.qty),
+    prodKg: coerceSafeNumber(r.prodKg, 0),
+    scrapKg: coerceSafeNumber(r.scrapKg, 0),
+    wastageCdKg: coerceSafeNumber(r.wastageCdKg, 0),
+    source: r.source === 'WHATSAPP_PARSER' ? 'WHATSAPP_PARSER' : 'MANUAL',
+    loggedBy: coerceSafeString(r.loggedBy, ''),
+    upd: coerceSafeNumber(r.upd, 1),
+  };
+});
+
+const qcStore = createCollectionStore<SopQcRecord>(QC_KEY, QC_PENDING_KEY, QC_COLLECTION, (raw) => {
+  const q = raw as Record<string, any>;
+  const id = coerceSafeString(q.id, '').trim();
+  if (!id) return null;
+  return {
+    ...(q as SopQcRecord),
+    id,
+    date: coerceSafeDateYmd(q.date, ymd(new Date())),
+    shift: normalizeShiftVal(q.shift),
+    machine: normalizeMachineName(coerceSafeString(q.machine, '')),
+    product: coerceSafeString(q.product, ''),
+    dropBend: coerceSafeString(q.dropBend, 'Pass') || 'Pass',
+    fitting: coerceSafeString(q.fitting, 'Pass') || 'Pass',
+    color: coerceSafeString(q.color, 'Pass') || 'Pass',
+    source: q.source === 'WHATSAPP_PARSER' ? 'WHATSAPP_PARSER' : 'MANUAL',
+    loggedBy: coerceSafeString(q.loggedBy, ''),
+    upd: coerceSafeNumber(q.upd, 1),
+  };
+});
+
+const scrapStore = createCollectionStore<SopScrapRecord>(SCRAP_KEY, SCRAP_PENDING_KEY, SCRAP_COLLECTION, (raw) => {
+  const s = raw as Record<string, any>;
+  const id = coerceSafeString(s.id, '').trim();
+  if (!id) return null;
+  const mixer = coerceSafeString(s.mixerMachine, '').trim();
+  return {
+    ...(s as SopScrapRecord),
+    id,
+    date: coerceSafeDateYmd(s.date, ymd(new Date())),
+    time: coerceSafeString(s.time, ''),
+    shift: normalizeShiftVal(s.shift),
+    shiftInCharge: coerceSafeString(s.shiftInCharge, ''),
+    machine: normalizeMachineName(coerceSafeString(s.machine, '')),
+    product: coerceSafeString(s.product, ''),
+    sentByAssistant: coerceSafeString(s.sentByAssistant, ''),
+    scrapKg: coerceSafeNumber(s.scrapKg, 0),
+    assignedRecycler: coerceSafeString(s.assignedRecycler, ''),
+    sentAt: coerceSafeString(s.sentAt, ''),
+    sentByEmail: coerceSafeString(s.sentByEmail, ''),
+    mixerMachine: mixer ? normalizeMachineName(mixer) : undefined,
+    status:
+      s.status === 'RECEIVED_BY_RECYCLING' ||
+      s.status === 'PROCESSED_FOR_MIXER' ||
+      s.status === 'RECEIVED_BY_MIXER'
+        ? s.status
+        : 'SENT_TO_RECYCLING',
+    upd: coerceSafeNumber(s.upd, 1),
+  };
+});
+
+const mixingStore = createCollectionStore<SopMixingReport>(MIXING_KEY, MIXING_PENDING_KEY, MIXING_COLLECTION, (raw) => {
+  const m = raw as Record<string, any>;
+  const id = coerceSafeString(m.id, '').trim();
+  if (!id) return null;
+  return {
+    ...(m as SopMixingReport),
+    id,
+    date: coerceSafeDateYmd(m.date, ymd(new Date())),
+    time: coerceSafeString(m.time, ''),
+    shift: normalizeShiftVal(m.shift),
+    machine: normalizeMachineName(coerceSafeString(m.machine, '')),
+    mixerName: coerceSafeString(m.mixerName, ''),
+    assistantName: coerceSafeString(m.assistantName, ''),
+    linkedScrapIds: Array.isArray(m.linkedScrapIds)
+      ? m.linkedScrapIds.map((x: unknown) => coerceSafeString(x, '')).filter(Boolean)
+      : [],
+    scrapReceivedFromRecyclingKg: coerceSafeNumber(m.scrapReceivedFromRecyclingKg, 0),
+    whReservedMaterialKg: coerceSafeNumber(m.whReservedMaterialKg, 0),
+    whMaterialUsedKg: coerceSafeNumber(m.whMaterialUsedKg, 0),
+    scrapUsedInMixingKg: coerceSafeNumber(m.scrapUsedInMixingKg, 0),
+    sweepingMaterialKg: coerceSafeNumber(m.sweepingMaterialKg, 0),
+    batchesMixed: coerceSafeNumber(m.batchesMixed, 0),
+    pendingMix: coerceSafeNumber(m.pendingMix, 0),
+    endOfMixingStockKg: coerceSafeNumber(m.endOfMixingStockKg, 0),
+    status: m.status === 'HOD_CONFIRMED' ? 'HOD_CONFIRMED' : 'PENDING_HOD',
+    loggedByEmail: coerceSafeString(m.loggedByEmail, ''),
+    submittedAt: coerceSafeString(m.submittedAt, ''),
+    upd: coerceSafeNumber(m.upd, 1),
+  };
+});
+
+const handoverStore = createCollectionStore<SopShiftHandoverRecord>(HANDOVER_KEY, HANDOVER_PENDING_KEY, HANDOVER_COLLECTION, (raw) => {
+  const h = raw as Record<string, any>;
+  const id = coerceSafeString(h.id, '').trim();
+  if (!id) return null;
+  return {
+    ...(h as SopShiftHandoverRecord),
+    id,
+    date: coerceSafeDateYmd(h.date, ymd(new Date())),
+    shift: normalizeShiftVal(h.shift),
+    inCharge: coerceSafeString(h.inCharge, ''),
+    totalProdKg: coerceSafeNumber(h.totalProdKg, 0),
+    totalScrapKg: coerceSafeNumber(h.totalScrapKg, 0),
+    scrapPct: coerceSafeNumber(h.scrapPct, 0),
+    breakdownNotes: coerceSafeString(h.breakdownNotes, ''),
+    silo1Kg: coerceSafeNumber(h.silo1Kg, 0),
+    silo2Kg: coerceSafeNumber(h.silo2Kg, 0),
+    silo3Kg: coerceSafeNumber(h.silo3Kg, 0),
+    silo4Kg: coerceSafeNumber(h.silo4Kg, 0),
+    loggedBy: coerceSafeString(h.loggedBy, ''),
+    upd: coerceSafeNumber(h.upd, 1),
+  };
+});
 
 let qcCsvSeedChecked = false;
 function ensureQcCsvSeeded() {
@@ -517,7 +657,14 @@ function ensureQcCsvSeeded() {
       const merged = mergeRecords(
         SEEDED_QC_RECORDS,
         existing,
-        (q) => ({ ...q, machine: normalizeMachineName(q.machine) })
+        (q) =>
+          q && typeof q === 'object' && q.id
+            ? {
+                ...q,
+                date: coerceSafeDateYmd(q.date, ymd(new Date())),
+                machine: normalizeMachineName(coerceSafeString(q.machine, '')),
+              }
+            : null
       );
       writeLocalList(QC_KEY, merged);
       localStorage.setItem(QC_CSV_SEED_VERSION, '1');
@@ -709,8 +856,9 @@ export function getSopQcHistorySummary(records: SopQcRecord[]) {
 // ======================================================
 // NORMALIZATION & DISPATCH <-> PRODUCTION SCRAP/WASTAGE LINK
 // ======================================================
-export function normalizeToIsoDate(raw: string): string {
-  const trimmed = (raw || '').trim();
+export function normalizeToIsoDate(raw: string | unknown): string {
+  const safe = coerceSafeDateYmd(raw, '');
+  const trimmed = safe.trim();
   if (!trimmed) return ymd(new Date());
   if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
 

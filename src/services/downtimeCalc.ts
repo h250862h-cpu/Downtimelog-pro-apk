@@ -25,32 +25,116 @@ export function getCurrentShift(d: Date = new Date()): { shift: 'Day' | 'Night';
   };
 }
 
-export function fmtT(s?: string | number | Date | null): string {
+export function coerceSafeString(val: unknown, fallback: string = ''): string {
+  if (typeof val === 'string') return val;
+  if (typeof val === 'number') return Number.isFinite(val) ? String(val) : fallback;
+  if (typeof val === 'boolean') return val ? 'true' : 'false';
+  if (val instanceof Date && !Number.isNaN(val.getTime())) return val.toISOString();
+  if (val && typeof val === 'object') {
+    const obj = val as Record<string, any>;
+    if (typeof obj.toDate === 'function') {
+      try {
+        const d = obj.toDate();
+        if (d instanceof Date && !Number.isNaN(d.getTime())) return d.toISOString();
+      } catch {}
+    }
+    if (typeof obj.seconds === 'number' && Number.isFinite(obj.seconds)) {
+      const d = new Date(obj.seconds * 1000);
+      if (!Number.isNaN(d.getTime())) return d.toISOString();
+    }
+  }
+  return fallback;
+}
+
+export function coerceSafeDateYmd(val: unknown, fallback: string = ''): string {
+  const s = coerceSafeString(val, fallback).trim();
+  if (!s) return fallback;
+  const isoMatch = s.match(/^(\d{4}-\d{2}-\d{2})(?:[T ]|$)/);
+  return isoMatch ? isoMatch[1] : s;
+}
+
+export function coerceSafeDateTime(val: unknown, fallback: string = ''): string {
+  if (val instanceof Date && !Number.isNaN(val.getTime())) return dtl(val);
+  if (val && typeof val === 'object') {
+    const obj = val as Record<string, any>;
+    if (typeof obj.toDate === 'function') {
+      try {
+        const d = obj.toDate();
+        if (d instanceof Date && !Number.isNaN(d.getTime())) return dtl(d);
+      } catch {}
+    }
+    if (typeof obj.seconds === 'number' && Number.isFinite(obj.seconds)) {
+      const d = new Date(obj.seconds * 1000);
+      if (!Number.isNaN(d.getTime())) return dtl(d);
+    }
+  }
+  const s = coerceSafeString(val, fallback).trim();
+  return s || fallback;
+}
+
+export function coerceSafeNumber(val: unknown, fallback: number = 0): number {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : fallback;
+  if (typeof val === 'string' && val.trim() !== '') {
+    const parsed = Number(val);
+    return Number.isFinite(parsed) ? parsed : fallback;
+  }
+  return fallback;
+}
+
+export function coerceSafeOptionalNumber(val: unknown): number | undefined {
+  if (val === null || val === undefined || val === '') return undefined;
+  if (typeof val === 'number') return Number.isFinite(val) ? val : undefined;
+  if (typeof val === 'string' && val.trim() !== '') {
+    const parsed = Number(val);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  return undefined;
+}
+
+export function fmtT(s?: string | number | Date | null | Record<string, any>): string {
   if (!s) return '-';
-  const d = s instanceof Date ? s : new Date(s);
-  if (isNaN(d.getTime())) return String(s);
+  let d: Date;
+  if (s instanceof Date) {
+    d = s;
+  } else if (typeof s === 'object') {
+    d = new Date(coerceSafeString(s, ''));
+  } else {
+    d = new Date(s);
+  }
+  if (isNaN(d.getTime())) return coerceSafeString(s, '-');
   return ymd(d) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
 }
 
 export function r2(x: number): number {
-  return Math.round(x * 100) / 100;
+  return Math.round((Number(x) || 0) * 100) / 100;
 }
 
-export function toTimestamp(s: string | number | Date): number {
+export function toTimestamp(s: string | number | Date | Record<string, any> | null | undefined): number {
+  if (!s) return NaN;
+  if (s instanceof Date) return s.getTime();
+  if (typeof s === 'number') return s;
+  if (typeof s === 'object') {
+    const str = coerceSafeString(s, '');
+    return str ? new Date(str).getTime() : NaN;
+  }
   return new Date(s).getTime();
 }
 
 export function getCatCode(cat: string): 'bd' | 'co' | 'ot' {
-  if (cat === 'Breakdown') return 'bd';
-  if (cat.startsWith('Changeover')) return 'co';
+  const safeCat = typeof cat === 'string' ? cat : '';
+  if (safeCat === 'Breakdown') return 'bd';
+  if (safeCat.startsWith('Changeover')) return 'co';
   return 'ot';
 }
 
 export function getOpenEntry(m: string, entries: DowntimeEntry[]): DowntimeEntry | null {
   const target = normalizeMachineName(m).toLowerCase();
+  if (!Array.isArray(entries)) return null;
   for (let i = 0; i < entries.length; i++) {
-    if (normalizeMachineName(entries[i].m).toLowerCase() === target && !entries[i].end && !entries[i].del) {
-      return entries[i];
+    const item = entries[i];
+    if (!item || typeof item !== 'object') continue;
+    if (normalizeMachineName(item.m).toLowerCase() === target && !item.end && !item.del) {
+      return item;
     }
   }
   return null;
@@ -78,7 +162,8 @@ export function calculateDayStats(
   const intervals: [number, number][] = [];
 
   const target = normalizeMachineName(m).toLowerCase();
-  entries.forEach((e) => {
+  (Array.isArray(entries) ? entries : []).forEach((e) => {
+    if (!e || typeof e !== 'object') return;
     if (normalizeMachineName(e.m).toLowerCase() !== target || e.del) return;
     const s = toTimestamp(e.start);
     if (!Number.isFinite(s)) return;

@@ -213,7 +213,8 @@ const WORD_NUM_REPLACEMENTS: Array<[RegExp, string]> = [
 ];
 
 export function normalizeMachineName(raw?: string): string {
-  const clean = (raw || '').trim().replace(/\s+/g, ' ');
+  const rawStr = typeof raw === 'string' ? raw : raw == null ? '' : String(raw);
+  const clean = rawStr.trim().replace(/\s+/g, ' ');
   if (!clean) return '';
 
   const lower = clean.toLowerCase();

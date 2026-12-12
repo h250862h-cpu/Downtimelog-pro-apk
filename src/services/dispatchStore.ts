@@ -21,7 +21,14 @@ import {
 } from '../firebase';
 import { DispatchEntry, normalizeMachineName, SopProductionRecord } from '../types';
 import { getActiveStaffRoster } from './catalogConfigStore';
-import { saveFileBlob, ymd } from './downtimeCalc';
+import {
+  coerceSafeDateYmd,
+  coerceSafeNumber,
+  coerceSafeOptionalNumber,
+  coerceSafeString,
+  saveFileBlob,
+  ymd,
+} from './downtimeCalc';
 import { getLinkedScrapAndWastageForDispatch } from './sopStore';
 
 /**
@@ -29,7 +36,7 @@ import { getLinkedScrapAndWastageForDispatch } from './sopStore';
  * Supports exact case-insensitive match or unambiguous prefix/full-token match (min 4 chars).
  */
 export function matchFactoryRosterStaff(rawName?: string) {
-  const clean = (rawName || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const clean = coerceSafeString(rawName, '').trim().toLowerCase().replace(/\s+/g, ' ');
   if (!clean || clean === '—' || clean === '-') return null;
 
   const roster = getActiveStaffRoster();
@@ -58,10 +65,11 @@ export function normalizeDispatchStaffAreas(entry: DispatchEntry): {
   entry: DispatchEntry;
   corrected: boolean;
 } {
-  let operatorName = (entry.operatorName || '').trim();
-  let assistantName = (entry.assistantName || '').trim();
-  let isCasualAssistant = Boolean(entry.isCasualAssistant);
-  let casualAssistantName = (entry.casualAssistantName || '').trim();
+  const safeEntry = entry && typeof entry === 'object' ? entry : ({} as DispatchEntry);
+  let operatorName = coerceSafeString(safeEntry.operatorName, '').trim();
+  let assistantName = coerceSafeString(safeEntry.assistantName, '').trim();
+  let isCasualAssistant = Boolean(safeEntry.isCasualAssistant);
+  let casualAssistantName = coerceSafeString(safeEntry.casualAssistantName, '').trim();
   let corrected = false;
 
   const inspectCandidate = (rawName: string) => {
@@ -149,12 +157,69 @@ export function getLastDispatchSyncError(): string | null {
   return lastDispatchSyncError;
 }
 
-export function normalizeDispatchEntry(entry: DispatchEntry): DispatchEntry {
-  const { entry: areaNormalized } = normalizeDispatchStaffAreas(entry);
+export function safeNormalizeDispatchEntry(
+  raw: unknown,
+  fallbackId?: string
+): DispatchEntry | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = raw as Record<string, any>;
+  const id = coerceSafeString(r.id || fallbackId, '').trim();
+  if (!id) return null;
+
+  const shiftStr = coerceSafeString(r.shift, 'Day').toLowerCase();
+  const statusStr = coerceSafeString(r.status, 'PENDING_WH');
+  const safeStatus: DispatchEntry['status'] =
+    statusStr === 'CONFIRMED' || statusStr === 'PENDING_HOD' || statusStr === 'PENDING_WH'
+      ? statusStr
+      : 'PENDING_WH';
+
+  const { entry: areaNormalized } = normalizeDispatchStaffAreas({
+    ...(r as DispatchEntry),
+    id,
+    date: coerceSafeDateYmd(r.date ?? r.dispatchDate, ''),
+    shift: shiftStr.startsWith('n') ? 'Night' : 'Day',
+    machine: normalizeMachineName(coerceSafeString(r.machine, '')),
+    product: coerceSafeString(r.product, ''),
+    trolleyNo: coerceSafeString(r.trolleyNo, ''),
+    recordedQty: coerceSafeNumber(r.recordedQty, 0),
+    whReceivedQty: coerceSafeOptionalNumber(r.whReceivedQty),
+    unitWeightKg: coerceSafeOptionalNumber(r.unitWeightKg),
+    totalWeightKg: coerceSafeOptionalNumber(r.totalWeightKg),
+    operatorName: coerceSafeString(r.operatorName, ''),
+    assistantName: coerceSafeString(r.assistantName, ''),
+    shiftInChargeName: coerceSafeString(r.shiftInChargeName, ''),
+    shiftInChargeSignature: coerceSafeString(r.shiftInChargeSignature, ''),
+    shiftSubmittedAt: coerceSafeString(r.shiftSubmittedAt ?? r.createdAt, ''),
+    shiftSubmittedByEmail: coerceSafeString(r.shiftSubmittedByEmail, ''),
+    status: safeStatus,
+    upd: coerceSafeNumber(r.upd, 1),
+  });
   return {
     ...areaNormalized,
     machine: normalizeMachineName(areaNormalized.machine),
   };
+}
+
+export function normalizeDispatchEntry(entry: DispatchEntry): DispatchEntry {
+  return (
+    safeNormalizeDispatchEntry(entry, entry?.id || `DSP-${Date.now()}`) || {
+      id: `DSP-${Date.now()}`,
+      date: '',
+      shift: 'Day',
+      machine: '',
+      product: '',
+      trolleyNo: '',
+      recordedQty: 0,
+      operatorName: '',
+      assistantName: '',
+      shiftInChargeName: '',
+      shiftInChargeSignature: '',
+      shiftSubmittedAt: '',
+      shiftSubmittedByEmail: '',
+      status: 'PENDING_WH',
+      upd: 1,
+    }
+  );
 }
 
 function readRawStoredDispatches(): DispatchEntry[] {
@@ -162,7 +227,9 @@ function readRawStoredDispatches(): DispatchEntry[] {
     const raw = localStorage.getItem(DISPATCH_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.map(normalizeDispatchEntry) : [];
+    return Array.isArray(parsed)
+      ? parsed.map((e) => safeNormalizeDispatchEntry(e)).filter((e): e is DispatchEntry => Boolean(e))
+      : [];
   } catch {
     return [];
   }
@@ -178,7 +245,8 @@ export function saveStoredDispatches(entries: DispatchEntry[]) {
 
 export function getPendingDispatchQueue(): string[] {
   try {
-    return JSON.parse(localStorage.getItem(DISPATCH_PENDING_KEY) || '[]');
+    const parsed = JSON.parse(localStorage.getItem(DISPATCH_PENDING_KEY) || '[]');
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string' && Boolean(x)) : [];
   } catch {
     return [];
   }
@@ -272,12 +340,13 @@ function sanitizeDispatchForFirestore<T extends Record<string, any>>(obj: T): T 
 
 function mergeDispatches(local: DispatchEntry[], remote: DispatchEntry[]): DispatchEntry[] {
   const map: Record<string, DispatchEntry> = {};
-  local.forEach((e) => {
-    if (e && e.id) map[e.id] = normalizeDispatchEntry(e);
+  (Array.isArray(local) ? local : []).forEach((e) => {
+    const normL = safeNormalizeDispatchEntry(e);
+    if (normL) map[normL.id] = normL;
   });
-  remote.forEach((r) => {
-    if (!r || !r.id) return;
-    const normR = normalizeDispatchEntry(r);
+  (Array.isArray(remote) ? remote : []).forEach((r) => {
+    const normR = safeNormalizeDispatchEntry(r);
+    if (!normR) return;
     const existing = map[normR.id];
     if (!existing) {
       map[normR.id] = normR;
@@ -402,8 +471,9 @@ export async function pollDispatchEntries(): Promise<DispatchEntry[]> {
     const snap = await getCollectionDocsServerFirst(collection(db, DISPATCH_COLLECTION));
     const remote: DispatchEntry[] = [];
     snap.forEach((d) => {
-      const data = d.data() as DispatchEntry;
-      remote.push({ ...data, id: data.id || d.id, sy: data.sy || data.upd || 1 });
+      const data = d.data() as Record<string, any>;
+      const norm = safeNormalizeDispatchEntry({ ...data, id: data?.id || d.id, sy: data?.sy || data?.upd || 1 }, d.id);
+      if (norm) remote.push(norm);
     });
     const local = readRawStoredDispatches();
     const mergedRaw = mergeDispatches(local, remote);
@@ -458,8 +528,9 @@ export function subscribeDispatchEntries(
         (snapshot) => {
           const remote: DispatchEntry[] = [];
           snapshot.forEach((d) => {
-            const data = d.data() as DispatchEntry;
-            remote.push({ ...data, id: data.id || d.id, sy: data.sy || data.upd || 1 });
+            const data = d.data() as Record<string, any>;
+            const norm = safeNormalizeDispatchEntry({ ...data, id: data?.id || d.id, sy: data?.sy || data?.upd || 1 }, d.id);
+            if (norm) remote.push(norm);
           });
           const local = readRawStoredDispatches();
           const mergedRaw = mergeDispatches(local, remote);

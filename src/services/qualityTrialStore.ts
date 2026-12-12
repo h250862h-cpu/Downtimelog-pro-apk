@@ -22,7 +22,13 @@ import {
   subscribeCloudSyncBus,
 } from '../firebase';
 import { QualityTrialReport, normalizeMachineName } from '../types';
-import { saveFileBlob, ymd } from './downtimeCalc';
+import {
+  coerceSafeDateYmd,
+  coerceSafeNumber,
+  coerceSafeString,
+  saveFileBlob,
+  ymd,
+} from './downtimeCalc';
 
 const TRIAL_STORAGE_KEY = 'lgplast_quality_trials_v1';
 const TRIAL_PENDING_KEY = 'lgplast_quality_trials_pending_v1';
@@ -32,12 +38,87 @@ function sanitizeForFirestore<T extends Record<string, any>>(obj: T): T {
   return deepSanitizeForFirestore(obj);
 }
 
+export function normalizeQualityTrial(
+  raw: unknown,
+  fallbackId?: string
+): QualityTrialReport | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = raw as Record<string, any>;
+  const id = coerceSafeString(r.id || fallbackId, '').trim();
+  if (!id) return null;
+
+  const shiftStr = coerceSafeString(r.shift, 'Day').toLowerCase();
+  const verdict = coerceSafeString(r.overallVerdict, '');
+  const safeVerdict: QualityTrialReport['overallVerdict'] =
+    verdict === 'APPROVED_FOR_PRODUCTION' ||
+    verdict === 'CONDITIONAL_RELEASE' ||
+    verdict === 'REJECTED_HOLD'
+      ? verdict
+      : '';
+
+  const rawStandards = Array.isArray(r.applicableStandards) ? r.applicableStandards : [];
+  const rawFormulation = Array.isArray(r.formulationRows) ? r.formulationRows : [];
+  const rawTests = Array.isArray(r.qcTests) ? r.qcTests : [];
+
+  return {
+    ...(r as QualityTrialReport),
+    id,
+    trialNo: coerceSafeString(r.trialNo, id),
+    qmsDocCode: coerceSafeString(r.qmsDocCode, 'QMS-LG-TRL-04'),
+    date: coerceSafeDateYmd(r.date, ''),
+    shift: shiftStr.startsWith('n') ? 'Night' : 'Day',
+    product: coerceSafeString(r.product, ''),
+    productFamily: coerceSafeString(r.productFamily, ''),
+    machine: normalizeMachineName(coerceSafeString(r.machine, '')),
+    trialCategory: coerceSafeString(r.trialCategory, 'Additive / Formula Change') as QualityTrialReport['trialCategory'],
+    applicableStandards: rawStandards.map((s: unknown) => coerceSafeString(s, '').trim()).filter(Boolean),
+    objectiveSummary: coerceSafeString(r.objectiveSummary, ''),
+    formulationRows: rawFormulation
+      .filter((row: unknown): row is Record<string, any> => Boolean(row && typeof row === 'object' && !Array.isArray(row)))
+      .map((row) => ({
+        ingredientName: coerceSafeString(row.ingredientName, ''),
+        role: coerceSafeString(row.role, 'Other') as any,
+        ratioOrPhr: coerceSafeString(row.ratioOrPhr, ''),
+        batchQtyKg: row.batchQtyKg != null ? coerceSafeString(row.batchQtyKg, '') : undefined,
+        supplierOrLot: row.supplierOrLot != null ? coerceSafeString(row.supplierOrLot, '') : undefined,
+      })),
+    qcTests: rawTests
+      .filter((q: unknown): q is Record<string, any> => Boolean(q && typeof q === 'object' && !Array.isArray(q)))
+      .map((q, idx) => {
+        const v = coerceSafeString(q.verdict, '');
+        return {
+          id: coerceSafeString(q.id, `${id}-q-${idx}`),
+          testName: coerceSafeString(q.testName, ''),
+          standardRef: coerceSafeString(q.standardRef, ''),
+          method: coerceSafeString(q.method, ''),
+          unit: coerceSafeString(q.unit, ''),
+          specRequirement: coerceSafeString(q.specRequirement, ''),
+          actualResult: coerceSafeString(q.actualResult, ''),
+          verdict: v === 'PASS' || v === 'FAIL' ? v : '',
+          remarks: q.remarks != null ? coerceSafeString(q.remarks, '') : undefined,
+        };
+      }),
+    overallVerdict: safeVerdict,
+    recommendations: coerceSafeString(r.recommendations, ''),
+    conductedByName: coerceSafeString(r.conductedByName, ''),
+    conductedByEmail: coerceSafeString(r.conductedByEmail, ''),
+    conductorSignature: coerceSafeString(r.conductorSignature, ''),
+    conductedAt: coerceSafeString(r.conductedAt, ''),
+    status: r.status === 'COMPLETED' ? 'COMPLETED' : 'DRAFT',
+    upd: coerceSafeNumber(r.upd, 1),
+    sy: r.sy !== undefined ? coerceSafeNumber(r.sy, 0) : undefined,
+  };
+}
+
 function readLocalTrials(): QualityTrialReport[] {
   try {
     const raw = localStorage.getItem(TRIAL_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((x) => normalizeQualityTrial(x))
+      .filter((x): x is QualityTrialReport => Boolean(x));
   } catch {
     return [];
   }
@@ -51,7 +132,8 @@ function saveLocalTrials(items: QualityTrialReport[]) {
 
 function getPendingIds(): string[] {
   try {
-    return JSON.parse(localStorage.getItem(TRIAL_PENDING_KEY) || '[]');
+    const parsed = JSON.parse(localStorage.getItem(TRIAL_PENDING_KEY) || '[]');
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string' && Boolean(x)) : [];
   } catch {
     return [];
   }
@@ -122,11 +204,11 @@ function mergeTrials(
   remote: QualityTrialReport[]
 ): QualityTrialReport[] {
   const map: Record<string, QualityTrialReport> = {};
-  local.forEach((t) => {
-    if (t?.id) map[t.id] = t;
+  (Array.isArray(local) ? local : []).forEach((t) => {
+    if (t && typeof t === 'object' && t.id) map[t.id] = t;
   });
-  remote.forEach((t) => {
-    if (!t?.id) return;
+  (Array.isArray(remote) ? remote : []).forEach((t) => {
+    if (!t || typeof t !== 'object' || !t.id) return;
     const ex = map[t.id];
     if (!ex || (t.upd || 0) >= (ex.upd || 0)) {
       map[t.id] = t;
@@ -166,12 +248,12 @@ export async function saveQualityTrialToFirebase(
 ): Promise<{ ok: boolean; error?: string }> {
   const existingTrials = readLocalTrials();
   const prevTrial = existingTrials.find((t) => t.id === trial.id);
-  const updated: QualityTrialReport = {
+  const updated = normalizeQualityTrial({
     ...trial,
     machine: normalizeMachineName(trial.machine),
     upd: options?.preserveUpd && trial.upd ? trial.upd : getSafeMonotonicUpd(prevTrial?.upd),
     sy: 0,
-  };
+  }) as QualityTrialReport;
 
   const mergedLocal = mergeTrials(existingTrials, [updated]);
   saveLocalTrials(mergedLocal);
@@ -250,7 +332,8 @@ export async function pollQualityTrials(): Promise<QualityTrialReport[]> {
     const remote: QualityTrialReport[] = [];
     snap.forEach((d) => {
       const raw = d.data() as QualityTrialReport & { sy?: number };
-      remote.push({ ...raw, id: d.id, sy: raw.sy || raw.upd || 1 } as QualityTrialReport);
+      const norm = normalizeQualityTrial({ ...raw, id: d.id, sy: raw?.sy || raw?.upd || 1 }, d.id);
+      if (norm) remote.push(norm);
     });
     const local = readLocalTrials();
     const merged = queueMissingTrialsFromRemote(mergeTrials(local, remote), remote);
@@ -309,7 +392,8 @@ export function subscribeQualityTrials(
           const remote: QualityTrialReport[] = [];
           snap.forEach((d) => {
             const raw = d.data() as QualityTrialReport & { sy?: number };
-            remote.push({ ...raw, id: d.id, sy: raw.sy || raw.upd || 1 } as QualityTrialReport);
+            const norm = normalizeQualityTrial({ ...raw, id: d.id, sy: raw?.sy || raw?.upd || 1 }, d.id);
+            if (norm) remote.push(norm);
           });
           const local = readLocalTrials();
           const mergedRaw = mergeTrials(local, remote);
@@ -372,8 +456,13 @@ export function subscribeQualityTrials(
 export function buildQualityTrialsWorkbook(
   trials: QualityTrialReport[]
 ): { wb: XLSX.WorkBook; filename: string } {
-  const sorted = [...trials].sort((a, b) =>
-    `${b.date || ''}${b.conductedAt || ''}`.localeCompare(`${a.date || ''}${a.conductedAt || ''}`)
+  const safeTrials = (Array.isArray(trials) ? trials : [])
+    .map((t) => normalizeQualityTrial(t))
+    .filter((t): t is QualityTrialReport => Boolean(t));
+  const sorted = [...safeTrials].sort((a, b) =>
+    `${coerceSafeDateYmd(b.date, '')}${coerceSafeString(b.conductedAt, '')}`.localeCompare(
+      `${coerceSafeDateYmd(a.date, '')}${coerceSafeString(a.conductedAt, '')}`
+    )
   );
 
   const registerRows = sorted.map((t) => {

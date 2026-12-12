@@ -22,6 +22,12 @@ import {
 } from '../firebase';
 import { normalizeMachineName } from '../types';
 import { AttendancePerson, ParsedAttendanceMessage, QCInspectionRecord } from '../types/attendance';
+import {
+  coerceSafeDateYmd,
+  coerceSafeNumber,
+  coerceSafeString,
+  toTimestamp,
+} from './downtimeCalc';
 
 const LEGACY_ATT_STORAGE_KEY = 'attlog_batch_v2';
 const ATT_CUSTOM_STORAGE_KEY = 'attlog_custom_v3';
@@ -104,8 +110,69 @@ function batchKey(b: Pick<ParsedAttendanceMessage, 'date' | 'shift'>): string {
 function sortAttendanceBatchesDesc(list: ParsedAttendanceMessage[]): ParsedAttendanceMessage[] {
   const shiftRank = (s: string) => (s === 'Night' ? 0 : s === 'Day' ? 1 : 2);
   return [...list].sort(
-    (a, b) => b.date.localeCompare(a.date) || shiftRank(a.shift) - shiftRank(b.shift)
+    (a, b) =>
+      coerceSafeString(b.date, '').localeCompare(coerceSafeString(a.date, '')) ||
+      shiftRank(coerceSafeString(a.shift, 'Unknown')) - shiftRank(coerceSafeString(b.shift, 'Unknown'))
   );
+}
+
+export function normalizeAttendanceBatch(
+  raw: unknown,
+  fallbackId?: string
+): ParsedAttendanceMessage | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = raw as Record<string, any>;
+  const date = coerceSafeDateYmd(r.date, '');
+  const shiftStr = coerceSafeString(r.shift, 'Unknown').toLowerCase();
+  const shift: ParsedAttendanceMessage['shift'] = shiftStr.startsWith('n')
+    ? 'Night'
+    : shiftStr.startsWith('d')
+    ? 'Day'
+    : 'Unknown';
+  const id = coerceSafeString(r.id || fallbackId, '').trim() || (date ? `ATT-${date}-${shift}` : '');
+  if (!id || id === 'ATT-SAMPLE-01') return null;
+
+  const rawRows = Array.isArray(r.rows) ? r.rows : [];
+  const rows: AttendancePerson[] = rawRows
+    .filter((row: unknown): row is Record<string, any> => Boolean(row && typeof row === 'object' && !Array.isArray(row)))
+    .map((row) => ({
+      section: coerceSafeString(row.section, 'General'),
+      name: coerceSafeString(row.name, ''),
+      id: coerceSafeString(row.id, ''),
+      type: row.type === 'Casual' ? 'Casual' : 'Employee',
+      status: row.status === 'Absent' ? 'Absent' : 'Present',
+      count: coerceSafeNumber(row.count, 1) || 1,
+      ...(row.remark != null && row.remark !== '' ? { remark: coerceSafeString(row.remark, '') } : {}),
+      ...(row.designation != null && row.designation !== ''
+        ? { designation: coerceSafeString(row.designation, '') }
+        : {}),
+    }));
+
+  const rawSkipped = Array.isArray(r.skipped) ? r.skipped : [];
+  const skipped = rawSkipped
+    .filter((s: unknown): s is Record<string, any> => Boolean(s && typeof s === 'object' && !Array.isArray(s)))
+    .map((s) => ({
+      line: coerceSafeString(s.line, ''),
+      why: coerceSafeString(s.why, ''),
+    }));
+
+  const createdTs =
+    typeof r.createdAt === 'number' && Number.isFinite(r.createdAt)
+      ? r.createdAt
+      : toTimestamp(r.createdAt) || 0;
+
+  return {
+    ...(r as ParsedAttendanceMessage),
+    id,
+    date,
+    shift,
+    reportedBy: coerceSafeString(r.reportedBy, ''),
+    rows,
+    skipped,
+    msgs: coerceSafeNumber(r.msgs, 1) || 1,
+    createdAt: createdTs,
+    isHistorical: Boolean(r.isHistorical),
+  };
 }
 
 function sanitizeAttendanceForFirestore(item: ParsedAttendanceMessage): Record<string, any> {
@@ -146,7 +213,11 @@ function getPendingAttendanceQueue(): ParsedAttendanceMessage[] {
     const raw = localStorage.getItem(ATT_PENDING_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed.filter((x) => x && x.id !== 'ATT-SAMPLE-01') : [];
+      return Array.isArray(parsed)
+        ? parsed
+            .map((x) => normalizeAttendanceBatch(x))
+            .filter((x): x is ParsedAttendanceMessage => Boolean(x && !x.isHistorical))
+        : [];
     }
   } catch {}
   return [];
@@ -213,8 +284,9 @@ function getCustomLocalAttendanceBatches(): ParsedAttendanceMessage[] {
       const parsed = JSON.parse(rawCustom);
       if (Array.isArray(parsed)) {
         parsed.forEach((b) => {
-          if (b && b.id !== 'ATT-SAMPLE-01' && !b.isHistorical) {
-            collected.push(b);
+          const norm = normalizeAttendanceBatch(b);
+          if (norm && !norm.isHistorical) {
+            collected.push(norm);
           }
         });
       }
@@ -226,9 +298,10 @@ function getCustomLocalAttendanceBatches(): ParsedAttendanceMessage[] {
       if (Array.isArray(legacyParsed)) {
         let migratedAny = false;
         legacyParsed.forEach((b) => {
-          if (b && b.id !== 'ATT-SAMPLE-01' && !b.isHistorical && !b.id?.startsWith('ATT-HIST-')) {
-            if (!collected.some((c) => c.id === b.id || batchKey(c) === batchKey(b))) {
-              collected.push({ ...b, isHistorical: false });
+          const norm = normalizeAttendanceBatch(b);
+          if (norm && !norm.isHistorical && !norm.id?.startsWith('ATT-HIST-')) {
+            if (!collected.some((c) => c.id === norm.id || batchKey(c) === batchKey(norm))) {
+              collected.push({ ...norm, isHistorical: false });
               migratedAny = true;
             }
           }
@@ -325,8 +398,9 @@ export async function pollAttendanceBatches(): Promise<ParsedAttendanceMessage[]
     const remoteList: ParsedAttendanceMessage[] = [];
     snapshot.forEach((snap) => {
       const data = snap.data() as ParsedAttendanceMessage;
-      if (snap.id !== 'ATT-SAMPLE-01' && data?.date) {
-        remoteList.push({ ...data, id: snap.id, isHistorical: false });
+      const norm = normalizeAttendanceBatch({ ...data, id: snap.id, isHistorical: false }, snap.id);
+      if (norm && norm.date) {
+        remoteList.push(norm);
       }
     });
     const localCustom = getCustomLocalAttendanceBatches();
@@ -389,8 +463,9 @@ export function subscribeAttendanceBatches(
           const remoteList: ParsedAttendanceMessage[] = [];
           snapshot.forEach((snap) => {
             const data = snap.data() as ParsedAttendanceMessage;
-            if (snap.id !== 'ATT-SAMPLE-01' && data?.date) {
-              remoteList.push({ ...data, id: snap.id, isHistorical: false });
+            const norm = normalizeAttendanceBatch({ ...data, id: snap.id, isHistorical: false }, snap.id);
+            if (norm && norm.date) {
+              remoteList.push(norm);
             }
           });
 
@@ -626,19 +701,70 @@ export const INITIAL_QC_LOGS: QCInspectionRecord[] = [
   },
 ];
 
-function normalizeQcInspectionRecord(r: QCInspectionRecord): QCInspectionRecord {
+function safeNormalizeQcRecord(raw: unknown, fallbackId?: string): QCInspectionRecord | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = raw as Record<string, any>;
+  const id = coerceSafeString(r.id || fallbackId, '').trim();
+  if (!id) return null;
+
+  const shiftStr = coerceSafeString(r.shift, 'Day').toLowerCase();
+  const shift: QCInspectionRecord['shift'] = shiftStr.startsWith('n')
+    ? 'Night'
+    : shiftStr.startsWith('d')
+    ? 'Day'
+    : 'Unknown';
+  const statusStr = coerceSafeString(r.status, 'Passed');
+  const status: QCInspectionRecord['status'] =
+    statusStr === 'Rejected' || statusStr === 'Hold' ? statusStr : 'Passed';
+  const createdTs =
+    typeof r.createdAt === 'number' && Number.isFinite(r.createdAt)
+      ? r.createdAt
+      : toTimestamp(r.createdAt) || 0;
+
   return {
-    ...r,
-    machineOrLine: normalizeMachineName(r.machineOrLine),
+    ...(r as QCInspectionRecord),
+    id,
+    date: coerceSafeDateYmd(r.date, ''),
+    shift,
+    machineOrLine: normalizeMachineName(coerceSafeString(r.machineOrLine ?? r.machine, '')),
+    product: coerceSafeString(r.product, ''),
+    samplesTested: coerceSafeNumber(r.samplesTested, 0),
+    passedCount: coerceSafeNumber(r.passedCount, 0),
+    defectsCount: coerceSafeNumber(r.defectsCount, 0),
+    defectReason: coerceSafeString(r.defectReason, ''),
+    status,
+    inspector: coerceSafeString(r.inspector, ''),
+    notes: r.notes != null ? coerceSafeString(r.notes, '') : undefined,
+    createdAt: createdTs,
   };
+}
+
+function normalizeQcInspectionRecord(r: QCInspectionRecord): QCInspectionRecord {
+  return (
+    safeNormalizeQcRecord(r) || {
+      id: `QC-${Date.now()}`,
+      date: '',
+      shift: 'Day',
+      machineOrLine: '',
+      product: '',
+      samplesTested: 0,
+      passedCount: 0,
+      defectsCount: 0,
+      defectReason: '',
+      status: 'Passed',
+      inspector: '',
+    }
+  );
 }
 
 export function getLocalQCLogs(): QCInspectionRecord[] {
   try {
     const raw = localStorage.getItem(QC_STORAGE_KEY);
     if (raw) {
-      const parsed: QCInspectionRecord[] = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed.map(normalizeQcInspectionRecord) : [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed)
+        ? parsed.map((q) => safeNormalizeQcRecord(q)).filter((q): q is QCInspectionRecord => Boolean(q))
+        : [];
     }
   } catch {}
   return INITIAL_QC_LOGS.map((q) => normalizeQcInspectionRecord({ ...q, synced: true }));
@@ -646,10 +772,10 @@ export function getLocalQCLogs(): QCInspectionRecord[] {
 
 export function saveLocalQCLogs(logs: QCInspectionRecord[]) {
   try {
-    localStorage.setItem(
-      QC_STORAGE_KEY,
-      JSON.stringify(logs.map(normalizeQcInspectionRecord))
-    );
+    const clean = (Array.isArray(logs) ? logs : [])
+      .map((q) => safeNormalizeQcRecord(q))
+      .filter((q): q is QCInspectionRecord => Boolean(q));
+    localStorage.setItem(QC_STORAGE_KEY, JSON.stringify(clean));
   } catch {}
 }
 
@@ -708,11 +834,15 @@ export async function pollQCLogs(): Promise<QCInspectionRecord[]> {
     const snapshot = await getCollectionDocsServerFirst(collection(db, 'qc_inspections'));
     const remoteMap: Record<string, QCInspectionRecord> = {};
     snapshot.forEach((snap) => {
-      remoteMap[snap.id] = normalizeQcInspectionRecord({
-        ...(snap.data() as QCInspectionRecord),
-        id: snap.id,
-        synced: true,
-      });
+      const norm = safeNormalizeQcRecord(
+        {
+          ...(snap.data() as Record<string, any>),
+          id: snap.id,
+          synced: true,
+        },
+        snap.id
+      );
+      if (norm) remoteMap[snap.id] = norm;
     });
 
     const currentLocal = getLocalQCLogs();
@@ -781,11 +911,15 @@ export function subscribeQCLogs(onUpdate: (logs: QCInspectionRecord[]) => void) 
         (snapshot) => {
           const remoteMap: Record<string, QCInspectionRecord> = {};
           snapshot.forEach((snap) => {
-            remoteMap[snap.id] = normalizeQcInspectionRecord({
-              ...(snap.data() as QCInspectionRecord),
-              id: snap.id,
-              synced: true,
-            });
+            const norm = safeNormalizeQcRecord(
+              {
+                ...(snap.data() as Record<string, any>),
+                id: snap.id,
+                synced: true,
+              },
+              snap.id
+            );
+            if (norm) remoteMap[snap.id] = norm;
           });
 
           const currentLocal = getLocalQCLogs();

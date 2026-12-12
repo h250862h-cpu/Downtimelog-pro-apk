@@ -1,5 +1,4 @@
-import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { lazyWithRetry } from './utils/lazyWithRetry';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import {
   Activity,
@@ -32,15 +31,27 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { AttendanceLoggerApp } from './components/AttendanceLoggerApp';
 import { AuthModal } from './components/AuthModal';
+import { DailyHoursView } from './components/DailyHoursView';
+import { DieselBowserView } from './components/DieselBowserView';
 import { DieselPopupAlert, DieselSubTab } from './components/DieselPopupAlert';
 import { DispatchPopupAlert, DispatchSubStage } from './components/DispatchPopupAlert';
+import { DispatchSystemView } from './components/DispatchSystemView';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { LgplastLogo } from './components/LgplastLogo';
+import { LogDowntimeView } from './components/LogDowntimeView';
 import { LoginGate } from './components/LoginGate';
 import { MachineStatusBoard } from './components/MachineStatusBoard';
 import { OperationsPopupAlert } from './components/OperationsPopupAlert';
+import { PeriodProductionReportView } from './components/PeriodProductionReportView';
+import { PeriodReportView } from './components/PeriodReportView';
+import { PowerCutAndGeneratorView } from './components/PowerCutAndGeneratorView';
+import { ProductionPlanningView } from './components/ProductionPlanningView';
 import { PWAInstallModal } from './components/PWAInstallModal';
+import { QualityTrialView } from './components/QualityTrialView';
 import type { QualityTrialSubTab } from './components/QualityTrialView';
+import { ScrapSalesView } from './components/ScrapSalesView';
 import {
   ActiveScheduleSlot,
   getActiveWeightOutputSlot,
@@ -48,59 +59,15 @@ import {
   ShiftWeightOutputPopupAlert,
 } from './components/ShiftWeightOutputPopupAlert';
 import { SignedCertificateModal } from './components/SignedCertificateModal';
+import { SopFloorApkView } from './components/SopFloorApkView';
 import { SopPopupAlert, SopSubTab } from './components/SopPopupAlert';
 import { SpecialOrderPopupAlert } from './components/SpecialOrderPopupAlert';
+import { SpecialOrdersView } from './components/SpecialOrdersView';
 import type { SpecialOrderSubTab } from './components/SpecialOrdersView';
+import { SyncAndMachinesView } from './components/SyncAndMachinesView';
+import { TqmSystemView } from './components/TqmSystemView';
 import type { TqmSubTab } from './components/TqmSystemView';
-import { DieselBowserView } from './components/DieselBowserView';
 import polymerWatermarkImg from './assets/images/polymer_3d_watermark_1795109115357.jpg';
-
-const AttendanceLoggerApp = lazyWithRetry(() =>
-  import('./components/AttendanceLoggerApp').then((m) => ({ default: m.AttendanceLoggerApp }))
-);
-const DailyHoursView = lazyWithRetry(() =>
-  import('./components/DailyHoursView').then((m) => ({ default: m.DailyHoursView }))
-);
-const DispatchSystemView = lazyWithRetry(() =>
-  import('./components/DispatchSystemView').then((m) => ({ default: m.DispatchSystemView }))
-);
-const LogDowntimeView = lazyWithRetry(() =>
-  import('./components/LogDowntimeView').then((m) => ({ default: m.LogDowntimeView }))
-);
-const PeriodProductionReportView = lazyWithRetry(() =>
-  import('./components/PeriodProductionReportView').then((m) => ({
-    default: m.PeriodProductionReportView,
-  }))
-);
-const PeriodReportView = lazyWithRetry(() =>
-  import('./components/PeriodReportView').then((m) => ({ default: m.PeriodReportView }))
-);
-const PowerCutAndGeneratorView = lazyWithRetry(() =>
-  import('./components/PowerCutAndGeneratorView').then((m) => ({
-    default: m.PowerCutAndGeneratorView,
-  }))
-);
-const ProductionPlanningView = lazyWithRetry(() =>
-  import('./components/ProductionPlanningView').then((m) => ({ default: m.ProductionPlanningView }))
-);
-const QualityTrialView = lazyWithRetry(() =>
-  import('./components/QualityTrialView').then((m) => ({ default: m.QualityTrialView }))
-);
-const ScrapSalesView = lazyWithRetry(() =>
-  import('./components/ScrapSalesView').then((m) => ({ default: m.ScrapSalesView }))
-);
-const SopFloorApkView = lazyWithRetry(() =>
-  import('./components/SopFloorApkView').then((m) => ({ default: m.SopFloorApkView }))
-);
-const SpecialOrdersView = lazyWithRetry(() =>
-  import('./components/SpecialOrdersView').then((m) => ({ default: m.SpecialOrdersView }))
-);
-const SyncAndMachinesView = lazyWithRetry(() =>
-  import('./components/SyncAndMachinesView').then((m) => ({ default: m.SyncAndMachinesView }))
-);
-const TqmSystemView = lazyWithRetry(() =>
-  import('./components/TqmSystemView').then((m) => ({ default: m.TqmSystemView }))
-);
 import {
   auth,
   completeGoogleRedirectSignIn,
@@ -295,6 +262,15 @@ const SUBTAB_TO_SOP_TAB: Record<SopSubTab, DowntimeTab> = {
   handover: 'sop_handover',
 };
 
+function safeInit<T>(fn: () => T, fallback: T): T {
+  try {
+    const val = fn();
+    return val === undefined || val === null ? fallback : val;
+  } catch {
+    return fallback;
+  }
+}
+
 export default function App() {
   const isOnline = useOnlineStatus();
   const { isInstallable, isInstalled, isIOS, isAndroid, install } = usePWAInstall();
@@ -305,10 +281,12 @@ export default function App() {
     email: string | null;
     displayName: string | null;
     role?: string;
-  } | null>(() => getActiveSessionUser());
+  } | null>(() => safeInit(() => getActiveSessionUser(), null));
   const [authLoading, setAuthLoading] = useState(true);
   const [firebaseReady, setFirebaseReady] = useState(false);
-  const [plantUsers, setPlantUsers] = useState<PlantUserAccount[]>(() => getLocalPlantUsers());
+  const [plantUsers, setPlantUsers] = useState<PlantUserAccount[]>(() =>
+    safeInit(() => getLocalPlantUsers(), [])
+  );
 
   // Active Navigation Tab & Sub-stage Navigation
   const [activeDowntimeTab, setActiveDowntimeTab] = useState<DowntimeTab>('status');
@@ -326,54 +304,83 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // Core Data State - Machinery Downtime, Dispatch, Special Orders, Quality Trials, Planning, Diesel, Power Cut & Generator, SOP Floor & Attendance
-  const [machines, setMachines] = useState<string[]>(getActiveMachines());
-  const [entries, setEntries] = useState<DowntimeEntry[]>(getStoredEntries());
-  const [dispatchEntries, setDispatchEntries] = useState<DispatchEntry[]>([]);
+  const [machines, setMachines] = useState<string[]>(() => safeInit(() => getActiveMachines(), []));
+  const [entries, setEntries] = useState<DowntimeEntry[]>(() =>
+    safeInit(() => getStoredEntries(), [])
+  );
+  const [dispatchEntries, setDispatchEntries] = useState<DispatchEntry[]>(() =>
+    safeInit(() => getStoredDispatches(), [])
+  );
   const [uploadedBackgroundDispatches, setUploadedBackgroundDispatches] = useState<DispatchEntry[]>(
-    () => getLocalUploadedBackgroundDispatches()
+    () => safeInit(() => getLocalUploadedBackgroundDispatches(), [])
   );
   const [monthlyPlans, setMonthlyPlans] = useState<ProductionPlanItem[]>(() =>
-    getLocalProductionPlans()
+    safeInit(() => getLocalProductionPlans(), [])
   );
-  const [specialOrders, setSpecialOrders] = useState<SpecialOrder[]>(() => getLocalSpecialOrders());
+  const [specialOrders, setSpecialOrders] = useState<SpecialOrder[]>(() =>
+    safeInit(() => getLocalSpecialOrders(), [])
+  );
   const [specialOrderProductions, setSpecialOrderProductions] = useState<
     SpecialOrderFactoryProduction[]
-  >(() => getLocalSpecialOrderProductions());
+  >(() => safeInit(() => getLocalSpecialOrderProductions(), []));
   const [specialOrderWhDispatches, setSpecialOrderWhDispatches] = useState<
     SpecialOrderWhDispatch[]
-  >(() => getLocalSpecialOrderWhDispatches());
+  >(() => safeInit(() => getLocalSpecialOrderWhDispatches(), []));
   const [qualityTrials, setQualityTrials] = useState<QualityTrialReport[]>(() =>
-    getLocalQualityTrials()
+    safeInit(() => getLocalQualityTrials(), [])
   );
-  const [dieselTank, setDieselTank] = useState<DieselTankConfig>(() => getLocalDieselTank());
+  const [dieselTank, setDieselTank] = useState<DieselTankConfig>(() =>
+    safeInit(() => getLocalDieselTank(), {
+      id: 'main_bowser',
+      tankName: 'Main Diesel Bowser Tank',
+      capacityLitres: 15000,
+      currentLevelLitres: 0,
+      currentMeterReading: 0,
+      totalReceivedLitres: 0,
+      totalIssuedLitres: 0,
+      lastUpdatedAt: '',
+      lastUpdatedBy: 'System',
+      upd: 0,
+    })
+  );
   const [dieselRequests, setDieselRequests] = useState<DieselFuelRequest[]>(() =>
-    getLocalDieselRequests()
+    safeInit(() => getLocalDieselRequests(), [])
   );
-  const [dieselGrns, setDieselGrns] = useState<DieselGrnRecord[]>(() => getLocalDieselGrns());
-  const [powerCutLogs, setPowerCutLogs] = useState<PowerCutLog[]>(() => getLocalPowerCutLogs());
-  const [generatorLogs, setGeneratorLogs] = useState<GeneratorLog[]>(() => getLocalGeneratorLogs());
+  const [dieselGrns, setDieselGrns] = useState<DieselGrnRecord[]>(() =>
+    safeInit(() => getLocalDieselGrns(), [])
+  );
+  const [powerCutLogs, setPowerCutLogs] = useState<PowerCutLog[]>(() =>
+    safeInit(() => getLocalPowerCutLogs(), [])
+  );
+  const [generatorLogs, setGeneratorLogs] = useState<GeneratorLog[]>(() =>
+    safeInit(() => getLocalGeneratorLogs(), [])
+  );
   const [sopProductionLogs, setSopProductionLogs] = useState<SopProductionRecord[]>(() =>
-    getLocalSopProductionLogs()
+    safeInit(() => getLocalSopProductionLogs(), [])
   );
-  const [sopQcChecks, setSopQcChecks] = useState<SopQcRecord[]>(() => getLocalSopQcChecks());
+  const [sopQcChecks, setSopQcChecks] = useState<SopQcRecord[]>(() =>
+    safeInit(() => getLocalSopQcChecks(), [])
+  );
   const [sopScrapPipeline, setSopScrapPipeline] = useState<SopScrapRecord[]>(() =>
-    getLocalSopScrapRecords()
+    safeInit(() => getLocalSopScrapRecords(), [])
   );
   const [sopMixingReports, setSopMixingReports] = useState<SopMixingReport[]>(() =>
-    getLocalSopMixingReports()
+    safeInit(() => getLocalSopMixingReports(), [])
   );
   const [sopHandovers, setSopHandovers] = useState<SopShiftHandoverRecord[]>(() =>
-    getLocalSopHandovers()
+    safeInit(() => getLocalSopHandovers(), [])
   );
   const [attendanceBatch, setAttendanceBatch] = useState<ParsedAttendanceMessage[]>(() =>
-    getLocalAttendanceBatch()
+    safeInit(() => getLocalAttendanceBatch(), [])
   );
-  const [qcLogs, setQcLogs] = useState<QCInspectionRecord[]>(() => getLocalQCLogs());
+  const [qcLogs, setQcLogs] = useState<QCInspectionRecord[]>(() =>
+    safeInit(() => getLocalQCLogs(), [])
+  );
   const [scrapSalesInvoices, setScrapSalesInvoices] = useState<ScrapSalesInvoice[]>(() =>
-    getLocalScrapSalesInvoices()
+    safeInit(() => getLocalScrapSalesInvoices(), [])
   );
   const [tqmCapas, setTqmCapas] = useState<TqmCapaRecord[]>(() =>
-    getLocalTqmCapas()
+    safeInit(() => getLocalTqmCapas(), [])
   );
   const [ackedPopupKeys, setAckedPopupKeys] = useState<string[]>(() => {
     try {
@@ -420,23 +427,31 @@ export default function App() {
   };
 
   const allDispatchesWithBackground = useMemo(
-    () => mergeAllDispatchesWithBackground(dispatchEntries, uploadedBackgroundDispatches),
+    () =>
+      safeInit(
+        () => mergeAllDispatchesWithBackground(dispatchEntries, uploadedBackgroundDispatches),
+        dispatchEntries
+      ),
     [dispatchEntries, uploadedBackgroundDispatches]
   );
 
-  const [currentReporter, setCurrentReporter] = useState<string>(() => {
-    const s = getActiveSessionUser();
-    return s?.displayName || getCurrentReporterName();
-  });
+  const [currentReporter, setCurrentReporter] = useState<string>(() =>
+    safeInit(() => {
+      const s = getActiveSessionUser();
+      return s?.displayName || getCurrentReporterName();
+    }, 'OPERATOR')
+  );
   const [prefilledMachine, setPrefilledMachine] = useState<string>('');
 
   // Firebase Sync Status & Pending Queue (Across ALL App Modules)
   const [syncStatus, setSyncStatus] = useState<'synced' | 'syncing' | 'offline' | 'error'>('synced');
   const [syncStatusMsg, setSyncStatusMsg] = useState<string>('Sync initialized');
-  const [pendingSyncCount, setPendingSyncCount] = useState<number>(() => {
-    repairAllPendingSyncQueues();
-    return getUnifiedPendingQueueBreakdown().totalPending;
-  });
+  const [pendingSyncCount, setPendingSyncCount] = useState<number>(() =>
+    safeInit(() => {
+      repairAllPendingSyncQueues();
+      return getUnifiedPendingQueueBreakdown().totalPending;
+    }, 0)
+  );
 
   // Modals
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
@@ -739,45 +754,66 @@ export default function App() {
   // 1. Auth Initialization & Listener (completes auth hydration BEFORE opening Firestore WatchStreams)
   useEffect(() => {
     let mounted = true;
+    const bootFailsafeTimer = setTimeout(() => {
+      if (!mounted) return;
+      setFirebaseReady(true);
+      setAuthLoading(false);
+    }, 3500);
+
+    const safeNameFromSession = (s: { displayName?: string | null; email?: string | null }) =>
+      s.displayName || (s.email ? s.email.split('@')[0].toUpperCase() : '') || 'OPERATOR';
 
     const initFirebaseSession = async () => {
-      await reconnectFirestoreNetwork(true).catch(() => false);
-      await completeGoogleRedirectSignIn().catch(() => null);
-      const session = getActiveSessionUser();
-      const authed = await ensureFirebaseAuth().catch(() => false);
+      try {
+        await withTimeout(reconnectFirestoreNetwork(true), 2500, 'Reconnect timed out').catch(
+          () => false
+        );
+        await withTimeout(completeGoogleRedirectSignIn(), 2500, 'Redirect timed out').catch(
+          () => null
+        );
+        const session = getActiveSessionUser();
+        const authed = await withTimeout(ensureFirebaseAuth(), 2500, 'Auth check timed out').catch(
+          () => false
+        );
 
-      if (session && authed) {
-        setUser(session);
-        setPlantUsers(getLocalPlantUsers());
-        const namePart = session.displayName || session.email.split('@')[0].toUpperCase();
-        setCurrentReporter(namePart);
-        setCurrentReporterName(namePart);
-      } else if (session && !authed) {
-        // Keep cached session offline, or wait for onAuthStateChanged if Firebase Auth is hydrating
-        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        if (!mounted) return;
+
+        if (session && authed) {
           setUser(session);
-        } else if (!auth.currentUser) {
-          setActiveSessionUser(null);
-          setUser(null);
+          setPlantUsers(getLocalPlantUsers());
+          const namePart = safeNameFromSession(session);
+          setCurrentReporter(namePart);
+          setCurrentReporterName(namePart);
+        } else if (session && !authed) {
+          if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            setUser(session);
+          } else if (!auth.currentUser) {
+            setActiveSessionUser(null);
+            setUser(null);
+          }
         }
-      }
 
-      if (!mounted) return;
-      if (auth.currentUser) {
-        // Fetch live user clearance directory + claim any invites immediately
-        withTimeout(fetchPlantUsersDirectory(), 4500, 'Directory check timed out')
-          .then((users) => {
-            if (mounted && Array.isArray(users)) {
-              setPlantUsers(users);
-            }
-          })
-          .catch(() => {});
-      }
-      if (mounted) {
-        repairAllPendingSyncQueues();
-        setPendingSyncCount(getUnifiedPendingQueueBreakdown().totalPending);
-        setFirebaseReady(true);
-        setAuthLoading(false);
+        if (auth.currentUser) {
+          withTimeout(fetchPlantUsersDirectory(), 4500, 'Directory check timed out')
+            .then((users) => {
+              if (mounted && Array.isArray(users)) {
+                setPlantUsers(users);
+              }
+            })
+            .catch(() => {});
+        }
+      } catch {
+        // Fallback cleanly to local/offline state
+      } finally {
+        clearTimeout(bootFailsafeTimer);
+        if (mounted) {
+          try {
+            repairAllPendingSyncQueues();
+            setPendingSyncCount(getUnifiedPendingQueueBreakdown().totalPending);
+          } catch {}
+          setFirebaseReady(true);
+          setAuthLoading(false);
+        }
       }
     };
 
@@ -792,7 +828,7 @@ export default function App() {
         const normEmail = (currentUser.email || '').trim().toLowerCase();
         const dirMatch = !localSession
           ? getLocalPlantUsers().find(
-              (u) => u.uid === currentUser.uid || (u.email || '').trim().toLowerCase() === normEmail
+              (u) => u?.uid === currentUser.uid || (u?.email || '').trim().toLowerCase() === normEmail
             )
           : null;
         const resolvedUser = localSession
@@ -820,8 +856,7 @@ export default function App() {
             };
         setUser(resolvedUser);
         setAuthLoading(false);
-        const namePart =
-          resolvedUser.displayName || resolvedUser.email?.split('@')[0].toUpperCase() || 'OPERATOR';
+        const namePart = safeNameFromSession(resolvedUser);
         setCurrentReporter(namePart);
         setCurrentReporterName(namePart);
         if (isCurrentlyOnline) {
@@ -836,7 +871,7 @@ export default function App() {
         }
       } else if (localSession && !isCurrentlyOnline) {
         setUser(localSession);
-        const namePart = localSession.displayName || localSession.email.split('@')[0].toUpperCase();
+        const namePart = safeNameFromSession(localSession);
         setCurrentReporter(namePart);
         setCurrentReporterName(namePart);
         setAuthLoading(false);
@@ -848,6 +883,7 @@ export default function App() {
 
     return () => {
       mounted = false;
+      clearTimeout(bootFailsafeTimer);
       unsubAuth();
     };
   }, []);
@@ -859,7 +895,7 @@ export default function App() {
       !isPrimaryAdminEmail(user.email) &&
       plantUsers.some(
         (u) =>
-          u.email.trim().toLowerCase() === user.email!.trim().toLowerCase() &&
+          (u?.email || '').trim().toLowerCase() === user.email!.trim().toLowerCase() &&
           (u.status === 'suspended' || u.revoked)
       )
   );
@@ -1365,7 +1401,8 @@ export default function App() {
       const resolvedDisplay =
         matchedUserRecord.displayName ||
         user.displayName ||
-        user.email.split('@')[0].toUpperCase();
+        (user.email ? user.email.split('@')[0].toUpperCase() : '') ||
+        'OPERATOR';
       const resolvedRole = isPrimaryAdmin
         ? 'Plant Administrator'
         : matchedUserRecord.role;
@@ -1910,7 +1947,10 @@ export default function App() {
           setPlantUsers(getLocalPlantUsers());
           if (session) {
             setUser(session);
-            const namePart = session.displayName || session.email.split('@')[0].toUpperCase();
+            const namePart =
+              session.displayName ||
+              (session.email ? session.email.split('@')[0].toUpperCase() : '') ||
+              'OPERATOR';
             setCurrentReporter(namePart);
             setCurrentReporterName(namePart);
           }
@@ -2031,7 +2071,7 @@ export default function App() {
       label: 'Power Cut & Generator',
       subtitle: 'Outages · Gen Fuel (L)',
       icon: <Zap className="h-4 w-4" />,
-      badge: powerCutLogs.filter((p) => p.status === 'ONGOING' || !p.timeBack).length,
+      badge: powerCutLogs.filter((p) => p?.status === 'ONGOING' || !p?.timeBack).length,
     },
     // Priority 2: Daily SOP Floor APKs
     {
@@ -2057,7 +2097,7 @@ export default function App() {
       badge:
         isAdmin || effectivePermissions.dispatchHODConfirm
           ? qualityTrials.filter(
-              (t) => !t.hodSignature && !t.trialApprovals?.productionHod?.signature
+              (t) => t && !t.hodSignature && !t.trialApprovals?.productionHod?.signature
             ).length
           : 0,
     },
@@ -2067,7 +2107,7 @@ export default function App() {
       label: 'TQM Command Center',
       subtitle: 'COPQ · 360° Link · CAPA',
       icon: <ShieldCheck className="h-4 w-4" />,
-      badge: tqmCapas.filter((c) => c.status !== 'VERIFIED_CLOSED').length,
+      badge: tqmCapas.filter((c) => c && c.status !== 'VERIFIED_CLOSED').length,
     },
     {
       id: 'sop_scrap',
@@ -2092,7 +2132,7 @@ export default function App() {
       icon: <FileSpreadsheet className="h-4 w-4" />,
       badge:
         isAdmin || effectivePermissions.dispatchHODConfirm
-          ? scrapSalesInvoices.filter((s) => s.status === 'ISSUED').length
+          ? scrapSalesInvoices.filter((s) => s?.status === 'ISSUED').length
           : 0,
     },
     {
@@ -2238,7 +2278,7 @@ export default function App() {
             )}
 
             {(isAdmin || effectivePermissions.powerGenAccess) &&
-              powerCutLogs.some((p) => p.status === 'ONGOING' || !p.timeBack) && (
+              powerCutLogs.some((p) => p && (p.status === 'ONGOING' || !p.timeBack)) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -2250,7 +2290,7 @@ export default function App() {
                   <Zap className="h-3.5 w-3.5 text-rose-600" />
                   <span className="hidden md:inline">Power Outage:</span>
                   <span>
-                    {powerCutLogs.filter((p) => p.status === 'ONGOING' || !p.timeBack).length}
+                    {powerCutLogs.filter((p) => p && (p.status === 'ONGOING' || !p.timeBack)).length}
                   </span>
                 </button>
               )}
@@ -2645,12 +2685,12 @@ export default function App() {
                 </p>
               </div>
             ) : (
-              <Suspense
-                fallback={
-                  <div className="flex items-center justify-center py-16 text-xs font-semibold text-slate-400">
-                    Loading module...
-                  </div>
+              <ErrorBoundary
+                inline
+                scopeLabel={
+                  allNavItems.find((item) => item.id === activeDowntimeTab)?.label || 'this module'
                 }
+                resetKey={activeDowntimeTab}
               >
                 {activeDowntimeTab === 'status' &&
                   (isAdmin || effectivePermissions.viewMachineStatus) && (
@@ -2946,7 +2986,7 @@ export default function App() {
                   )}
                   </div>
                 )}
-              </Suspense>
+              </ErrorBoundary>
             )}
           </div>
         </main>
@@ -3082,7 +3122,10 @@ export default function App() {
           setPlantUsers(getLocalPlantUsers());
           if (session) {
             setUser(session);
-            const namePart = session.displayName || session.email.split('@')[0].toUpperCase();
+            const namePart =
+              session.displayName ||
+              (session.email ? session.email.split('@')[0].toUpperCase() : '') ||
+              'OPERATOR';
             setCurrentReporter(namePart);
             setCurrentReporterName(namePart);
           }
