@@ -55,7 +55,7 @@ export function extractReportedBy(text: string): string {
 const DEPT_W =
   'extrusion|extruders?|injection|mixing|mixers?|stores?|cleaning|cleaners?|assembl\\w*|gumboots?|punching|recycling|dispatch|maintenance|mtce|security|kitchen|polypipe|production|electrical|plumb\\w*|projects?|moulding|molding|packing|warehouse|factory|plant|workshop|office|canteen';
 const META_W =
-  'total|totals|attendance|labou?r|dayshift|nightshift|day|night|shift|morning|evening|afternoon|line|lines|section|department|dept|headcount|staff|employees?|workers?|summary|report|sheet|list|manpower|grand|overall|operators?|assistants?|general|others?|unassigned|new|temp|temporary|extra';
+  'total|totals|attendance|labou?r|allocation|dayshift|nightshift|day|night|shift|morning|evening|afternoon|line|lines|section|department|dept|headcount|staff|employees?|workers?|summary|report|sheet|list|manpower|grand|overall|operators?|assistants?|general|others?|unassigned|new|temp|temporary|extra';
 
 const DEPT_TOK = new RegExp('^(?:' + DEPT_W + ')$', 'i');
 const VOC_TOK = new RegExp(
@@ -129,7 +129,7 @@ export const ROSTER_RAW: [number | null, string, string, string][] = [
   [49, 'MALVERN NZOMBE', 'injection assistant', 'staff'],
   [61, 'WITNESS GOVA', 'mixing', 'staff'],
   [67, 'PEDZISAI MARUFU', 'mixing', 'staff'],
-  [74, 'CALUM DHIMINGWI', 'dispatch', 'staff'],
+  [65, 'CALUM DHIMINGWI', 'dispatch', 'staff'],
   [68, 'FRANK MUTSATSATI', 'extruder assistant', 'staff'],
   [95, 'Courage Chinzou', 'dispatch', 'staff'],
   [72, 'TAVONGA MUPWANYIWA', 'dispatch', 'staff'],
@@ -169,7 +169,6 @@ export const ROSTER_RAW: [number | null, string, string, string][] = [
   [102, 'CHARLES', 'electrical attachee', 'staff'],
   [103, 'KUDZAISHE', 'Projects Plumber', 'staff'],
   [104, 'ALBERT ALFRED TAFIRENYIKA', 'dispatch', 'staff'],
-  [105, 'CALUM DZINGAI', 'dispatch', 'staff'],
   [73, 'Isa', 'Cook', 'staff'],
   [null, 'Zvikomborero Vira', 'assemblings', 'casual'],
   [null, 'CLIVE SHOKO', 'assemblings', 'casual'],
@@ -311,27 +310,25 @@ export function reconcileHistoricalOrSyncedAttendanceRow(
     };
   }
 
-  if (/^calum\s+dzingai$/i.test(clean)) {
-    const nextId = existingId || '105';
-    return {
-      ...row,
-      name: 'Calum Dzingai',
-      id: nextId,
-      type: 'Employee',
-      designation: 'Dispatch',
-      remark: cleanStaleNotInListRemark(row.remark, existingId ? '' : 'ID added from staff list'),
-    };
-  }
-
-  if (/^calum\s+munyadzi\s+dimingu$/i.test(clean)) {
-    const nextId = existingId || '74';
+  if (/^calum(?:\s+(?:dhimingwi|dzingai|munyadzi\s+dimingu))?$/i.test(clean)) {
+    const cleanRemark = cleanStaleNotInListRemark(
+      String(row.remark || '')
+        .replace(/;\s*Several staff match - choose the right one/gi, '')
+        .replace(/Several staff match - choose the right one/gi, '')
+        .replace(/;\s*ID corrected \(was 65\)/gi, '')
+        .replace(/ID corrected \(was 65\)/gi, '')
+        .trim(),
+      existingId && existingId !== '65' ? '' : existingId === '65' ? '' : 'ID added from staff list'
+    );
     return {
       ...row,
       name: 'Calum Dhimingwi',
-      id: nextId,
+      id: '65',
       type: 'Employee',
       designation: 'Dispatch',
-      remark: cleanStaleNotInListRemark(row.remark, existingId ? '' : 'ID added from staff list'),
+      remark: cleanRemark,
+      review: false,
+      cands: null,
     };
   }
 
@@ -377,7 +374,7 @@ export function deptOfSection(s: string) {
   if (/recycl/.test(s)) return 'recycling';
   if (/mixing|mixer/.test(s)) return 'mixing';
   if (/gumboot|assembl|punch/.test(s)) return 'gumboot';
-  if (/dispatch/.test(s)) return 'dispatch';
+  if (/dispatch|shifting|delivery/.test(s)) return 'dispatch';
   if (/mtce|mainten|electric|plumb|project/.test(s)) return 'maintenance';
   if (/store/.test(s)) return 'stores';
   if (/clean/.test(s)) return 'cleaner';
@@ -647,7 +644,9 @@ export function parseMessage(text: string, ov?: { date?: string; shift?: 'Day' |
     // Meta lines
     if (/^(from|reported\s+by)\b/i.test(line)) continue;
     if (
-      /\b(attendance|good\s+(morning|evening|afternoon|night)|shift\s+(report|attendance))\b/i.test(line) &&
+      /\b(attendance|good\s+(morning|evening|afternoon|night)|shift\s+(report|attendance)|(?:labour|labor)\s+allocation)\b/i.test(
+        line
+      ) &&
       !/\d{2,}\s*$/.test(line)
     )
       continue;
@@ -806,18 +805,63 @@ export function splitMessages(text: string): string[] {
   const lines = text.replace(/\r/g, '').split('\n');
   const out: string[] = [];
   let c: string[] = [];
-  let body = false;
-  const hdr = (l: string) =>
-    /\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}/.test(l) || /\b(attendance|shift\s+report)\b/i.test(l);
+  let hasWorkers = false;
+  let afterBreakOrFooter = false;
+
+  const cleanLine = (l: string) =>
+    l
+      .replace(/[*_~`]/g, '')
+      .replace(/[\u274C\u2717\u2718\u2705\u2714\uFE0F\u200D\u25AA\u25AB\u25B6\u25C6]|\p{Extended_Pictographic}/gu, ' ')
+      .trim();
+
+  const isDateOrTitleHdr = (l: string) => {
+    const t = cleanLine(l);
+    return (
+      /\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}/.test(t) ||
+      /\b(attendance|shift\s+report|labour\s+allocation|labor\s+allocation)\b/i.test(t)
+    );
+  };
+
+  const isGreetingOrShiftPreamble = (l: string) => {
+    const t = cleanLine(l);
+    if (!t) return false;
+    return (
+      /^(?:good\s+(?:morning|afternoon|evening|night)|hello|hi|dear\s+team|team)[!.,\s]*$/i.test(t) ||
+      /^(?:day|night|morning|evening|afternoon)\s*shift(?:\s+(?:labour|labor)\s+allocation|\s+attendance|\s+manpower)?[!.,:\s]*$/i.test(t)
+    );
+  };
+
+  const isFooterOrReporter = (l: string) => {
+    const t = cleanLine(l);
+    return /^(?:from|reported\s+by)\b/i.test(t);
+  };
+
   for (const l of lines) {
-    const t = l.trim();
-    if (t && hdr(t) && body) {
+    const t = cleanLine(l);
+    if (!t) {
+      c.push(l);
+      if (hasWorkers) afterBreakOrFooter = true;
+      continue;
+    }
+
+    const isHdr = isDateOrTitleHdr(t);
+    const isPreamble = isGreetingOrShiftPreamble(t);
+
+    if (hasWorkers && (isHdr || (isPreamble && afterBreakOrFooter))) {
       out.push(c.join('\n'));
       c = [];
-      body = false;
+      hasWorkers = false;
+      afterBreakOrFooter = false;
     }
+
     c.push(l);
-    if (t && !hdr(t) && !/^(from|reported\s+by)\b/i.test(t.replace(/[*_]/g, ''))) body = true;
+
+    if (isFooterOrReporter(t)) {
+      if (hasWorkers) afterBreakOrFooter = true;
+    } else if (!isHdr && !isPreamble) {
+      hasWorkers = true;
+      afterBreakOrFooter = false;
+    }
   }
   out.push(c.join('\n'));
   return out.filter((x) => x.trim());

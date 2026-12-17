@@ -51,7 +51,7 @@ export const FACTORY_STAFF_ROSTER: FactoryStaffMember[] = [
   { id: 49, name: 'MALVERN NZOMBE', designation: 'injection assistant' },
   { id: 61, name: 'WITNESS GOVA', designation: 'mixing' },
   { id: 67, name: 'PEDZISAI MARUFU', designation: 'mixing' },
-  { id: 74, name: 'CALUM DHIMINGWI', designation: 'dispatch' },
+  { id: 65, name: 'CALUM DHIMINGWI', designation: 'dispatch' },
   { id: 68, name: 'FRANK MUTSATSATI', designation: 'extruder assistant' },
   { id: 95, name: 'Courage Chinzou', designation: 'dispatch' },
   { id: 72, name: 'TAVONGA MUPWANYIWA', designation: 'dispatch' },
@@ -91,7 +91,6 @@ export const FACTORY_STAFF_ROSTER: FactoryStaffMember[] = [
   { id: 102, name: 'CHARLES', designation: 'electrical attachee' },
   { id: 103, name: 'KUDZAISHE', designation: 'Projects Plumber' },
   { id: 104, name: 'ALBERT ALFRED TAFIRENYIKA', designation: 'dispatch' },
-  { id: 105, name: 'CALUM DZINGAI', designation: 'dispatch' },
 ];
 
 /**
