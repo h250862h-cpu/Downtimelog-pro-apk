@@ -320,7 +320,7 @@ export function getActiveStaffRoster(): FactoryStaffMember[] {
 
 export function getNextStaffId(): number {
   const all = [...FACTORY_STAFF_ROSTER, ...getStoredCustomStaff(), ...getStoredArchivedStaff()];
-  let maxId = 103;
+  let maxId = 104;
   for (const s of all) {
     if (Number.isFinite(s.id) && s.id > maxId) {
       maxId = s.id;

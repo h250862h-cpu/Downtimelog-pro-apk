@@ -90,6 +90,7 @@ export const FACTORY_STAFF_ROSTER: FactoryStaffMember[] = [
   { id: 73, name: 'Isa', designation: 'Cook' },
   { id: 102, name: 'CHARLES', designation: 'electrical attachee' },
   { id: 103, name: 'KUDZAISHE', designation: 'Projects Plumber' },
+  { id: 104, name: 'ALBERT ALFRED TAFIRENYIKA', designation: 'dispatch' },
 ];
 
 /**

@@ -168,6 +168,7 @@ export const ROSTER_RAW: [number | null, string, string, string][] = [
   [100, 'EVANS', 'stores', 'staff'],
   [102, 'CHARLES', 'electrical attachee', 'staff'],
   [103, 'KUDZAISHE', 'Projects Plumber', 'staff'],
+  [104, 'ALBERT ALFRED TAFIRENYIKA', 'dispatch', 'staff'],
   [73, 'Isa', 'Cook', 'staff'],
   [null, 'Zvikomborero Vira', 'assemblings', 'casual'],
   [null, 'CLIVE SHOKO', 'assemblings', 'casual'],
@@ -175,7 +176,6 @@ export const ROSTER_RAW: [number | null, string, string, string][] = [
   [null, 'Calum Dzingai', 'assemblings', 'casual'],
   [null, 'Given Wilson', 'assemblings / gumboot machine', 'casual'],
   [null, 'JONAH', 'punching', 'casual'],
-  [null, 'ALBERT TAFIRENYIKA', 'recycling', 'casual'],
   [null, 'Allan Zisengwe', 'gumboot', 'casual'],
   [null, 'Ernest Muzanari', 'extrusion', 'casual'],
   [null, 'JOSEPH SAKUNYARA', 'recycling', 'casual'],
@@ -295,6 +295,18 @@ export function reconcileHistoricalOrSyncedAttendanceRow(
       id: nextId,
       type: 'Employee',
       designation: 'Sheq Officer',
+      remark: cleanStaleNotInListRemark(row.remark, existingId ? '' : 'ID added from staff list'),
+    };
+  }
+
+  if (/^(?:albert(?:\s+alfred)?|alfred)\s+tafirenyika$/i.test(clean)) {
+    const nextId = existingId || '104';
+    return {
+      ...row,
+      name: 'Albert Alfred Tafirenyika',
+      id: nextId,
+      type: 'Employee',
+      designation: 'Dispatch',
       remark: cleanStaleNotInListRemark(row.remark, existingId ? '' : 'ID added from staff list'),
     };
   }
