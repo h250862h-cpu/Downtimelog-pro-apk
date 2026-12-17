@@ -30,6 +30,11 @@ export function useOnlineStatus() {
 
     const verifyOnline = async (forceReconnect = false) => {
       if (!mounted || probing) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        updateStatus(false);
+        scheduleNextProbe();
+        return;
+      }
       probing = true;
       try {
         if (forceReconnect) {

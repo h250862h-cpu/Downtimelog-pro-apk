@@ -765,32 +765,37 @@ export default function App() {
 
     const initFirebaseSession = async () => {
       try {
-        await withTimeout(reconnectFirestoreNetwork(true), 2500, 'Reconnect timed out').catch(
-          () => false
-        );
-        await withTimeout(completeGoogleRedirectSignIn(), 2500, 'Redirect timed out').catch(
-          () => null
-        );
         const session = getActiveSessionUser();
-        const authed = await withTimeout(ensureFirebaseAuth(), 2500, 'Auth check timed out').catch(
-          () => false
-        );
+        let authHydrationSettled = Boolean(auth.currentUser);
+
+        const [redirectUser] = await Promise.all([
+          withTimeout(completeGoogleRedirectSignIn(), 2500, 'Redirect timed out').catch(
+            () => null
+          ),
+          withTimeout(
+            reconnectFirestoreNetwork(true).then((ok) => {
+              authHydrationSettled = true;
+              return ok;
+            }),
+            3000,
+            'Auth hydration timed out'
+          ).catch(() => false),
+        ]);
 
         if (!mounted) return;
 
-        if (session && authed) {
-          setUser(session);
+        const effectiveSession = redirectUser || getActiveSessionUser() || session;
+        const hasFirebaseUser = Boolean(auth.currentUser);
+
+        if (effectiveSession && (hasFirebaseUser || !authHydrationSettled || typeof navigator !== 'undefined' && navigator.onLine === false)) {
+          setUser(effectiveSession);
           setPlantUsers(getLocalPlantUsers());
-          const namePart = safeNameFromSession(session);
+          const namePart = safeNameFromSession(effectiveSession);
           setCurrentReporter(namePart);
           setCurrentReporterName(namePart);
-        } else if (session && !authed) {
-          if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-            setUser(session);
-          } else if (!auth.currentUser) {
-            setActiveSessionUser(null);
-            setUser(null);
-          }
+        } else if (effectiveSession && authHydrationSettled && !hasFirebaseUser) {
+          setActiveSessionUser(null);
+          setUser(null);
         }
 
         if (auth.currentUser) {

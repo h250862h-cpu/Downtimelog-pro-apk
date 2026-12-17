@@ -30,11 +30,15 @@ export interface ServerVersionInfo {
   builtAt?: string;
 }
 
-async function clearRuntimeCaches(): Promise<void> {
+async function clearRuntimeCaches(includePrecache: boolean = false): Promise<void> {
   if (typeof window === 'undefined' || !('caches' in window)) return;
   try {
     const keys = await caches.keys();
-    await Promise.all(keys.map((k) => caches.delete(k)));
+    await Promise.all(
+      keys
+        .filter((k) => includePrecache || !k.startsWith('workbox-precache'))
+        .map((k) => caches.delete(k))
+    );
   } catch {}
 }
 
@@ -53,24 +57,64 @@ function getBuildAttemptState(buildId: string): { lastAt: number; count: number 
   }
 }
 
-function recordBuildReloadAttempt(buildId: string): void {
+function recordBuildReloadAttempt(buildId: string): number {
   try {
     const prev = getBuildAttemptState(buildId);
+    const nextCount = prev.count + 1;
     sessionStorage.setItem(
       APPLIED_BUILD_ATTEMPTS_KEY,
-      JSON.stringify({ buildId, count: prev.count + 1, lastAt: Date.now() })
+      JSON.stringify({ buildId, count: nextCount, lastAt: Date.now() })
     );
-  } catch {}
+    return nextCount;
+  } catch {
+    return 1;
+  }
 }
 
 let updateReloadInProgress = false;
+
+async function waitForServiceWorkerActivation(
+  reg: ServiceWorkerRegistration,
+  timeoutMs: number = 2500
+): Promise<void> {
+  const candidate = reg.waiting || reg.installing;
+  if (!candidate) return;
+  if (reg.waiting) {
+    try {
+      reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+    } catch {}
+  }
+  if (candidate.state === 'activated') return;
+
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      candidate.removeEventListener('statechange', onState);
+      resolve();
+    };
+    const onState = () => {
+      if (candidate.state === 'installed') {
+        try {
+          candidate.postMessage({ type: 'SKIP_WAITING' });
+        } catch {}
+      } else if (candidate.state === 'activated' || candidate.state === 'redundant') {
+        finish();
+      }
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    candidate.addEventListener('statechange', onState);
+  });
+}
 
 export async function applyLiveAppUpdate(targetBuildId?: string): Promise<void> {
   if (typeof window === 'undefined' || updateReloadInProgress) return;
   updateReloadInProgress = true;
 
   const markId = targetBuildId || `manual_${Date.now()}`;
-  recordBuildReloadAttempt(markId);
+  const attemptCount = recordBuildReloadAttempt(markId);
 
   try {
     if (typeof BroadcastChannel !== 'undefined') {
@@ -80,21 +124,24 @@ export async function applyLiveAppUpdate(targetBuildId?: string): Promise<void> 
     }
   } catch {}
 
-  await clearRuntimeCaches();
+  const hardResetCaches = attemptCount >= 2;
+  await clearRuntimeCaches(hardResetCaches);
 
   if ('serviceWorker' in navigator) {
     try {
       const regs = await navigator.serviceWorker.getRegistrations();
-      await Promise.all(
-        regs.map(async (reg) => {
-          try {
-            if (reg.waiting) {
-              reg.waiting.postMessage({ type: 'SKIP_WAITING' });
-            }
-            await reg.update().catch(() => {});
-          } catch {}
-        })
-      );
+      if (hardResetCaches) {
+        await Promise.all(regs.map((reg) => reg.unregister().catch(() => false)));
+      } else {
+        await Promise.all(
+          regs.map(async (reg) => {
+            try {
+              await reg.update().catch(() => {});
+              await waitForServiceWorkerActivation(reg, 2500);
+            } catch {}
+          })
+        );
+      }
     } catch {}
   }
 
@@ -108,7 +155,11 @@ export async function applyLiveAppUpdate(targetBuildId?: string): Promise<void> 
 }
 
 export async function fetchServerVersion(): Promise<ServerVersionInfo | null> {
-  if (typeof window === 'undefined' || !import.meta.env.PROD) {
+  if (
+    typeof window === 'undefined' ||
+    !import.meta.env.PROD ||
+    (typeof navigator !== 'undefined' && navigator.onLine === false)
+  ) {
     return null;
   }
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;

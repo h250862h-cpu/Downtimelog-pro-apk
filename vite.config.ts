@@ -28,7 +28,10 @@ function lgplastBuildVersionPlugin(): Plugin {
   };
 }
 
-export default defineConfig(() => {
+export default defineConfig(({ command }) => {
+  if (command === 'build') {
+    process.env.NODE_ENV = 'production';
+  }
   return {
     define: {
       __APP_BUILD_ID__: JSON.stringify(BUILD_ID),
@@ -47,8 +50,8 @@ export default defineConfig(() => {
           name: 'LG PLAST PlantOps - Live Operations APK',
           short_name: 'LG PLAST',
           description: 'LG PLAST Plant Operations, Downtime, Dispatch & Quality APK with 24/7 offline cache and real-time Firebase sync.',
-          theme_color: '#0f2f66',
-          background_color: '#0f2f66',
+          theme_color: '#0F1E36',
+          background_color: '#0F1E36',
           display: 'standalone',
           start_url: '/',
           scope: '/',
@@ -76,9 +79,9 @@ export default defineConfig(() => {
         workbox: {
           importScripts: ['/push-sw.js'],
           globPatterns: [
+            'index.html',
             'icon.svg',
             'apple-touch-icon.png',
-            'pwa-*.png',
             'push-sw.js',
             'assets/*.{js,css,png,jpg,jpeg,webp,svg,woff,woff2}',
             'assets/aistudio/image_65f70fd7.png',
@@ -89,24 +92,24 @@ export default defineConfig(() => {
             'assets/aistudio/*.csv',
             'assets/aistudio/*.zip',
           ],
-          navigateFallback: null,
-          ignoreURLParametersMatching: [/^v$/, /^t$/],
+          navigateFallback: '/index.html',
+          navigateFallbackDenylist: [/^\/version\.json$/, /^\/api\//],
+          ignoreURLParametersMatching: [
+            /^v$/,
+            /^t$/,
+            /^openTab$/,
+            /^dispatchStage$/,
+            /^dieselSubTab$/,
+            /^specialOrderSubTab$/,
+            /^powerGenSubTab$/,
+            /^qualityTrialSubTab$/,
+            /^tqmSubTab$/,
+            /^weightCheck$/,
+          ],
           runtimeCaching: [
             {
               urlPattern: ({ url }) => url.pathname === '/version.json',
               handler: 'NetworkOnly',
-            },
-            {
-              urlPattern: ({ request }) => request.mode === 'navigate',
-              handler: 'NetworkFirst',
-              options: {
-                cacheName: 'lgplast-html-nav-v2',
-                networkTimeoutSeconds: 5,
-                expiration: {
-                  maxEntries: 10,
-                  maxAgeSeconds: 3 * 24 * 60 * 60,
-                },
-              },
             },
           ],
           dontCacheBustURLsMatching: /^assets\/[^/]+-[A-Za-z0-9_-]{8,}\./,
