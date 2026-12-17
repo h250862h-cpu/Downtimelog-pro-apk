@@ -706,7 +706,7 @@ export const SopFloorApkView: React.FC<SopFloorApkViewProps> = ({
   const [sCasualName, setSCasualName] = useState('');
   const [sScrapKg, setSScrapKg] = useState('');
   const [sReason, setSReason] = useState(SCRAP_REASONS[0]);
-  const [sRecycler, setSRecycler] = useState(RECYCLING_OPTIONS[0]?.value || 'TINAYE ZHOU');
+  const [sRecycler, setSRecycler] = useState(RECYCLING_OPTIONS[0]?.value || 'BOTHWELL MATIBHIRI');
   const [savingScrap, setSavingScrap] = useState(false);
 
   const filteredScrapCards = useMemo(
@@ -747,7 +747,7 @@ export const SopFloorApkView: React.FC<SopFloorApkViewProps> = ({
       setSCasualName('');
       showMsg(
         res.ok
-          ? `Scrap Handover ${rec.id} (${rec.scrapKg} kg) logged & Pop-up Message sent to Recycling Team!`
+          ? `Scrap Handover ${rec.id} (${rec.scrapKg} kg) logged & Notice sent to Recycling Team Message Box!`
           : `Scrap handover saved locally; cloud sync queued (${res.error || 'offline'}).`
       );
     } finally {
@@ -771,7 +771,7 @@ export const SopFloorApkView: React.FC<SopFloorApkViewProps> = ({
   );
 
   const [rSelectedId, setRSelectedId] = useState<string>('');
-  const [rReceivedBy, setRReceivedBy] = useState(RECYCLING_OPTIONS[0]?.value || 'TINAYE ZHOU');
+  const [rReceivedBy, setRReceivedBy] = useState(RECYCLING_OPTIONS[0]?.value || 'BOTHWELL MATIBHIRI');
   const [rReceivedKg, setRReceivedKg] = useState('');
   const [rCondition, setRCondition] = useState(SCRAP_CONDITIONS[0]);
   const [rUsableKg, setRUsableKg] = useState('');
@@ -850,7 +850,7 @@ export const SopFloorApkView: React.FC<SopFloorApkViewProps> = ({
       setRNotes('');
       showMsg(
         markProcessedNow
-          ? `Scrap ${updated.id} processed (${usableNum} kg usable material)! Pop-up Alert sent to Mixers!`
+          ? `Scrap ${updated.id} processed (${usableNum} kg usable material)! Notice sent to Mixers Message Box!`
           : `Receipt verified for ${updated.id} (${verificationStatus}). Confirm processing when ready for Mixers.`
       );
     } finally {
@@ -987,7 +987,7 @@ export const SopFloorApkView: React.FC<SopFloorApkViewProps> = ({
       setMPendingMix('');
       setMNotes('');
       showMsg(
-        `Mixing Report ${reportId} saved! Pop-up sent to Production HOD (Scrap Recvd: ${scrapRecv} kg, Scrap Used: ${scrapUsed} kg, Sweeping: ${sweeping} kg, End WH Stock: ${calculatedEndStockKg} kg).`
+        `Mixing Report ${reportId} saved! Notice sent to Production HOD Message Box (Scrap Recvd: ${scrapRecv} kg, Scrap Used: ${scrapUsed} kg, Sweeping: ${sweeping} kg, End WH Stock: ${calculatedEndStockKg} kg).`
       );
     } finally {
       setSavingMix(false);

@@ -25,6 +25,7 @@ import {
   counts,
   fmtDate,
   generateAttendanceExcelWorkbook,
+  isUnavailableStaffMember,
   mergeMsg,
   parseMessage,
   splitMessages,
@@ -645,73 +646,87 @@ Joseph Sakunyepa 94`;
                           </td>
                         </tr>
                       ) : (
-                        msg.rows.map((r, ri) => (
-                          <tr
-                            key={ri}
-                            className={`transition-colors whitespace-nowrap ${
-                              r.status === 'Absent' ? 'bg-rose-950/20 text-rose-300' : 'hover:bg-slate-900/60'
-                            }`}
-                          >
-                            <td className="py-2 px-3 font-mono text-slate-500">{ri + 1}</td>
-                            <td className="py-2 px-3 font-bold text-slate-100">
-                              {r.cands && r.cands.length > 0 ? (
-                                <select
-                                  onChange={(e) => handleChooseCandidate(mi, ri, +e.target.value)}
-                                  className="rounded border border-amber-500/50 bg-slate-900 px-2 py-0.5 text-xs text-amber-300"
+                        msg.rows.map((r, ri) => {
+                          const unavailable = isUnavailableStaffMember(r.name, r.id, r.remark);
+                          return (
+                            <tr
+                              key={ri}
+                              className={`transition-colors whitespace-nowrap ${
+                                unavailable
+                                  ? 'bg-rose-950/70 text-rose-200 border-l-2 border-l-rose-500'
+                                  : r.status === 'Absent'
+                                  ? 'bg-rose-950/20 text-rose-300'
+                                  : 'hover:bg-slate-900/60'
+                              }`}
+                            >
+                              <td className="py-2 px-3 font-mono text-slate-500">{ri + 1}</td>
+                              <td className="py-2 px-3 font-bold">
+                                {r.cands && r.cands.length > 0 ? (
+                                  <select
+                                    onChange={(e) => handleChooseCandidate(mi, ri, +e.target.value)}
+                                    className="rounded border border-amber-500/50 bg-slate-900 px-2 py-0.5 text-xs text-amber-300"
+                                  >
+                                    <option value="-1">{r.name} (as given)</option>
+                                    {r.cands.map((x, xi) => (
+                                      <option key={xi} value={xi}>
+                                        {x.name} ({x.id || 'casual'}) - {x.desig}
+                                      </option>
+                                    ))}
+                                  </select>
+                                ) : (
+                                  <span className={unavailable ? 'text-rose-200' : 'text-slate-100'}>
+                                    {r.name}
+                                    {unavailable && (
+                                      <span className="ml-1.5 rounded bg-rose-600/40 border border-rose-500/60 px-1.5 py-0.5 text-[10px] font-semibold text-rose-100">
+                                        No longer available
+                                      </span>
+                                    )}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-2 px-3 font-mono text-slate-300">{r.id || '-'}</td>
+                              <td className="py-2 px-3 text-slate-400">{r.designation || '-'}</td>
+                              <td className="py-2 px-3 text-slate-300">{r.section}</td>
+                              <td className="py-2 px-3">
+                                <button
+                                  onClick={() => handleToggleType(mi, ri)}
+                                  className={`rounded px-2 py-0.5 text-[10px] font-bold border transition ${
+                                    r.type === 'Casual'
+                                      ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                                      : 'bg-slate-800 text-slate-300 border-slate-700'
+                                  }`}
                                 >
-                                  <option value="-1">{r.name} (as given)</option>
-                                  {r.cands.map((x, xi) => (
-                                    <option key={xi} value={xi}>
-                                      {x.name} ({x.id || 'casual'}) - {x.desig}
-                                    </option>
-                                  ))}
-                                </select>
-                              ) : (
-                                r.name
-                              )}
-                            </td>
-                            <td className="py-2 px-3 font-mono text-slate-300">{r.id || '-'}</td>
-                            <td className="py-2 px-3 text-slate-400">{r.designation || '-'}</td>
-                            <td className="py-2 px-3 text-slate-300">{r.section}</td>
-                            <td className="py-2 px-3">
-                              <button
-                                onClick={() => handleToggleType(mi, ri)}
-                                className={`rounded px-2 py-0.5 text-[10px] font-bold border transition ${
-                                  r.type === 'Casual'
-                                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                                    : 'bg-slate-800 text-slate-300 border-slate-700'
-                                }`}
-                              >
-                                {r.type}
-                              </button>
-                            </td>
-                            <td className="py-2 px-3">
-                              <button
-                                onClick={() => handleToggleStatus(mi, ri)}
-                                className={`rounded px-2 py-0.5 text-[10px] font-bold border transition ${
-                                  r.status === 'Absent'
-                                    ? 'bg-rose-500 text-white border-rose-600'
-                                    : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                                }`}
-                              >
-                                {r.status}
-                              </button>
-                            </td>
-                            <td className="py-2 px-3 font-mono text-slate-300">{r.count}</td>
-                            <td className="py-2 px-3 text-[11px] text-slate-400 whitespace-normal max-w-xs">
-                              {r.remark || '-'}
-                            </td>
-                            <td className="py-2 px-3 text-right">
-                              <button
-                                onClick={() => handleDeleteRow(mi, ri)}
-                                className="text-slate-500 hover:text-rose-400 p-1"
-                                title="Remove line"
-                              >
-                                <X className="h-3.5 w-3.5" />
-                              </button>
-                            </td>
-                          </tr>
-                        ))
+                                  {r.type}
+                                </button>
+                              </td>
+                              <td className="py-2 px-3">
+                                <button
+                                  onClick={() => handleToggleStatus(mi, ri)}
+                                  className={`rounded px-2 py-0.5 text-[10px] font-bold border transition ${
+                                    r.status === 'Absent'
+                                      ? 'bg-rose-500 text-white border-rose-600'
+                                      : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                  }`}
+                                >
+                                  {r.status}
+                                </button>
+                              </td>
+                              <td className="py-2 px-3 font-mono text-slate-300">{r.count}</td>
+                              <td className="py-2 px-3 text-[11px] text-slate-400 whitespace-normal max-w-xs">
+                                {r.remark || '-'}
+                              </td>
+                              <td className="py-2 px-3 text-right">
+                                <button
+                                  onClick={() => handleDeleteRow(mi, ri)}
+                                  className="text-slate-500 hover:text-rose-400 p-1"
+                                  title="Remove line"
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })
                       )}
                     </tbody>
                   </table>
@@ -1157,24 +1172,41 @@ Joseph Sakunyepa 94`;
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60">
-                  {editingBatchItem.rows.map((row, ri) => (
-                    <tr
-                      key={ri}
-                      className={row.status === 'Absent' ? 'bg-rose-950/20' : 'hover:bg-slate-850/50'}
-                    >
-                      <td className="py-2 px-2.5 font-mono text-slate-500">{ri + 1}</td>
-                      <td className="py-2 px-2.5">
-                        <input
-                          type="text"
-                          value={row.name}
-                          onChange={(e) => {
-                            const rows = [...editingBatchItem.rows];
-                            rows[ri].name = e.target.value;
-                            setEditingBatchItem({ ...editingBatchItem, rows });
-                          }}
-                          className="w-full min-w-[130px] rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs font-bold text-slate-100"
-                        />
-                      </td>
+                  {editingBatchItem.rows.map((row, ri) => {
+                    const unavailable = isUnavailableStaffMember(row.name, row.id, row.remark);
+                    return (
+                      <tr
+                        key={ri}
+                        className={
+                          unavailable
+                            ? 'bg-rose-950/70 text-rose-200 border-l-2 border-l-rose-500'
+                            : row.status === 'Absent'
+                            ? 'bg-rose-950/20'
+                            : 'hover:bg-slate-850/50'
+                        }
+                      >
+                        <td className="py-2 px-2.5 font-mono text-slate-500">{ri + 1}</td>
+                        <td className="py-2 px-2.5">
+                          <input
+                            type="text"
+                            value={row.name}
+                            onChange={(e) => {
+                              const rows = [...editingBatchItem.rows];
+                              rows[ri].name = e.target.value;
+                              setEditingBatchItem({ ...editingBatchItem, rows });
+                            }}
+                            className={`w-full min-w-[130px] rounded border px-2 py-1 text-xs font-bold ${
+                              unavailable
+                                ? 'border-rose-500/60 bg-rose-950/80 text-rose-100'
+                                : 'border-slate-700 bg-slate-950 text-slate-100'
+                            }`}
+                          />
+                          {unavailable && (
+                            <span className="mt-1 inline-block rounded bg-rose-600/40 border border-rose-500/60 px-1.5 py-0.5 text-[10px] font-semibold text-rose-100">
+                              No longer available
+                            </span>
+                          )}
+                        </td>
                       <td className="py-2 px-2.5">
                         <input
                           type="text"
@@ -1262,7 +1294,8 @@ Joseph Sakunyepa 94`;
                         </button>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

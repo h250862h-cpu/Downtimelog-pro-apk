@@ -145,6 +145,7 @@ interface ShiftWeightOutputPopupAlertProps {
   entries: DowntimeEntry[];
   isEligibleUser: boolean; // Shift In Charge (and optionally Admin/HOD if configured)
   hasBlockingPopup?: boolean;
+  inMessageBox?: boolean;
   manualOpenSlot?: ActiveScheduleSlot | null;
   onCloseManual?: () => void;
   onSaveEntry: (entry: DowntimeEntry) => Promise<void> | void;
@@ -158,6 +159,7 @@ export const ShiftWeightOutputPopupAlert: React.FC<ShiftWeightOutputPopupAlertPr
   entries,
   isEligibleUser,
   hasBlockingPopup = false,
+  inMessageBox = false,
   manualOpenSlot = null,
   onCloseManual,
   onSaveEntry,
@@ -359,7 +361,13 @@ export const ShiftWeightOutputPopupAlert: React.FC<ShiftWeightOutputPopupAlertPr
   };
 
   return (
-    <div className="pointer-events-auto w-full max-w-4xl rounded-xl border border-slate-300 bg-white text-slate-900 shadow-2xl ring-1 ring-slate-900/15 overflow-hidden flex flex-col max-h-[85vh]">
+    <div
+      className={
+        inMessageBox
+          ? 'w-full rounded-xl border border-slate-300 bg-white text-slate-900 shadow-sm overflow-hidden flex flex-col max-h-[70vh]'
+          : 'pointer-events-auto w-full max-w-4xl rounded-xl border border-slate-300 bg-white text-slate-900 shadow-2xl ring-1 ring-slate-900/15 overflow-hidden flex flex-col max-h-[85vh]'
+      }
+    >
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-[#0F1E36] text-white">
           <div className="flex items-center gap-3">

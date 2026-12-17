@@ -70,7 +70,6 @@ export const FACTORY_STAFF_ROSTER: FactoryStaffMember[] = [
   { id: 77, name: 'SHAWN NYANINGWE', designation: 'extruder assistant' },
   { id: 78, name: 'TREVOR MAZANHI', designation: 'extruder assistant' },
   { id: 7, name: 'TAFADZWA CHIRENGWA', designation: 'extruder assistant' },
-  { id: 79, name: 'LENOX MUHLABA', designation: 'extruder assistant' },
   { id: 80, name: 'PATSON MUSEKIWA', designation: 'extruder assistant' },
   { id: 81, name: 'HAWARD', designation: 'injection assistant' },
   { id: 82, name: 'TINOTENDA SAMUKANGE', designation: 'maintenance' },
@@ -89,7 +88,8 @@ export const FACTORY_STAFF_ROSTER: FactoryStaffMember[] = [
   { id: 98, name: 'PASSION', designation: 'mixing' },
   { id: 100, name: 'EVANS', designation: 'stores' },
   { id: 73, name: 'Isa', designation: 'Cook' },
-  { id: 101, name: 'TINAYE ZHOU', designation: 'recycling' },
+  { id: 102, name: 'CHARLES', designation: 'electrical attachee' },
+  { id: 103, name: 'KUDZAISHE', designation: 'Projects Plumber' },
 ];
 
 /**
@@ -125,6 +125,7 @@ export const MAINTENANCE_OPTIONS: { label: string; value: string; designation: s
     return (
       des.includes('maintenance') ||
       des.includes('electrician') ||
+      des.includes('electrical') ||
       des.includes('plumber') ||
       des.includes('mold setter')
     );
@@ -214,6 +215,7 @@ export const FLOOR_PRODUCTION_TEAM_OPTIONS: { label: string; value: string; desi
       des.includes('recycling') ||
       des.includes('maintenance') ||
       des.includes('electrician') ||
+      des.includes('electrical') ||
       des.includes('plumber') ||
       des.includes('mold setter') ||
       des.includes('supervisor') ||

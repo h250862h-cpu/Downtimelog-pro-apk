@@ -53,9 +53,9 @@ export function extractReportedBy(text: string): string {
 }
 
 const DEPT_W =
-  'extrusion|extruders?|injection|mixing|mixers?|stores?|cleaning|cleaners?|assembl\\w*|gumboots?|punching|recycling|dispatch|maintenance|mtce|security|kitchen|polypipe|production|electrical|moulding|molding|packing|warehouse|factory|plant|workshop|office|canteen';
+  'extrusion|extruders?|injection|mixing|mixers?|stores?|cleaning|cleaners?|assembl\\w*|gumboots?|punching|recycling|dispatch|maintenance|mtce|security|kitchen|polypipe|production|electrical|plumb\\w*|projects?|moulding|molding|packing|warehouse|factory|plant|workshop|office|canteen';
 const META_W =
-  'total|totals|attendance|labou?r|dayshift|nightshift|day|night|shift|morning|evening|afternoon|line|lines|section|department|dept|headcount|staff|employees?|workers|summary|report|sheet|list|manpower|grand|overall|operators?|assistants?|general|others?|unassigned';
+  'total|totals|attendance|labou?r|dayshift|nightshift|day|night|shift|morning|evening|afternoon|line|lines|section|department|dept|headcount|staff|employees?|workers?|summary|report|sheet|list|manpower|grand|overall|operators?|assistants?|general|others?|unassigned|new|temp|temporary|extra';
 
 const DEPT_TOK = new RegExp('^(?:' + DEPT_W + ')$', 'i');
 const VOC_TOK = new RegExp(
@@ -78,6 +78,7 @@ const NOT_NAME = (t: string) => {
 
 const ABS_RE = /\b(absent|absentees?|abs|awol|no[\s-]?show)\b/i;
 const CAS_RE = /\bcasuals?\b/i;
+const CAS_TAG_RE = /(?:\bcasuals?\b|[([]\s*(?:cas|casuals?|c)\s*[)\]])/i;
 const ABS_MARK = /[\u274C\u2717\u2718]/u;
 
 /* Staff Roster Cross-Reference */
@@ -147,7 +148,6 @@ export const ROSTER_RAW: [number | null, string, string, string][] = [
   [77, 'SHAWN NYANINGWE', 'extruder assistant', 'staff'],
   [78, 'TREVOR MAZANHI', 'extruder assistant', 'staff'],
   [7, 'TAFADZWA CHIRENGWA', 'extruder assistant', 'staff'],
-  [79, 'LENOX MUHLABA', 'extruder assistant', 'staff'],
   [80, 'PATSON MUSEKIWA', 'extruder assistant', 'staff'],
   [81, 'HAWARD', 'injection assistant', 'staff'],
   [82, 'TINOTENDA SAMUKANGE', 'maintenance', 'staff'],
@@ -164,9 +164,12 @@ export const ROSTER_RAW: [number | null, string, string, string][] = [
   [97, 'Given Wilson', 'gumboot machine assistant', 'staff'],
   [93, 'Farasteny Tozvireva', 'extruder assistant', 'staff'],
   [98, 'PASSION', 'mixing', 'staff'],
+  [99, 'AMON KAMANYIRA', 'sheq Officer', 'staff'],
+  [100, 'EVANS', 'stores', 'staff'],
+  [102, 'CHARLES', 'electrical attachee', 'staff'],
+  [103, 'KUDZAISHE', 'Projects Plumber', 'staff'],
   [73, 'Isa', 'Cook', 'staff'],
   [null, 'Zvikomborero Vira', 'assemblings', 'casual'],
-  [null, 'ALLAN MAPURISA', 'punching', 'casual'],
   [null, 'CLIVE SHOKO', 'assemblings', 'casual'],
   [null, 'Cristiane Jackson', 'assemblings', 'casual'],
   [null, 'Calum Dzingai', 'assemblings', 'casual'],
@@ -196,6 +199,124 @@ export function normName(s: string) {
     .trim();
 }
 
+export function isUnavailableStaffMember(
+  name?: string,
+  id?: string,
+  remark?: string
+): boolean {
+  const cleanName = normName(name || '');
+  const cleanId = String(id || '')
+    .trim()
+    .replace(/^0+(?=\d)/, '');
+  if (cleanId === '79' || cleanId === '101') return true;
+  if (
+    /\blenox\b/i.test(cleanName) ||
+    /\btinaye\b/i.test(cleanName) ||
+    /\ballan\s+mapurisa\b/i.test(cleanName)
+  ) {
+    return true;
+  }
+  if (/no\s+longer\s+available/i.test(String(remark || ''))) {
+    return true;
+  }
+  return false;
+}
+
+function cleanStaleNotInListRemark(remark: string | undefined, replacement: string): string {
+  const raw = String(remark || '').trim();
+  if (!raw) return replacement;
+  const parts = raw
+    .split(/\s*;\s*/)
+    .map((p) => p.trim())
+    .filter(
+      (p) =>
+        p &&
+        !/^not in staff list/i.test(p) &&
+        !/^casual \(not in casual list/i.test(p)
+    );
+  if (replacement && !parts.some((p) => p.toLowerCase() === replacement.toLowerCase())) {
+    parts.push(replacement);
+  }
+  return parts.join('; ');
+}
+
+/**
+ * Reconciles background/historical/Firestore attendance rows with latest roster
+ * additions (Charles #102, Kudzaishe #103, Evans #100, Amon Kamanyira #99) while
+ * marking retired/no-longer-available workers (Lenox Muhlaba, Tinaye Zhou, Allan
+ * Mapurisa) without assigning new IDs.
+ */
+export function reconcileHistoricalOrSyncedAttendanceRow(
+  row: AttendancePerson
+): AttendancePerson {
+  const clean = normName(row.name);
+  const existingId = String(row.id || '')
+    .trim()
+    .replace(/^0+(?=\d)/, '');
+
+  if (/^charles$/i.test(clean)) {
+    const nextId = existingId || '102';
+    return {
+      ...row,
+      id: nextId,
+      type: 'Employee',
+      designation: 'Electrical Attachee',
+      remark: cleanStaleNotInListRemark(row.remark, existingId ? '' : 'ID added from staff list'),
+    };
+  }
+
+  if (/^kudzaishe$/i.test(clean)) {
+    const nextId = existingId || '103';
+    return {
+      ...row,
+      id: nextId,
+      type: 'Employee',
+      designation: 'Projects Plumber',
+      remark: cleanStaleNotInListRemark(row.remark, existingId ? '' : 'ID added from staff list'),
+    };
+  }
+
+  if (/^evans$/i.test(clean)) {
+    const nextId = existingId || '100';
+    return {
+      ...row,
+      id: nextId,
+      type: 'Employee',
+      designation: 'Stores',
+      remark: cleanStaleNotInListRemark(row.remark, existingId ? '' : 'ID added from staff list'),
+    };
+  }
+
+  if (/^amon(?:\s+kamanyira)?$/i.test(clean)) {
+    const nextId = existingId || '99';
+    return {
+      ...row,
+      name: 'Amon Kamanyira',
+      id: nextId,
+      type: 'Employee',
+      designation: 'Sheq Officer',
+      remark: cleanStaleNotInListRemark(row.remark, existingId ? '' : 'ID added from staff list'),
+    };
+  }
+
+  if (isUnavailableStaffMember(row.name, row.id, row.remark)) {
+    const nextDesig =
+      row.designation ||
+      (/\blenox\b/i.test(clean)
+        ? 'Extruder Assistant'
+        : /\btinaye\b/i.test(clean)
+        ? 'Recycling'
+        : '');
+    return {
+      ...row,
+      ...(nextDesig ? { designation: nextDesig } : {}),
+      remark: cleanStaleNotInListRemark(row.remark, 'No longer available'),
+    };
+  }
+
+  return row;
+}
+
 export function deptOfDesig(d: string) {
   d = String(d || '').toLowerCase();
   if (/inject/.test(d)) return 'injection';
@@ -221,7 +342,7 @@ export function deptOfSection(s: string) {
   if (/mixing|mixer/.test(s)) return 'mixing';
   if (/gumboot|assembl|punch/.test(s)) return 'gumboot';
   if (/dispatch/.test(s)) return 'dispatch';
-  if (/mtce|mainten|electric/.test(s)) return 'maintenance';
+  if (/mtce|mainten|electric|plumb|project/.test(s)) return 'maintenance';
   if (/store/.test(s)) return 'stores';
   if (/clean/.test(s)) return 'cleaner';
   if (/secur/.test(s)) return 'security';
@@ -313,17 +434,28 @@ export function applyPerson(
   if (wasCasualTag && !p.casual) notes.push('Now on staff list');
 }
 
-export function resolveRow(r: AttendancePerson) {
+export function resolveRow(r: AttendancePerson, explicitCasualOnLine: boolean = false) {
   r.designation = '';
   if (/headcount/i.test(r.name)) return;
+  const isTaggedCasual = r.type === 'Casual';
   const sd = deptOfSection(r.section);
   const given = String(r.id || '').replace(/^0+(?=\d)/, '');
   const numGiven = /^\d+$/.test(given) ? given : '';
   const notes: string[] = [];
   if (r.remark) notes.push(r.remark);
+  const tokLen = nameToks(r.name).length;
 
   const compat = (p: RosterPerson) => !sd || p.casual || !p.dept || p.dept === 'any' || p.dept === sd;
   let pool = findCands(r.name);
+  if (isTaggedCasual) {
+    if (explicitCasualOnLine) {
+      // Line explicitly names this worker as a casual: never hijack to a permanent staff entry
+      pool = pool.filter((p) => p.casual);
+    } else if (!numGiven && tokLen < 2) {
+      // Single first name inside CASUALS section without staff ID: only match saved casuals, never single-first-name permanent employees
+      pool = pool.filter((p) => p.casual);
+    }
+  }
   const allCands = pool;
   if (pool.length > 1) {
     const f = pool.filter(compat);
@@ -349,7 +481,7 @@ export function resolveRow(r: AttendancePerson) {
     pick.id &&
     pick.id !== numGiven &&
     !ROSTER.some((p) => p.id === numGiven) &&
-    nameToks(r.name).length < 2 &&
+    tokLen < 2 &&
     pick.toks.length > 1
   ) {
     hint = pick;
@@ -363,9 +495,9 @@ export function resolveRow(r: AttendancePerson) {
       notes.push('Department differs from staff list - check');
     }
   }
-  if (!pick && !amb) {
+  if (!pick && !amb && !explicitCasualOnLine) {
     const byId = numGiven ? ROSTER.find((p) => p.id === numGiven) : null;
-    if (byId && compat(byId) && similar(r.name, byId)) {
+    if (byId && compat(byId) && similar(r.name, byId) && (!isTaggedCasual || byId.casual)) {
       pick = byId;
       notes.push('Spelling matched using ID');
     }
@@ -387,24 +519,41 @@ export function resolveRow(r: AttendancePerson) {
     r.review = true;
   } else {
     r.name = titleCase(normName(r.name));
-    const owner = numGiven ? ROSTER.find((p) => p.id === numGiven) : null;
-    notes.push(
-      owner
-        ? 'Not in staff list - ID ' + numGiven + ' is listed for ' + owner.name + ', kept as given'
-        : 'Not in staff list - kept as given'
-    );
-    if (hint) {
-      notes.pop();
+    if (isTaggedCasual) {
+      r.type = 'Casual';
+      r.designation =
+        r.section && !['General', 'Unassigned', 'Casuals'].includes(r.section)
+          ? r.section
+          : 'Casual';
       notes.push(
-        'ID ' +
-          numGiven +
-          ' is not on the staff list (resigned ID re-used?) - kept as given. Choose ' +
-          hint.name +
-          ' if that is who it is'
+        explicitCasualOnLine
+          ? 'Picked as casual from message'
+          : 'Casual (not in casual list - kept as given)'
       );
-      r.cands = [{ name: hint.name, id: hint.id, desig: hint.desig, casual: hint.casual }];
+      r.review = false;
+    } else if (isUnavailableStaffMember(r.name, numGiven, r.remark)) {
+      notes.push('No longer available (do not assign new ID)');
+      r.review = true;
+    } else {
+      const owner = numGiven ? ROSTER.find((p) => p.id === numGiven) : null;
+      notes.push(
+        owner
+          ? 'Not in staff list - ID ' + numGiven + ' is listed for ' + owner.name + ', kept as given'
+          : 'Not in staff list - kept as given'
+      );
+      if (hint) {
+        notes.pop();
+        notes.push(
+          'ID ' +
+            numGiven +
+            ' is not on the staff list (resigned ID re-used?) - kept as given. Choose ' +
+            hint.name +
+            ' if that is who it is'
+        );
+        r.cands = [{ name: hint.name, id: hint.id, desig: hint.desig, casual: hint.casual }];
+      }
+      r.review = true;
     }
-    r.review = true;
   }
   r.remark = notes.join('; ');
 }
@@ -430,6 +579,7 @@ export function parseMessage(text: string, ov?: { date?: string; shift?: 'Day' |
   const date = ov.date || extractDate(text) || todayISO();
   const reportedBy = extractReportedBy(text);
   const rows: AttendancePerson[] = [];
+  const parsedPairs: Array<{ row: AttendancePerson; explicitCasual: boolean }> = [];
   const skipped: { line: string; why: string }[] = [];
   const ctx = { section: 'General', absent: false, casual: false };
   let blockStart = true;
@@ -448,15 +598,15 @@ export function parseMessage(text: string, ov?: { date?: string; shift?: 'Day' |
       blockStart = true;
       continue;
     }
+    const mark = ABS_MARK.test(raw);
     let line = raw
       .replace(/[*_~`]/g, '')
-      .replace(/^\s*(?:[-\u2022\u25CF>]+|\d{1,3}[.)])\s+/u, '')
+      .replace(/[\u274C\u2717\u2718\u2705\u2714\uFE0F\u200D\u25AA\u25AB\u25B6\u25C6]|\p{Extended_Pictographic}/gu, ' ')
+      .replace(/^\s*(?:[-\u2022\u25CF>•]+|\d{1,3}[.)])\s*/u, '')
       .trim();
     const wasStart = blockStart;
     blockStart = false;
     if (!line) continue;
-    const mark = ABS_MARK.test(line);
-    line = line.replace(/[\u274C\u2717\u2718\u2705\u2714\uFE0F]/gu, '').trim();
 
     // Meta lines
     if (/^(from|reported\s+by)\b/i.test(line)) continue;
@@ -466,7 +616,7 @@ export function parseMessage(text: string, ov?: { date?: string; shift?: 'Day' |
     )
       continue;
     if (/\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}/.test(line)) continue;
-    if (/^total\b/i.test(line) && !CAS_RE.test(line)) continue;
+    if (/^total\b/i.test(line) && !CAS_TAG_RE.test(line)) continue;
 
     if (NOT_NAME(line)) {
       if (!/\d/.test(line)) {
@@ -475,10 +625,12 @@ export function parseMessage(text: string, ov?: { date?: string; shift?: 'Day' |
           .replace(/[^\p{L}\s]/gu, ' ')
           .split(/\s+/)
           .filter((w) => DEPT_TOK.test(w));
+        ctx.absent = ABS_RE.test(line);
+        ctx.casual = CAS_TAG_RE.test(line);
         if (dw.length) {
-          ctx.absent = ABS_RE.test(line);
-          ctx.casual = CAS_RE.test(line);
           ctx.section = titleCase(dw.join(' '));
+        } else if (ctx.casual) {
+          ctx.section = 'Casuals';
         }
       }
       continue;
@@ -487,55 +639,63 @@ export function parseMessage(text: string, ov?: { date?: string; shift?: 'Day' |
     const hasDigit = /\d/.test(line);
     const upper = line === line.toUpperCase() && /\p{L}/u.test(line);
     const colon = /:\s*$/.test(line);
+    const headerWords = line
+      .replace(/[:\-–—/&()[\]]+/g, ' ')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
     const kwOnly =
-      /^(casuals?|absent(ees)?|present)\b[\w\s&\/-]*$/i.test(line) &&
       !hasDigit &&
-      line.split(/\s+/).length <= 4;
+      headerWords.length > 0 &&
+      headerWords.length <= 5 &&
+      headerWords.every((w) => VOC_TOK.test(w));
     const inMode = ctx.casual || ctx.absent;
 
     if (
       !hasDigit &&
       line.length <= 45 &&
-      !(CAS_RE.test(line) && !kwOnly && !colon) &&
-      (colon || kwOnly || (upper && (wasStart || (!hasBlank && !inMode && nextHasId(li)))))
+      (colon ||
+        kwOnly ||
+        (!CAS_TAG_RE.test(line) && upper && (wasStart || (!hasBlank && !inMode && nextHasId(li)))))
     ) {
       const head = line.replace(/:\s*$/, '').trim();
       ctx.absent = ABS_RE.test(head);
-      ctx.casual = CAS_RE.test(head);
+      ctx.casual = CAS_TAG_RE.test(head);
       let sec = head
         .replace(ABS_RE, '')
-        .replace(CAS_RE, '')
+        .replace(CAS_TAG_RE, '')
         .replace(/\bpresent\b/i, '')
         .replace(/[\s&\/-]+$/, '')
         .trim();
       if (/^(casuals?)/i.test(head) && !sec) sec = 'Casuals';
       if (sec) ctx.section = titleCase(sec);
-      else if (!ctx.casual) ctx.section = 'Unassigned';
+      else if (ctx.casual) ctx.section = 'Casuals';
+      else ctx.section = 'Unassigned';
       continue;
     }
 
     // Person line
+    const explicitCasualOnLine = CAS_TAG_RE.test(line);
     const absent = ctx.absent || ABS_RE.test(line) || mark;
-    const casual = ctx.casual || CAS_RE.test(line) || /\(c\)\s*$/i.test(line);
+    const casual = ctx.casual || explicitCasualOnLine;
     let s = line
       .replace(ABS_RE, ' ')
-      .replace(CAS_RE, ' ')
-      .replace(/\bpresent\b/gi, ' ')
-      .replace(/\(c\)/gi, ' ');
+      .replace(CAS_TAG_RE, ' ')
+      .replace(/\bpresent\b/gi, ' ');
     let remark = '';
     let pid = '';
-    s = s.replace(/\(([^)]*)\)/g, (_, a) => {
-      a = a.trim();
-      if (/^[A-Za-z]{0,3}\d+$/.test(a) && !pid) pid = a.toUpperCase();
-      else remark = a;
+    s = s.replace(/\(([^)]*)\)|\[([^\]]*)\]/g, (_, a, b) => {
+      const inner = (a ?? b ?? '').trim();
+      if (/^[A-Za-z]{0,3}\d+$/.test(inner) && !pid) pid = inner.toUpperCase();
+      else if (inner) remark = remark ? `${remark}; ${inner}` : inner;
       return ' ';
     });
-    s = s.replace(/\s+/g, ' ').replace(/^[\s:,\-=#]+|[\s:,\-=#]+$/g, '');
+    s = s.replace(/\s+/g, ' ').replace(/^[\s:,\-=#/&•]+|[\s:,\-=#/&•]+$/g, '');
 
-    // Headcount only line, e.g. "Casuals 5"
-    const cm = s.match(/^(?:total\s*)?(\d{1,3})$/i);
+    // Headcount only line, e.g. "Casuals 5" or "Total casuals = 4"
+    const cm = s.match(/^(?:total\s*)?[=:\-]?\s*(\d{1,3})$/i);
     if (cm && casual) {
-      rows.push({
+      const row: AttendancePerson = {
         section: ctx.section === 'General' || ctx.section === 'Unassigned' ? 'Casuals' : ctx.section,
         name: 'Casuals (headcount)',
         id: '',
@@ -543,42 +703,60 @@ export function parseMessage(text: string, ov?: { date?: string; shift?: 'Day' |
         status: absent ? 'Absent' : 'Present',
         count: +cm[1],
         remark,
-      });
+      };
+      rows.push(row);
+      parsedPairs.push({ row, explicitCasual: explicitCasualOnLine });
       continue;
     }
 
-    const lead = s.match(/^(?:id\s*[:#-]?\s*)?(\d+)\s*[-:.,)]*\s+(\p{L}[\p{L}.'\- ]*)$/iu);
-    const m = lead ? ['', lead[2], lead[1]] : s.match(/^(\p{L}[\p{L}.'\- ]*?)\s*[-:,#]?\s*([A-Za-z]{0,3}\d+)?$/u);
-    if (!m || !m[1] || m[1].trim().length < 2) {
-      skipped.push({ line: raw.trim(), why: 'not a name/ID line' });
-      continue;
-    }
-    if (NOT_NAME(m[1])) continue;
+    // Support multiple comma/semicolon-separated names on a single line (e.g. "Casuals: John Moyo, Peter Banda")
+    const rawParts = /[,;]/.test(s)
+      ? s
+          .split(/[,;]+/)
+          .map((p) => p.replace(/^[\s:,\-=#/&•]+|[\s:,\-=#/&•]+$/g, '').trim())
+          .filter(Boolean)
+      : [s];
+    const segments =
+      rawParts.length > 1 && rawParts.every((p) => /^\p{L}/u.test(p)) ? rawParts : [s];
 
-    const name = titleCase(m[1].trim().replace(/\s+/g, ' '));
-    const id = (m[2] || pid || '').toUpperCase();
-    const rk = remark;
-    if (!id && !casual && !absent) {
-      if (
-        name.split(' ').length > 4 ||
-        /\b(thank|thanks|regards|noted|okay|please|kindly|manpower|nil)\b/i.test(name)
-      ) {
-        skipped.push({ line: raw.trim(), why: 'no ID' });
+    for (const seg of segments) {
+      const lead = seg.match(/^(?:id\s*[:#-]?\s*)?(\d+)\s*[-:.,)]*\s+(\p{L}[\p{L}.'\- ]*)$/iu);
+      const m = lead
+        ? ['', lead[2], lead[1]]
+        : seg.match(/^(\p{L}[\p{L}.'\- ]*?)\s*[-:,#]?\s*([A-Za-z]{0,3}\d+)?$/u);
+      if (!m || !m[1] || m[1].trim().length < 2) {
+        skipped.push({ line: raw.trim(), why: 'not a name/ID line' });
         continue;
       }
+      if (NOT_NAME(m[1])) continue;
+
+      const name = titleCase(m[1].trim().replace(/\s+/g, ' '));
+      const id = (m[2] || pid || '').toUpperCase();
+      const rk = remark;
+      if (!id && !casual && !absent) {
+        if (
+          name.split(' ').length > 4 ||
+          /\b(thank|thanks|regards|noted|okay|please|kindly|manpower|nil)\b/i.test(name)
+        ) {
+          skipped.push({ line: raw.trim(), why: 'no ID' });
+          continue;
+        }
+      }
+      const row: AttendancePerson = {
+        section: ctx.section,
+        name,
+        id,
+        type: casual ? 'Casual' : 'Employee',
+        status: absent ? 'Absent' : 'Present',
+        count: 1,
+        remark: rk,
+      };
+      rows.push(row);
+      parsedPairs.push({ row, explicitCasual: explicitCasualOnLine });
     }
-    rows.push({
-      section: ctx.section,
-      name,
-      id,
-      type: casual ? 'Casual' : 'Employee',
-      status: absent ? 'Absent' : 'Present',
-      count: 1,
-      remark: rk,
-    });
   }
 
-  rows.forEach(resolveRow);
+  parsedPairs.forEach(({ row, explicitCasual }) => resolveRow(row, explicitCasual));
 
   const num = (v: string | undefined) => (v === undefined ? null : /nil|none/i.test(v) ? 0 : +v);
   const cp = text.match(/total[^\n=:]*?present\s*[=:\-]?\s*(\d+|nil|none)/i);
@@ -725,6 +903,37 @@ export function buildAttendanceExcelWorkbook(
 
   recs.sort((a, b) => a.date.localeCompare(b.date) || shiftOrder(a.shift) - shiftOrder(b.shift));
 
+  const applyTableCellStyles = (
+    ws: XLSX.WorkSheet,
+    headerRowIdx: number,
+    colCount: number,
+    numericCols: number[],
+    unavailableRowFlags: boolean[]
+  ) => {
+    const styles: Record<string, number> = {
+      '0:0': XLSX.XLSX_STYLE_BOLD,
+      '1:0': XLSX.XLSX_STYLE_BOLD,
+    };
+    const numericSet = new Set(numericCols);
+    for (let c = 0; c < colCount; c++) {
+      styles[`${headerRowIdx}:${c}`] = XLSX.XLSX_STYLE_TABLE_HEADER;
+    }
+    unavailableRowFlags.forEach((isUnavailable, idx) => {
+      const r = headerRowIdx + 1 + idx;
+      for (let c = 0; c < colCount; c++) {
+        const isNum = numericSet.has(c);
+        styles[`${r}:${c}`] = isUnavailable
+          ? isNum
+            ? XLSX.XLSX_STYLE_UNAVAILABLE_NUM
+            : XLSX.XLSX_STYLE_UNAVAILABLE_TEXT
+          : isNum
+          ? XLSX.XLSX_STYLE_CELL_NUM
+          : XLSX.XLSX_STYLE_CELL_TEXT;
+      }
+    });
+    ws['!cellStyles'] = styles;
+  };
+
   // 1. Sheet: Attendance
   const attHeaders = [
     'Date',
@@ -741,11 +950,13 @@ export function buildAttendanceExcelWorkbook(
   ];
   const attData: (string | number)[][] = [
     ['LG PLAST — Affordable / Durable / Complete'],
-    ['ATTENDANCE SHIFT LOG REPORT'],
+    ['ATTENDANCE SHIFT LOG REPORT (Red highlight = No longer available)'],
     [],
     attHeaders,
   ];
+  const attUnavailable: boolean[] = [];
   recs.forEach((r) => {
+    attUnavailable.push(isUnavailableStaffMember(r.name, r.id, r.remark));
     attData.push([
       r.date,
       r.shift,
@@ -774,6 +985,7 @@ export function buildAttendanceExcelWorkbook(
     { wch: 34 },
     { wch: 22 },
   ];
+  applyTableCellStyles(wsAtt, 3, attHeaders.length, [7], attUnavailable);
   XLSX.utils.book_append_sheet(wb, wsAtt, 'Attendance');
 
   // 2. Sheet: Summary
@@ -826,6 +1038,26 @@ export function buildAttendanceExcelWorkbook(
 
   const wsSummary = XLSX.utils.aoa_to_sheet(sum);
   wsSummary['!cols'] = [{ wch: 32 }, { wch: 14 }, { wch: 16 }, { wch: 16 }, { wch: 16 }, { wch: 16 }, { wch: 14 }, { wch: 14 }, { wch: 16 }];
+  const sumStyles: Record<string, number> = {
+    '0:0': XLSX.XLSX_STYLE_BOLD,
+    '1:0': XLSX.XLSX_STYLE_BOLD,
+    '5:0': XLSX.XLSX_STYLE_TABLE_HEADER,
+    '5:1': XLSX.XLSX_STYLE_TABLE_HEADER,
+    '15:0': XLSX.XLSX_STYLE_BOLD,
+  };
+  for (let r = 6; r <= 13; r++) {
+    sumStyles[`${r}:0`] = XLSX.XLSX_STYLE_SUMMARY_LABEL;
+    sumStyles[`${r}:1`] = XLSX.XLSX_STYLE_SUMMARY_VALUE;
+  }
+  for (let c = 0; c < 9; c++) {
+    sumStyles[`16:${c}`] = XLSX.XLSX_STYLE_TABLE_HEADER;
+  }
+  for (let r = 17; r < sum.length; r++) {
+    for (let c = 0; c < 9; c++) {
+      sumStyles[`${r}:${c}`] = c >= 2 ? XLSX.XLSX_STYLE_CELL_NUM : XLSX.XLSX_STYLE_CELL_TEXT;
+    }
+  }
+  wsSummary['!cellStyles'] = sumStyles;
   XLSX.utils.book_append_sheet(wb, wsSummary, 'Summary');
 
   // 3. Sheet: Absent
@@ -843,13 +1075,15 @@ export function buildAttendanceExcelWorkbook(
   ];
   const absData: (string | number)[][] = [
     ['LG PLAST — Affordable / Durable / Complete'],
-    ['ABSENT STAFF REPORT'],
+    ['ABSENT STAFF REPORT (Red highlight = No longer available)'],
     [],
     absHeaders,
   ];
+  const absUnavailable: boolean[] = [];
   recs
     .filter((r) => r.status === 'Absent')
     .forEach((r) => {
+      absUnavailable.push(isUnavailableStaffMember(r.name, r.id, r.remark));
       absData.push([
         r.date,
         r.shift,
@@ -865,6 +1099,7 @@ export function buildAttendanceExcelWorkbook(
     });
   const wsAbs = XLSX.utils.aoa_to_sheet(absData);
   wsAbs['!cols'] = [{ wch: 13 }, { wch: 9 }, { wch: 18 }, { wch: 26 }, { wch: 10 }, { wch: 12 }, { wch: 8 }, { wch: 18 }, { wch: 34 }, { wch: 22 }];
+  applyTableCellStyles(wsAbs, 3, absHeaders.length, [6], absUnavailable);
   XLSX.utils.book_append_sheet(wb, wsAbs, 'Absent');
 
   // 4. Sheet: Casuals
@@ -882,13 +1117,15 @@ export function buildAttendanceExcelWorkbook(
   ];
   const casData: (string | number)[][] = [
     ['LG PLAST — Affordable / Durable / Complete'],
-    ['CASUALS ATTENDANCE REPORT'],
+    ['CASUALS ATTENDANCE REPORT (Red highlight = No longer available)'],
     [],
     casHeaders,
   ];
+  const casUnavailable: boolean[] = [];
   recs
     .filter((r) => r.type === 'Casual')
     .forEach((r) => {
+      casUnavailable.push(isUnavailableStaffMember(r.name, r.id, r.remark));
       casData.push([
         r.date,
         r.shift,
@@ -904,21 +1141,23 @@ export function buildAttendanceExcelWorkbook(
     });
   const wsCas = XLSX.utils.aoa_to_sheet(casData);
   wsCas['!cols'] = [{ wch: 13 }, { wch: 9 }, { wch: 18 }, { wch: 26 }, { wch: 10 }, { wch: 12 }, { wch: 8 }, { wch: 18 }, { wch: 34 }, { wch: 22 }];
+  applyTableCellStyles(wsCas, 3, casHeaders.length, [6], casUnavailable);
   XLSX.utils.book_append_sheet(wb, wsCas, 'Casuals');
 
   // 5. Sheet: By Person
-  const pmap = new Map<string, { name: string; id: string; type: string; p: number; a: number; desig: string }>();
+  const pmap = new Map<string, { name: string; id: string; type: string; p: number; a: number; desig: string; remark: string }>();
   recs
     .filter((r) => !/headcount/i.test(r.name))
     .forEach((r) => {
       const k = (r.id || r.name).toUpperCase() + '|' + r.name.toUpperCase();
       if (!pmap.has(k)) {
-        pmap.set(k, { name: r.name, id: r.id, type: r.type, p: 0, a: 0, desig: r.desig });
+        pmap.set(k, { name: r.name, id: r.id, type: r.type, p: 0, a: 0, desig: r.desig, remark: r.remark });
       }
       const o = pmap.get(k)!;
       if (r.status === 'Absent') o.a++;
       else o.p++;
       if (r.type === 'Casual') o.type = 'Casual';
+      if (isUnavailableStaffMember(r.name, r.id, r.remark)) o.remark = r.remark;
     });
 
   const people = [...pmap.values()].sort((a, b) => b.a - a.a || a.name.localeCompare(b.name));
@@ -931,20 +1170,35 @@ export function buildAttendanceExcelWorkbook(
     'Shifts Listed',
     'Attendance %',
     'Designation',
+    'Availability',
   ];
   const pData: (string | number)[][] = [
     ['LG PLAST — Affordable / Durable / Complete'],
-    ['ATTENDANCE BY PERSON SUMMARY'],
+    ['ATTENDANCE BY PERSON SUMMARY (Red highlight = No longer available)'],
     [],
     pHeaders,
   ];
+  const pUnavailable: boolean[] = [];
   people.forEach((o) => {
     const tot = o.p + o.a;
     const pct = tot > 0 ? (100 * o.p) / tot : 0;
-    pData.push([o.name, o.id, o.type, o.p, o.a, tot, `${pct.toFixed(1)}%`, o.desig]);
+    const unavail = isUnavailableStaffMember(o.name, o.id, o.remark);
+    pUnavailable.push(unavail);
+    pData.push([
+      o.name,
+      o.id,
+      o.type,
+      o.p,
+      o.a,
+      tot,
+      `${pct.toFixed(1)}%`,
+      o.desig,
+      unavail ? 'No longer available' : 'Active',
+    ]);
   });
   const wsPerson = XLSX.utils.aoa_to_sheet(pData);
-  wsPerson['!cols'] = [{ wch: 28 }, { wch: 10 }, { wch: 12 }, { wch: 14 }, { wch: 14 }, { wch: 13 }, { wch: 14 }, { wch: 22 }];
+  wsPerson['!cols'] = [{ wch: 28 }, { wch: 10 }, { wch: 12 }, { wch: 14 }, { wch: 14 }, { wch: 13 }, { wch: 14 }, { wch: 22 }, { wch: 20 }];
+  applyTableCellStyles(wsPerson, 3, pHeaders.length, [3, 4, 5], pUnavailable);
   XLSX.utils.book_append_sheet(wb, wsPerson, 'By Person');
 
   const ds = filteredBatch.map((b) => b.date).sort();

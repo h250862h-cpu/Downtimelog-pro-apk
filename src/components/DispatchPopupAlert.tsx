@@ -27,7 +27,7 @@ interface ActiveDispatchSchedule {
   elapsedMins: number;
 }
 
-function getActiveDispatchScheduleSlot(now: Date = new Date()): ActiveDispatchSchedule | null {
+export function getActiveDispatchScheduleSlot(now: Date = new Date()): ActiveDispatchSchedule | null {
   const dateStr = ymd(now);
   for (const slot of DISPATCH_SCHEDULE_SLOTS) {
     const [hh, mm] = slot.split(':').map(Number);
@@ -54,7 +54,7 @@ function getActiveDispatchScheduleSlot(now: Date = new Date()): ActiveDispatchSc
   return null;
 }
 
-function getCompletedDispatchSchedSlots(): string[] {
+export function getCompletedDispatchSchedSlots(): string[] {
   try {
     const raw = localStorage.getItem(DISPATCH_SCHED_DONE_KEY);
     if (!raw) return [];

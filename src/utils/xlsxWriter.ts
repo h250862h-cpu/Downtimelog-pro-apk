@@ -35,6 +35,8 @@ export interface WorkBook {
  * 5: Section banner (Bold Calibri 11, white fill, thin black border all sides, center + vcenter)
  * 6: Summary label (Bold Calibri 11, #F8FAFC fill, thin black border all sides, left + vcenter)
  * 7: Summary value (Bold Calibri 11, #F8FAFC fill, thin black border all sides, right + vcenter)
+ * 8: Unavailable staff text (Bold dark-red Calibri 11, #FEE2E2 light-red fill, thin black border all sides, left + vcenter)
+ * 9: Unavailable staff number (Bold dark-red Calibri 11, #FEE2E2 light-red fill, thin black border all sides, right + vcenter)
  */
 export const XLSX_STYLE_DEFAULT = 0;
 export const XLSX_STYLE_BOLD = 1;
@@ -44,6 +46,8 @@ export const XLSX_STYLE_TABLE_HEADER = 4;
 export const XLSX_STYLE_SECTION_BANNER = 5;
 export const XLSX_STYLE_SUMMARY_LABEL = 6;
 export const XLSX_STYLE_SUMMARY_VALUE = 7;
+export const XLSX_STYLE_UNAVAILABLE_TEXT = 8;
+export const XLSX_STYLE_UNAVAILABLE_NUM = 9;
 
 export function colIndexToLetter(colIdx: number): string {
   let n = colIdx + 1;
@@ -195,15 +199,17 @@ export function serializeWorksheetXml(ws: WorkSheet): string {
 export const STYLES_XML =
   `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
   `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
-  `<fonts count="2">` +
+  `<fonts count="3">` +
   `<font><sz val="11"/><name val="Calibri"/></font>` +
   `<font><b/><sz val="11"/><name val="Calibri"/></font>` +
+  `<font><b/><sz val="11"/><name val="Calibri"/><color rgb="FF991B1B"/></font>` +
   `</fonts>` +
-  `<fills count="4">` +
+  `<fills count="5">` +
   `<fill><patternFill patternType="none"/></fill>` +
   `<fill><patternFill patternType="gray125"/></fill>` +
   `<fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/><bgColor indexed="64"/></patternFill></fill>` +
   `<fill><patternFill patternType="solid"><fgColor rgb="FFF8FAFC"/><bgColor indexed="64"/></patternFill></fill>` +
+  `<fill><patternFill patternType="solid"><fgColor rgb="FFFEE2E2"/><bgColor indexed="64"/></patternFill></fill>` +
   `</fills>` +
   `<borders count="2">` +
   `<border><left/><right/><top/><bottom/><diagonal/></border>` +
@@ -216,7 +222,7 @@ export const STYLES_XML =
   `</border>` +
   `</borders>` +
   `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
-  `<cellXfs count="8">` +
+  `<cellXfs count="10">` +
   // 0: regular, no border
   `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>` +
   // 1: bold, no border (default row 0)
@@ -233,6 +239,10 @@ export const STYLES_XML =
   `<xf numFmtId="0" fontId="1" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>` +
   // 7: summary value (bold, #F8FAFC fill, bordered, right + vcenter)
   `<xf numFmtId="0" fontId="1" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>` +
+  // 8: unavailable staff text (bold dark-red #991B1B, #FEE2E2 light-red fill, bordered, left + vcenter)
+  `<xf numFmtId="0" fontId="2" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>` +
+  // 9: unavailable staff number (bold dark-red #991B1B, #FEE2E2 light-red fill, bordered, right + vcenter)
+  `<xf numFmtId="0" fontId="2" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>` +
   `</cellXfs>` +
   `</styleSheet>`;
 

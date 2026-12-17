@@ -28,6 +28,7 @@ import {
   coerceSafeString,
   toTimestamp,
 } from './downtimeCalc';
+import { reconcileHistoricalOrSyncedAttendanceRow } from './attendanceParser';
 
 const LEGACY_ATT_STORAGE_KEY = 'attlog_batch_v2';
 const ATT_CUSTOM_STORAGE_KEY = 'attlog_custom_v3';
@@ -83,7 +84,7 @@ export function getHistoricalAttendanceBatches(): ParsedAttendanceMessage[] {
       };
       if (designation) row.designation = designation;
       if (remark) row.remark = remark;
-      return row;
+      return reconcileHistoricalOrSyncedAttendanceRow(row);
     });
 
     return {
@@ -135,18 +136,20 @@ export function normalizeAttendanceBatch(
   const rawRows = Array.isArray(r.rows) ? r.rows : [];
   const rows: AttendancePerson[] = rawRows
     .filter((row: unknown): row is Record<string, any> => Boolean(row && typeof row === 'object' && !Array.isArray(row)))
-    .map((row) => ({
-      section: coerceSafeString(row.section, 'General'),
-      name: coerceSafeString(row.name, ''),
-      id: coerceSafeString(row.id, ''),
-      type: row.type === 'Casual' ? 'Casual' : 'Employee',
-      status: row.status === 'Absent' ? 'Absent' : 'Present',
-      count: coerceSafeNumber(row.count, 1) || 1,
-      ...(row.remark != null && row.remark !== '' ? { remark: coerceSafeString(row.remark, '') } : {}),
-      ...(row.designation != null && row.designation !== ''
-        ? { designation: coerceSafeString(row.designation, '') }
-        : {}),
-    }));
+    .map((row) =>
+      reconcileHistoricalOrSyncedAttendanceRow({
+        section: coerceSafeString(row.section, 'General'),
+        name: coerceSafeString(row.name, ''),
+        id: coerceSafeString(row.id, ''),
+        type: row.type === 'Casual' ? 'Casual' : 'Employee',
+        status: row.status === 'Absent' ? 'Absent' : 'Present',
+        count: coerceSafeNumber(row.count, 1) || 1,
+        ...(row.remark != null && row.remark !== '' ? { remark: coerceSafeString(row.remark, '') } : {}),
+        ...(row.designation != null && row.designation !== ''
+          ? { designation: coerceSafeString(row.designation, '') }
+          : {}),
+      })
+    );
 
   const rawSkipped = Array.isArray(r.skipped) ? r.skipped : [];
   const skipped = rawSkipped

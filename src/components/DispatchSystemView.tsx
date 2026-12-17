@@ -736,7 +736,7 @@ export const DispatchSystemView: React.FC<DispatchSystemViewProps> = ({
         : '';
       setShiftBanner({
         text: res.ok
-          ? `Dispatch ${entry.trolleyNo} (${entry.recordedQty} units • ${totalWtNum} kg) logged & Pop-up Message sent to WH Personnel!${autoMoveNote}`
+          ? `Dispatch ${entry.trolleyNo} (${entry.recordedQty} units • ${totalWtNum} kg) logged & Notice sent to WH Personnel Message Box!${autoMoveNote}`
           : `Saved locally (${entry.trolleyNo}); cloud retry queued (${res.error || 'offline'}).${autoMoveNote}`,
         isError: false,
       });
@@ -793,7 +793,7 @@ export const DispatchSystemView: React.FC<DispatchSystemViewProps> = ({
       setWhNotes('');
       setWhBanner({
         text: res.ok
-          ? `WH Confirmed Trolley #${updated.trolleyNo} (Received: ${whQtyNum}). Pop-up Message sent to Production HOD & unlocked for PDF!`
+          ? `WH Confirmed Trolley #${updated.trolleyNo} (Received: ${whQtyNum}). Notice sent to Production HOD Message Box & unlocked for PDF!`
           : `Confirmed locally (#${updated.trolleyNo}); syncing to cloud.`,
         isError: false,
       });

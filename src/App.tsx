@@ -11,6 +11,7 @@ import {
   FileSpreadsheet,
   FlaskConical,
   Fuel,
+  Inbox,
   LayoutDashboard,
   Layers,
   Lock,
@@ -36,7 +37,12 @@ import { AuthModal } from './components/AuthModal';
 import { DailyHoursView } from './components/DailyHoursView';
 import { DieselBowserView } from './components/DieselBowserView';
 import { DieselPopupAlert, DieselSubTab } from './components/DieselPopupAlert';
-import { DispatchPopupAlert, DispatchSubStage } from './components/DispatchPopupAlert';
+import {
+  DispatchPopupAlert,
+  DispatchSubStage,
+  getActiveDispatchScheduleSlot,
+  getCompletedDispatchSchedSlots,
+} from './components/DispatchPopupAlert';
 import { DispatchSystemView } from './components/DispatchSystemView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LgplastLogo } from './components/LgplastLogo';
@@ -55,6 +61,7 @@ import { ScrapSalesView } from './components/ScrapSalesView';
 import {
   ActiveScheduleSlot,
   getActiveWeightOutputSlot,
+  getCompletedWeightSlots,
   getNextWeightOutputSlot,
   ShiftWeightOutputPopupAlert,
 } from './components/ShiftWeightOutputPopupAlert';
@@ -100,6 +107,8 @@ import {
   getLocalDieselGrns,
   getLocalDieselRequests,
   getLocalDieselTank,
+  normalizeDieselGrn,
+  normalizeDieselRequest,
   subscribeDieselGrns,
   subscribeDieselRequests,
   subscribeDieselTank,
@@ -153,6 +162,7 @@ import {
 } from './services/qualityTrialStore';
 import {
   getLocalScrapSalesInvoices,
+  normalizeScrapSalesInvoice,
   subscribeScrapSalesInvoices,
 } from './services/scrapSalesStore';
 import {
@@ -453,7 +463,8 @@ export default function App() {
     }, 0)
   );
 
-  // Modals
+  // Modals & Message Box
+  const [isMessageBoxOpen, setIsMessageBoxOpen] = useState(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [isInstallModalOpen, setIsInstallModalOpen] = useState(false);
   const [certificateEntry, setCertificateEntry] = useState<DowntimeEntry | null>(null);
@@ -1733,6 +1744,217 @@ export default function App() {
   const hasTqmAccess =
     !isSuspendedAccount && (isAdmin || Boolean(effectivePermissions.tqmAccess));
 
+  const messageBoxCount = useMemo(() => {
+    if (isSuspendedAccount) return 0;
+    const nowDate = new Date(popupClockNow);
+    const todayStr = ymd(nowDate);
+    let count = 0;
+
+    // 1. Dispatch alerts
+    if (hasDispatchAccess) {
+      if (effectivePermissions.dispatchWHConfirm) {
+        count += dispatchEntries.filter(
+          (e) => e.status === 'PENDING_WH' && !dismissedPopupKeys.includes(`${e.id}_PENDING_WH`)
+        ).length;
+      }
+      if (effectivePermissions.dispatchHODConfirm) {
+        count += dispatchEntries.filter(
+          (e) => e.status === 'PENDING_HOD' && !dismissedPopupKeys.includes(`${e.id}_PENDING_HOD`)
+        ).length;
+      }
+      const canDispatchSched =
+        effectivePermissions.dispatchShiftEntry ||
+        effectivePermissions.dispatchWHConfirm ||
+        effectivePermissions.dispatchHODConfirm;
+      if (canDispatchSched) {
+        const slot = getActiveDispatchScheduleSlot(nowDate);
+        if (slot && !getCompletedDispatchSchedSlots().includes(slot.slotKey)) {
+          count += 1;
+        }
+      }
+    }
+
+    // 2. SOP Floor notices
+    if (
+      isAdmin ||
+      Boolean(effectivePermissions.sopRecyclingConfirm) ||
+      Boolean(effectivePermissions.sopMixingAccess)
+    ) {
+      if (effectivePermissions.sopRecyclingConfirm) {
+        count += sopScrapPipeline.filter(
+          (s) =>
+            s.status === 'SENT_TO_RECYCLING' &&
+            !dismissedPopupKeys.includes(`SOP_${s.id}_SENT_TO_RECYCLING`)
+        ).length;
+      }
+      if (effectivePermissions.sopMixingAccess) {
+        count += sopScrapPipeline.filter(
+          (s) =>
+            s.status === 'PROCESSED_FOR_MIXER' &&
+            !dismissedPopupKeys.includes(`SOP_${s.id}_PROCESSED_FOR_MIXER`)
+        ).length;
+      }
+      if (isAdmin || (Boolean(effectivePermissions.sopMixingAccess) && Boolean(effectivePermissions.dispatchHODConfirm))) {
+        count += sopMixingReports.filter(
+          (m) =>
+            m.status === 'PENDING_HOD' &&
+            !dismissedPopupKeys.includes(`SOP_MIX_${m.id}_PENDING_HOD`)
+        ).length;
+      }
+    }
+
+    // 3. Diesel Bowser notices
+    if (hasDieselAccess) {
+      const canApproveHod = isAdmin || Boolean(effectivePermissions.dieselHODApprove);
+      const canReqOrDisp = isAdmin || Boolean(effectivePermissions.dieselFuelRequest);
+      const canSeeGrn =
+        isAdmin ||
+        Boolean(effectivePermissions.dieselHODApprove) ||
+        Boolean(effectivePermissions.dieselGRN) ||
+        Boolean(effectivePermissions.dieselFuelRequest);
+      const safeReqs = (Array.isArray(dieselRequests) ? dieselRequests : [])
+        .map((r) => normalizeDieselRequest(r))
+        .filter((r): r is DieselFuelRequest => Boolean(r));
+      const safeGrnsList = (Array.isArray(dieselGrns) ? dieselGrns : [])
+        .map((g) => normalizeDieselGrn(g))
+        .filter((g): g is DieselGrnRecord => Boolean(g));
+      if (canApproveHod) {
+        count += safeReqs.filter(
+          (r) => r.status === 'PENDING_HOD' && !dismissedPopupKeys.includes(`DIESEL_${r.id}_PENDING_HOD`)
+        ).length;
+        count += safeReqs.filter(
+          (r) =>
+            !r.isHistoricalCsv &&
+            r.status === 'DISPENSED' &&
+            (r.date === todayStr || (typeof r.upd === 'number' && popupClockNow - r.upd <= 24 * 3600 * 1000)) &&
+            !dismissedPopupKeys.includes(`ACK_DIESEL_DISP_${r.id}`)
+        ).length;
+      }
+      if (canReqOrDisp) {
+        count += safeReqs.filter(
+          (r) =>
+            r.status === 'APPROVED_FOR_DISPENSE' &&
+            r.pdfUnlockedDispense &&
+            !dismissedPopupKeys.includes(`DIESEL_${r.id}_APPROVED_FOR_DISPENSE`)
+        ).length;
+        count += safeReqs.filter(
+          (r) =>
+            !r.isHistoricalCsv &&
+            r.status === 'REJECTED' &&
+            (r.date === todayStr || (typeof r.upd === 'number' && popupClockNow - r.upd <= 24 * 3600 * 1000)) &&
+            !dismissedPopupKeys.includes(`ACK_DIESEL_REJ_${r.id}`)
+        ).length;
+      }
+      if (canSeeGrn) {
+        count += safeGrnsList.filter(
+          (g) =>
+            !g.isHistoricalCsv &&
+            (g.date === todayStr || (typeof g.upd === 'number' && popupClockNow - g.upd <= 48 * 3600 * 1000)) &&
+            !dismissedPopupKeys.includes(`ACK_DIESEL_GRN_${g.id}`)
+        ).length;
+      }
+    }
+
+    // 4. Special Orders notices
+    if (hasSpecialOrderAccess) {
+      const canHod =
+        isAdmin ||
+        (Boolean(effectivePermissions.specialOrdersAccess) && Boolean(effectivePermissions.dispatchHODConfirm));
+      const canWh =
+        isAdmin ||
+        (Boolean(effectivePermissions.specialOrdersAccess) && Boolean(effectivePermissions.dispatchWHConfirm));
+      if (canHod) {
+        count += specialOrderProductions.filter(
+          (p) => !p.deleted && p.status === 'PENDING_HOD_FACTORY' && !dismissedPopupKeys.includes(`SO_FAC_${p.id}`)
+        ).length;
+        count += specialOrderWhDispatches.filter(
+          (w) => !w.deleted && w.status === 'PENDING_HOD' && !dismissedPopupKeys.includes(`SO_HOD_${w.id}`)
+        ).length;
+      }
+      if (canWh) {
+        count += specialOrderWhDispatches.filter(
+          (w) => !w.deleted && w.status === 'PENDING_WH' && !dismissedPopupKeys.includes(`SO_WH_${w.id}`)
+        ).length;
+      }
+    }
+
+    // 5. Operations notices (Power cut, Scrap Sales, Quality Trials, CAPAs, QC Fails)
+    if (isAdmin || effectivePermissions.powerGenAccess) {
+      count += powerCutLogs.filter(
+        (p) => (p.status === 'ONGOING' || !p.timeBack) && !dismissedPopupKeys.includes(`OP_PWR_${p.id}`)
+      ).length;
+    }
+    if (isAdmin || (Boolean(effectivePermissions.scrapSalesAccess) && Boolean(effectivePermissions.dispatchHODConfirm))) {
+      count += (Array.isArray(scrapSalesInvoices) ? scrapSalesInvoices : [])
+        .map((inv) => normalizeScrapSalesInvoice(inv))
+        .filter((inv): inv is ScrapSalesInvoice => Boolean(inv))
+        .filter((inv) => inv.status === 'ISSUED' && !dismissedPopupKeys.includes(`OP_SCRAP_${inv.id}`)).length;
+    }
+    if (isAdmin || (Boolean(effectivePermissions.qualityTrialsAccess) && Boolean(effectivePermissions.dispatchHODConfirm))) {
+      count += qualityTrials.filter(
+        (t) =>
+          !t.hodSignature &&
+          !t.trialApprovals?.productionHod?.signature &&
+          !dismissedPopupKeys.includes(`OP_TRL_${t.id}`)
+      ).length;
+    }
+    if (isAdmin || effectivePermissions.tqmAccess) {
+      count += tqmCapas.filter(
+        (c) =>
+          c.status !== 'VERIFIED_CLOSED' &&
+          (c.severity === 'CRITICAL' || c.severity === 'HIGH' || isAdmin || Boolean(effectivePermissions.dispatchHODConfirm)) &&
+          !dismissedPopupKeys.includes(`OP_CAPA_${c.id}`)
+      ).length;
+    }
+    if (isAdmin || effectivePermissions.sopFloorAccess || effectivePermissions.tqmAccess) {
+      count += sopQcChecks.filter(
+        (c) =>
+          c.date === todayStr &&
+          (c.dropBend === 'Fail' || c.fitting === 'Fail' || c.color === 'Fail') &&
+          !dismissedPopupKeys.includes(`OP_SOPQC_${c.id}`)
+      ).length;
+      count += qcLogs.filter(
+        (q) =>
+          q.date === todayStr &&
+          (q.status === 'Rejected' || q.status === 'Hold') &&
+          !dismissedPopupKeys.includes(`OP_QC_${q.id}`)
+      ).length;
+    }
+
+    // 6. Scheduled Shift Weight & Output Check
+    if (isShiftInChargeWeightCheckUser) {
+      const slot = getActiveWeightOutputSlot(nowDate);
+      if (slot && !getCompletedWeightSlots().includes(slot.slotKey)) {
+        count += 1;
+      }
+    }
+
+    return count;
+  }, [
+    isSuspendedAccount,
+    popupClockNow,
+    hasDispatchAccess,
+    effectivePermissions,
+    dispatchEntries,
+    dismissedPopupKeys,
+    isAdmin,
+    sopScrapPipeline,
+    sopMixingReports,
+    hasDieselAccess,
+    dieselRequests,
+    dieselGrns,
+    hasSpecialOrderAccess,
+    specialOrderProductions,
+    specialOrderWhDispatches,
+    powerCutLogs,
+    scrapSalesInvoices,
+    qualityTrials,
+    tqmCapas,
+    sopQcChecks,
+    qcLogs,
+    isShiftInChargeWeightCheckUser,
+  ]);
+
   // Compute allowed sidebar navigation tabs strictly from effectivePermissions
   const allowedTabs = useMemo<DowntimeTab[]>(() => {
     if (isSuspendedAccount) return [];
@@ -2264,6 +2486,35 @@ export default function App() {
 
           {/* Right Header Utility Controls */}
           <div className="flex items-center gap-1.5 sm:gap-2">
+
+            {!isSuspendedAccount && (
+              <button
+                type="button"
+                onClick={() => setIsMessageBoxOpen((v) => !v)}
+                className={`relative flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition tabular-nums ${
+                  messageBoxCount > 0
+                    ? 'border-amber-400 bg-amber-50 text-amber-950 hover:bg-amber-100'
+                    : activeDisplayTheme.headerBtnClass
+                }`}
+                title="Open Message Box — review all alerts & handovers without interrupting active work"
+              >
+                <Inbox
+                  className={`h-3.5 w-3.5 ${
+                    messageBoxCount > 0
+                      ? 'text-amber-700'
+                      : activeDisplayTheme.isDarkCanvas
+                      ? 'text-sky-300'
+                      : 'text-[#0F1E36]'
+                  }`}
+                />
+                <span className="hidden sm:inline">Message Box</span>
+                {messageBoxCount > 0 && (
+                  <span className="rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+                    {messageBoxCount}
+                  </span>
+                )}
+              </button>
+            )}
 
             {actionableDispatchCount > 0 && hasDispatchAccess && (
               <button
@@ -2997,116 +3248,203 @@ export default function App() {
         </main>
       </div>
 
-      {/* Non-Blocking Live Alert Stack (All Active Pop-Up Messages Continue Unblocked) */}
-      <div className="fixed inset-0 z-50 pointer-events-none flex flex-col items-center justify-start gap-3 overflow-y-auto px-3 pt-4 pb-8 sm:px-5 sm:pt-8">
-        {hasDispatchAccess && (
-          <DispatchPopupAlert
-            entries={dispatchEntries}
-            permissions={effectivePermissions}
-            dismissedKeys={dismissedPopupKeys}
-            onDismissKey={snoozePopupKey}
-            onNavigateToStage={(stage) => {
-              setActiveDowntimeTab('dispatch');
-              setRequestedDispatchStage(stage);
-            }}
-          />
-        )}
+      {/* Non-Disturbing Message Box Drawer (Opened ONLY on operator click — never interrupts APK workflow) */}
+      {isMessageBoxOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-xs flex justify-end print:hidden"
+          onClick={() => setIsMessageBoxOpen(false)}
+        >
+          <div
+            className="w-full max-w-xl bg-slate-100 text-slate-900 shadow-2xl border-l border-slate-200 flex flex-col h-full"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-4 bg-[#0F1E36] text-white border-b border-slate-700">
+              <div className="flex items-center gap-3">
+                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/10 border border-white/15">
+                  <Inbox className="h-5 w-5 text-white" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-sm sm:text-base font-bold tracking-tight text-white">
+                      Message Box
+                    </h2>
+                    <span className="rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-bold text-white tabular-nums">
+                      {messageBoxCount} active
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-300">
+                    All department alerts &amp; handover notices — review without interrupting work
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsMessageBoxOpen(false)}
+                className="rounded-lg p-1.5 text-slate-300 hover:bg-white/10 hover:text-white transition"
+                title="Close Message Box"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
 
-        {!isSuspendedAccount &&
-          (isAdmin ||
-            Boolean(effectivePermissions.sopRecyclingConfirm) ||
-            Boolean(effectivePermissions.sopMixingAccess)) && (
-            <SopPopupAlert
-              scrapRecords={sopScrapPipeline}
-              mixingReports={sopMixingReports}
-              permissions={effectivePermissions}
-              isAdmin={isAdmin}
-              dismissedKeys={dismissedPopupKeys}
-              onDismissKey={snoozePopupKey}
-              onNavigateToSopTab={(subTab) => {
-                setActiveDowntimeTab(SUBTAB_TO_SOP_TAB[subTab]);
+            <div className="flex-1 overflow-y-auto p-4 space-y-3">
+              {messageBoxCount === 0 && (
+                <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center space-y-2">
+                  <Inbox className="h-8 w-8 text-slate-400 mx-auto" />
+                  <p className="text-sm font-bold text-slate-800">Message Box is Clear</p>
+                  <p className="text-xs text-slate-500">
+                    No pending approvals, handovers, or operational alerts right now.
+                  </p>
+                </div>
+              )}
+
+              {hasDispatchAccess && (
+                <DispatchPopupAlert
+                  entries={dispatchEntries}
+                  permissions={effectivePermissions}
+                  dismissedKeys={dismissedPopupKeys}
+                  onDismissKey={snoozePopupKey}
+                  onNavigateToStage={(stage) => {
+                    setIsMessageBoxOpen(false);
+                    setActiveDowntimeTab('dispatch');
+                    setRequestedDispatchStage(stage);
+                  }}
+                />
+              )}
+
+              {!isSuspendedAccount &&
+                (isAdmin ||
+                  Boolean(effectivePermissions.sopRecyclingConfirm) ||
+                  Boolean(effectivePermissions.sopMixingAccess)) && (
+                  <SopPopupAlert
+                    scrapRecords={sopScrapPipeline}
+                    mixingReports={sopMixingReports}
+                    permissions={effectivePermissions}
+                    isAdmin={isAdmin}
+                    dismissedKeys={dismissedPopupKeys}
+                    onDismissKey={snoozePopupKey}
+                    onNavigateToSopTab={(subTab) => {
+                      setIsMessageBoxOpen(false);
+                      setActiveDowntimeTab(SUBTAB_TO_SOP_TAB[subTab]);
+                    }}
+                  />
+                )}
+
+              {hasDieselAccess && (
+                <DieselPopupAlert
+                  requests={dieselRequests}
+                  grns={dieselGrns}
+                  permissions={effectivePermissions}
+                  isAdmin={isAdmin}
+                  currentUserEmail={user.email || ''}
+                  dismissedKeys={dismissedPopupKeys}
+                  onDismissKey={snoozePopupKey}
+                  onNavigateToDieselTab={(subTab) => {
+                    setIsMessageBoxOpen(false);
+                    setActiveDowntimeTab('diesel');
+                    setRequestedDieselSubTab(subTab);
+                  }}
+                />
+              )}
+
+              {hasSpecialOrderAccess && (
+                <SpecialOrderPopupAlert
+                  prodEntries={specialOrderProductions}
+                  whDispatches={specialOrderWhDispatches}
+                  permissions={effectivePermissions}
+                  isAdmin={isAdmin}
+                  dismissedKeys={dismissedPopupKeys}
+                  onDismissKey={snoozePopupKey}
+                  onNavigateToSpecialOrders={(subTab) => {
+                    setIsMessageBoxOpen(false);
+                    setActiveDowntimeTab('special_orders');
+                    setRequestedSpecialOrderSubTab(subTab);
+                  }}
+                />
+              )}
+
+              {!isSuspendedAccount && (
+                <OperationsPopupAlert
+                  powerCutLogs={powerCutLogs}
+                  scrapSalesInvoices={scrapSalesInvoices}
+                  qualityTrials={qualityTrials}
+                  tqmCapas={tqmCapas}
+                  qcLogs={qcLogs}
+                  sopQcChecks={sopQcChecks}
+                  permissions={effectivePermissions}
+                  isAdmin={isAdmin}
+                  dismissedKeys={dismissedPopupKeys}
+                  onDismissKey={snoozePopupKey}
+                  onNavigateToPowerGen={(subTab) => {
+                    setIsMessageBoxOpen(false);
+                    setActiveDowntimeTab('power_gen');
+                    setRequestedPowerGenSubTab(subTab);
+                  }}
+                  onNavigateToScrapSales={() => {
+                    setIsMessageBoxOpen(false);
+                    setActiveDowntimeTab('scrap_sales');
+                  }}
+                  onNavigateToQualityTrials={(subTab) => {
+                    setIsMessageBoxOpen(false);
+                    setActiveDowntimeTab('quality_trials');
+                    setRequestedQualityTrialSubTab(subTab);
+                  }}
+                  onNavigateToTqm={(subTab) => {
+                    setIsMessageBoxOpen(false);
+                    setActiveDowntimeTab('tqm');
+                    setRequestedTqmSubTab(subTab);
+                  }}
+                  onNavigateToSopQc={() => {
+                    setIsMessageBoxOpen(false);
+                    setActiveDowntimeTab('sop_qc');
+                  }}
+                />
+              )}
+
+              {isShiftInChargeWeightCheckUser && (
+                <ShiftWeightOutputPopupAlert
+                  inMessageBox={true}
+                  machines={machines}
+                  entries={entries}
+                  isEligibleUser={isShiftInChargeWeightCheckUser}
+                  onSaveEntry={handleSaveEntry}
+                  onOpenMachinesBoard={() => {
+                    setIsMessageBoxOpen(false);
+                    setActiveDowntimeTab('status');
+                  }}
+                  currentUserName={user.displayName || currentReporter}
+                  currentUserEmail={user.email || ''}
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Manual Scheduled Weight Check Modal (Only opens when user explicitly clicks Weight Check on Machine Board) */}
+      {manualWeightCheckSlot && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 print:hidden"
+          onClick={() => setManualWeightCheckSlot(null)}
+        >
+          <div className="w-full max-w-4xl" onClick={(e) => e.stopPropagation()}>
+            <ShiftWeightOutputPopupAlert
+              machines={machines}
+              entries={entries}
+              isEligibleUser={true}
+              manualOpenSlot={manualWeightCheckSlot}
+              onCloseManual={() => setManualWeightCheckSlot(null)}
+              onSaveEntry={handleSaveEntry}
+              onOpenMachinesBoard={() => {
+                setManualWeightCheckSlot(null);
+                setActiveDowntimeTab('status');
               }}
+              currentUserName={user.displayName || currentReporter}
+              currentUserEmail={user.email || ''}
             />
-          )}
-
-        {hasDieselAccess && (
-          <DieselPopupAlert
-            requests={dieselRequests}
-            grns={dieselGrns}
-            permissions={effectivePermissions}
-            isAdmin={isAdmin}
-            currentUserEmail={user.email || ''}
-            dismissedKeys={dismissedPopupKeys}
-            onDismissKey={snoozePopupKey}
-            onNavigateToDieselTab={(subTab) => {
-              setActiveDowntimeTab('diesel');
-              setRequestedDieselSubTab(subTab);
-            }}
-          />
-        )}
-
-        {hasSpecialOrderAccess && (
-          <SpecialOrderPopupAlert
-            prodEntries={specialOrderProductions}
-            whDispatches={specialOrderWhDispatches}
-            permissions={effectivePermissions}
-            isAdmin={isAdmin}
-            dismissedKeys={dismissedPopupKeys}
-            onDismissKey={snoozePopupKey}
-            onNavigateToSpecialOrders={(subTab) => {
-              setActiveDowntimeTab('special_orders');
-              setRequestedSpecialOrderSubTab(subTab);
-            }}
-          />
-        )}
-
-        {!isSuspendedAccount && (
-          <OperationsPopupAlert
-            powerCutLogs={powerCutLogs}
-            scrapSalesInvoices={scrapSalesInvoices}
-            qualityTrials={qualityTrials}
-            tqmCapas={tqmCapas}
-            qcLogs={qcLogs}
-            sopQcChecks={sopQcChecks}
-            permissions={effectivePermissions}
-            isAdmin={isAdmin}
-            dismissedKeys={dismissedPopupKeys}
-            onDismissKey={snoozePopupKey}
-            onNavigateToPowerGen={(subTab) => {
-              setActiveDowntimeTab('power_gen');
-              setRequestedPowerGenSubTab(subTab);
-            }}
-            onNavigateToScrapSales={() => {
-              setActiveDowntimeTab('scrap_sales');
-            }}
-            onNavigateToQualityTrials={(subTab) => {
-              setActiveDowntimeTab('quality_trials');
-              setRequestedQualityTrialSubTab(subTab);
-            }}
-            onNavigateToTqm={(subTab) => {
-              setActiveDowntimeTab('tqm');
-              setRequestedTqmSubTab(subTab);
-            }}
-            onNavigateToSopQc={() => {
-              setActiveDowntimeTab('sop_qc');
-            }}
-          />
-        )}
-
-        {isShiftInChargeWeightCheckUser && (
-          <ShiftWeightOutputPopupAlert
-            machines={machines}
-            entries={entries}
-            isEligibleUser={isShiftInChargeWeightCheckUser}
-            manualOpenSlot={manualWeightCheckSlot}
-            onCloseManual={() => setManualWeightCheckSlot(null)}
-            onSaveEntry={handleSaveEntry}
-            onOpenMachinesBoard={() => setActiveDowntimeTab('status')}
-            currentUserName={user.displayName || currentReporter}
-            currentUserEmail={user.email || ''}
-          />
-        )}
-      </div>
+          </div>
+        </div>
+      )}
 
       {/* Modals */}
       <PWAInstallModal

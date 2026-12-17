@@ -68,7 +68,9 @@ export const STAFF_DESIGNATION_PRESETS: { value: string; label: string; category
   { value: 'WH Auto Mixer', label: 'WH Auto Mixer', category: 'Recycling & Mixing' },
   { value: 'maintenance', label: 'Maintenance Technician', category: 'Maintenance & Tooling' },
   { value: 'electrician', label: 'Electrician', category: 'Maintenance & Tooling' },
+  { value: 'electrical attachee', label: 'Electrical Attachee', category: 'Maintenance & Tooling' },
   { value: 'plumber', label: 'Plumber', category: 'Maintenance & Tooling' },
+  { value: 'Projects Plumber', label: 'Projects Plumber', category: 'Maintenance & Tooling' },
   { value: 'mold setter', label: 'Mold Setter', category: 'Maintenance & Tooling' },
   { value: 'sheq Officer', label: 'SHEQ / QC Officer', category: 'Quality & Safety' },
   { value: 'Security', label: 'Security', category: 'Other Plant Roles' },
@@ -318,7 +320,7 @@ export function getActiveStaffRoster(): FactoryStaffMember[] {
 
 export function getNextStaffId(): number {
   const all = [...FACTORY_STAFF_ROSTER, ...getStoredCustomStaff(), ...getStoredArchivedStaff()];
-  let maxId = 101;
+  let maxId = 103;
   for (const s of all) {
     if (Number.isFinite(s.id) && s.id > maxId) {
       maxId = s.id;
@@ -351,6 +353,7 @@ export function getStaffBucketOptions(roster: FactoryStaffMember[] = getActiveSt
       return (
         des.includes('maintenance') ||
         des.includes('electrician') ||
+        des.includes('electrical') ||
         des.includes('plumber') ||
         des.includes('mold setter')
       );
@@ -402,6 +405,7 @@ export function getStaffBucketOptions(roster: FactoryStaffMember[] = getActiveSt
         des.includes('recycling') ||
         des.includes('maintenance') ||
         des.includes('electrician') ||
+        des.includes('electrical') ||
         des.includes('plumber') ||
         des.includes('mold setter') ||
         des.includes('supervisor') ||
