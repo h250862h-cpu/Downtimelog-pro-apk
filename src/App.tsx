@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import {
   Activity,
@@ -32,10 +32,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { AttendanceLoggerApp } from './components/AttendanceLoggerApp';
 import { AuthModal } from './components/AuthModal';
-import { DailyHoursView } from './components/DailyHoursView';
-import { DieselBowserView } from './components/DieselBowserView';
 import { DieselPopupAlert, DieselSubTab } from './components/DieselPopupAlert';
 import {
   DispatchPopupAlert,
@@ -43,21 +40,12 @@ import {
   getActiveDispatchScheduleSlot,
   getCompletedDispatchSchedSlots,
 } from './components/DispatchPopupAlert';
-import { DispatchSystemView } from './components/DispatchSystemView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LgplastLogo } from './components/LgplastLogo';
-import { LogDowntimeView } from './components/LogDowntimeView';
 import { LoginGate } from './components/LoginGate';
-import { MachineStatusBoard } from './components/MachineStatusBoard';
 import { OperationsPopupAlert } from './components/OperationsPopupAlert';
-import { PeriodProductionReportView } from './components/PeriodProductionReportView';
-import { PeriodReportView } from './components/PeriodReportView';
-import { PowerCutAndGeneratorView } from './components/PowerCutAndGeneratorView';
-import { ProductionPlanningView } from './components/ProductionPlanningView';
 import { PWAInstallModal } from './components/PWAInstallModal';
-import { QualityTrialView } from './components/QualityTrialView';
 import type { QualityTrialSubTab } from './components/QualityTrialView';
-import { ScrapSalesView } from './components/ScrapSalesView';
 import {
   ActiveScheduleSlot,
   getActiveWeightOutputSlot,
@@ -66,14 +54,65 @@ import {
   ShiftWeightOutputPopupAlert,
 } from './components/ShiftWeightOutputPopupAlert';
 import { SignedCertificateModal } from './components/SignedCertificateModal';
-import { SopFloorApkView } from './components/SopFloorApkView';
 import { SopPopupAlert, SopSubTab } from './components/SopPopupAlert';
 import { SpecialOrderPopupAlert } from './components/SpecialOrderPopupAlert';
-import { SpecialOrdersView } from './components/SpecialOrdersView';
 import type { SpecialOrderSubTab } from './components/SpecialOrdersView';
-import { SyncAndMachinesView } from './components/SyncAndMachinesView';
-import { TqmSystemView } from './components/TqmSystemView';
 import type { TqmSubTab } from './components/TqmSystemView';
+
+const AttendanceLoggerApp = lazy(() =>
+  import('./components/AttendanceLoggerApp').then((m) => ({ default: m.AttendanceLoggerApp }))
+);
+const DailyHoursView = lazy(() =>
+  import('./components/DailyHoursView').then((m) => ({ default: m.DailyHoursView }))
+);
+const DieselBowserView = lazy(() =>
+  import('./components/DieselBowserView').then((m) => ({ default: m.DieselBowserView }))
+);
+const DispatchSystemView = lazy(() =>
+  import('./components/DispatchSystemView').then((m) => ({ default: m.DispatchSystemView }))
+);
+const LogDowntimeView = lazy(() =>
+  import('./components/LogDowntimeView').then((m) => ({ default: m.LogDowntimeView }))
+);
+const MachineStatusBoard = lazy(() =>
+  import('./components/MachineStatusBoard').then((m) => ({ default: m.MachineStatusBoard }))
+);
+const PeriodProductionReportView = lazy(() =>
+  import('./components/PeriodProductionReportView').then((m) => ({
+    default: m.PeriodProductionReportView,
+  }))
+);
+const PeriodReportView = lazy(() =>
+  import('./components/PeriodReportView').then((m) => ({ default: m.PeriodReportView }))
+);
+const PowerCutAndGeneratorView = lazy(() =>
+  import('./components/PowerCutAndGeneratorView').then((m) => ({
+    default: m.PowerCutAndGeneratorView,
+  }))
+);
+const ProductionPlanningView = lazy(() =>
+  import('./components/ProductionPlanningView').then((m) => ({
+    default: m.ProductionPlanningView,
+  }))
+);
+const QualityTrialView = lazy(() =>
+  import('./components/QualityTrialView').then((m) => ({ default: m.QualityTrialView }))
+);
+const ScrapSalesView = lazy(() =>
+  import('./components/ScrapSalesView').then((m) => ({ default: m.ScrapSalesView }))
+);
+const SopFloorApkView = lazy(() =>
+  import('./components/SopFloorApkView').then((m) => ({ default: m.SopFloorApkView }))
+);
+const SpecialOrdersView = lazy(() =>
+  import('./components/SpecialOrdersView').then((m) => ({ default: m.SpecialOrdersView }))
+);
+const SyncAndMachinesView = lazy(() =>
+  import('./components/SyncAndMachinesView').then((m) => ({ default: m.SyncAndMachinesView }))
+);
+const TqmSystemView = lazy(() =>
+  import('./components/TqmSystemView').then((m) => ({ default: m.TqmSystemView }))
+);
 import polymerWatermarkImg from './assets/images/polymer_3d_watermark_1795109115357.jpg';
 import {
   auth,
@@ -2948,6 +2987,13 @@ export default function App() {
                 }
                 resetKey={activeDowntimeTab}
               >
+                <Suspense
+                  fallback={
+                    <div className="flex min-h-[240px] items-center justify-center rounded-2xl border border-slate-200/80 bg-white/80 p-8 text-sm font-medium text-slate-600 shadow-sm">
+                      Loading module…
+                    </div>
+                  }
+                >
                 {activeDowntimeTab === 'status' &&
                   (isAdmin || effectivePermissions.viewMachineStatus) && (
                     <MachineStatusBoard
@@ -3242,6 +3288,7 @@ export default function App() {
                   )}
                   </div>
                 )}
+                </Suspense>
               </ErrorBoundary>
             )}
           </div>
